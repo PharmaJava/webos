@@ -44,6 +44,7 @@ static const Opt COLORS[] = { { "#ffffff", "White" }, { "#ffe600", "Yellow" }, {
 static const Opt OUTL[] = { { "#000000", "Black" }, { "#ffffff", "White" } };
 static const Opt BGS[] = { { "0", "None" }, { "1", "Solid" }, { ".6", "Transparent" } };
 static const Opt SPOS[] = { { "3", "3%" }, { "5", "5%" }, { "8", "8%" }, { "10", "10%" }, { "13", "13%" }, { "15", "15%" }, { "18", "18%" }, { "20", "20%" }, { "25", "25%" }, { "30", "30%" } }; /* how high the subtitles sit (the player's Position card goes a percent at a time) */
+static const Opt METAES[] = { { "auto", "Auto" }, { "es-ES", "Spain" }, { "es-MX", "Latin America" } }; /* (Stremio Origin #136) Spanish titles from Spain or Latin America */
 static const Opt SKIPO[] = { { "auto", "Auto" }, { "show", "Show" }, { "off", "Off" } }; /* intro and recap: skipped by themselves, a button, or nothing */
 static const Opt SPOILO[] = { { "off", "Off" }, { "blur", "Blur pictures" }, { "hide", "Blur pictures and text" } }; /* episodes not watched yet */
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
@@ -543,6 +544,7 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       { const char *cur = store_get("uiLang", "auto"); int n = i18n_lang_count(); if (n > 39) n = 39; /* every language at once, the one in use ticked: a tap picks it */
         grp(y, n + 1); for (int i = 0; i <= n; i++) { const char *code = i ? i18n_lang_code(i - 1) : "auto"; int on = !strcmp(cur, code); rres = 90; row_base(y, NULL, 0, i ? i18n_lang_name(code) : T("Auto"), NULL, RH);
           if (on) icon_draw("ph_check", gx + gw - 26 - 40, y + RH / 2 - 20, 40, ACC2); hit_act(gx, y, gw, RH, lang_row, i, 0); y += RH; } y = grp_end(); }
+      if (!strcmp(i18n_lang(), "es")) { grp(y, 1); ch_row(y, T("Spanish titles and descriptions"), T("Titles, descriptions, posters and episodes in Spain's Spanish or Latin America's. Auto follows the TV's region"), "metaEs", METAES, 3, "auto"); y = grp_end(); } /* (Stremio Origin #136) */
       if (keyRow) { grp(y, 1 + (tmdb_has_key() ? 1 : 0)); }
       if (keyRow) { int on = tmdb_has_key(); act_row(y, NULL, 0, T("Titles and descriptions"), on ? T("In the app\xe2\x80\x99s language, from TMDB") : T("Only in English. Tap to add a free TMDB key"), on ? NULL : key_act, 0); y += RH;
         if (on) { act_row(y, NULL, 0, T("Remove the TMDB key"), T("Titles and descriptions go back to English"), tmdb_act, 0); y += RH; } }
