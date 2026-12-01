@@ -10,6 +10,9 @@ echo "=== [1/5] Building native C library for Tizen 4/5 ARMv7 ==="
 
 echo "=== [2/5] Stripping debug symbols ==="
 python3 "$ROOT/tools/elfstrip.py" "$ROOT/build/tizen/libstremioorigin.so" "$ROOT/build/tizen/libstremioorigin.so.stripped"
+# every build's unstripped library kept by its build id (outside the repo), so a crash report's addresses get names
+BID=$(grep -ao 'SBBUILDID:[0-9a-f]*' "$ROOT/build/tizen/libstremioorigin.so" | head -1 | cut -d: -f2)
+if [ -n "$BID" ]; then SYM="$HOME/origin-build/symbols/tizen/${BID:0:12}"; mkdir -p "$SYM" && cp "$ROOT/build/tizen/libstremioorigin.so" "$SYM/libstremioorigin.so" && echo "== symbols kept: $SYM"; fi
 python3 "$ORIGIN_BUILD/tizen/tools/elfcheck.py" "$ROOT/build/tizen/libstremioorigin.so.stripped" --mem
 python3 "$ROOT/tools/tizen-libcheck.py" "$ROOT/build/tizen/libstremioorigin.so.stripped" # (what it asks of the TV: every Tizen from 4.0)
 
@@ -33,15 +36,17 @@ printf '{"id":"StrOrigTV1.StremioOrigin","version":"%s"}\n' "$VER" > "$ROOT/tize
 echo "=== [4/5] Building the .NET side: the hosts, then the picker that packs them ==="
 cd "$ROOT/tizentv"
 # One host per Samsung generation, each built against its own reference level (A: Tizen 4, B: 6.0, C: 6.5, D: 7 and
-# later); the picker (StremioOrigin.csproj, the package's entry) starts the one this TV needs. SB_REFS: a folder of
+# later). Host A is the package's entry: it runs on the 2018-2020 sets and hands the newer ones to the picker built
+# into it, which starts the one this TV needs (StremioOrigin.csproj packs them all). SB_REFS: a folder of
 # Samsung's reference packages for the newer levels, when they are not in the package cache yet.
 rm -rf hostbin; mkdir -p hostbin
-for h in a/HostA b/HostB c/HostC d/HostD; do
+HOSTS="a/HostA b/HostB c/HostC d/HostD"; LETTERS="A B C D"
+for h in $HOSTS; do
   "$HOME/.dotnet/dotnet" build "hosts/$h.csproj" -c Release -nologo -v q ${SB_REFS:+--source "$SB_REFS" --source "$HOME/.nuget/packages"} ${SB_NETLOG:+-p:SbNetLog=true -p:SbDevDir=$ORIGIN_BUILD/tizen/dev} -o "hostbin/.$(basename "$h")"
   cp "hostbin/.$(basename "$h")/StremioOrigin.$(basename "$h").dll" hostbin/
 done
 rm -rf hostbin/.Host*
-for l in A B C D; do [ -f "hostbin/StremioOrigin.Host$l.dll" ] || { echo "Error: host $l was not built" >&2; exit 1; }; done
+for l in $LETTERS; do [ -f "hostbin/StremioOrigin.Host$l.dll" ] || { echo "Error: host $l was not built" >&2; exit 1; }; done
 "$HOME/.dotnet/dotnet" build StremioOrigin.csproj -c Release -nologo -v q
 
 RAW_TPK=$(find "$ROOT/tizentv/bin/Release" -name '*.tpk' | head -1)

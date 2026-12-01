@@ -19,6 +19,32 @@ namespace StremioOrigin.Start
         public const int PickerHostThrew = 7;     // the host threw before its loop ran
         public const int PickerError = 9;         // anything else in the picker
         public const int NoPicture = 30;          // the start before ran 10 s without a first picture (a "blank" line, no "frame")
+        public const int ClosedByItself = 31;     // the start before ended in front without an exit, a fail or a blank line
+
+        // The start before this one ended while it was in front, without a word of its own: no exit (the app closed itself),
+        // no fail or blank (their own screens), and not sent to the back (the TV may end an app there; "back", "life pause",
+        // "life hidden", "life end" its last life line). Its stages, else null. (Whether it is shown also asks the app's log:
+        // a crash, or a short run; a long run that just stopped is most likely the TV switched off.)
+        public static List<string> DiedBefore(IList<string> stages)
+        {
+            var starts = Starts(stages);
+            if (starts.Count < 2) return null;
+            var prev = starts[starts.Count - 2];
+            bool other = false, away = false;
+            foreach (string l in prev)
+            {
+                string[] w = l.Split(' '); string st = w[0];
+                if (st == "exit" || st == "fail" || st == "blank") other = true;
+                else if (st == "back") away = true;
+                else if (st == "front") away = false;
+                else if (st == "life" && w.Length > 1)
+                {
+                    if (w[1] == "pause" || w[1] == "hidden" || w[1] == "end") away = true;
+                    else if (w[1] == "resume" || w[1] == "shown") away = false;
+                }
+            }
+            return !other && !away ? prev : null;
+        }
 
         // The start before this one, when it ran 10 s without its first picture and showed nothing of its own (no fail
         // screen, no exit): its stages, else null. The current start is the last in the trace.

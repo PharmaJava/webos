@@ -12,11 +12,11 @@ namespace StremioOrigin
 {
     static class FailText
     {
-        [DllImport("libGLESv2.so")] static extern void glClearColor(float r, float g, float b, float a);
-        [DllImport("libGLESv2.so")] static extern void glClear(uint mask);
-        [DllImport("libGLESv2.so")] static extern void glEnable(uint cap);
-        [DllImport("libGLESv2.so")] static extern void glDisable(uint cap);
-        [DllImport("libGLESv2.so")] static extern void glScissor(int x, int y, int w, int h);
+        static void glClearColor(float r, float g, float b, float a) { Gles.ClearColor(r, g, b, a); }
+        static void glClear(uint mask) { Gles.Clear(mask); }
+        static void glEnable(uint cap) { Gles.Enable(cap); }
+        static void glDisable(uint cap) { Gles.Disable(cap); }
+        static void glScissor(int x, int y, int w, int h) { Gles.Scissor(x, y, w, h); }
         const uint GL_COLOR_BUFFER_BIT = 0x4000, GL_SCISSOR_TEST = 0x0C11;
 
         static FailLayout f;
@@ -42,5 +42,30 @@ namespace StremioOrigin
             }
             glDisable(GL_SCISSOR_TEST);
         }
+    }
+
+    // GLES by name, the versioned file first (as the app's library links it), the plain one after: a set with only one
+    // of the two still draws the failure screen
+    static class Gles
+    {
+        [DllImport("libdl.so.2")] static extern IntPtr dlopen(string path, int flags);
+        [DllImport("libdl.so.2")] static extern IntPtr dlsym(IntPtr h, string name);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void F4(float a, float b, float c, float d);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void U1(uint v);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void I4(int a, int b, int c, int d);
+        static IntPtr lib;
+        static F4 cc; static U1 cl, en, di; static I4 sc;
+        static T Fn<T>(string name) where T : class
+        {
+            if (lib == IntPtr.Zero) { lib = dlopen("libGLESv2.so.2", 0x101); if (lib == IntPtr.Zero) lib = dlopen("libGLESv2.so", 0x101); }
+            IntPtr p = lib == IntPtr.Zero ? IntPtr.Zero : dlsym(lib, name);
+            if (p == IntPtr.Zero) throw new EntryPointNotFoundException(name);
+            return Marshal.GetDelegateForFunctionPointer(p, typeof(T)) as T;
+        }
+        public static void ClearColor(float r, float g, float b, float a) { (cc ?? (cc = Fn<F4>("glClearColor")))(r, g, b, a); }
+        public static void Clear(uint m) { (cl ?? (cl = Fn<U1>("glClear")))(m); }
+        public static void Enable(uint c) { (en ?? (en = Fn<U1>("glEnable")))(c); }
+        public static void Disable(uint c) { (di ?? (di = Fn<U1>("glDisable")))(c); }
+        public static void Scissor(int x, int y, int w, int h) { (sc ?? (sc = Fn<I4>("glScissor")))(x, y, w, h); }
     }
 }

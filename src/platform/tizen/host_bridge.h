@@ -31,6 +31,10 @@ int   sbh_attribute(SDL_GLattr a, int *v);  /* the surface's real colour, depth 
 void *sbh_native_window(void);              /* the host's native window (the player's picture goes under it), or NULL */
 void  sbh_trace(const char *stage, const char *detail); /* a line of the start trace (data/start-trace.log) */
 void  video_pause_now(void);                /* video_tizen.c: pause at once, from the host's thread */
+int   sbh_newer(void);                      /* 1 on the newer TVs' hosts (B, C, D: Tizen 6 and later), 0 on host A */
+int   sbh_clip_open(void);                  /* 1 while host D's own silent clip has a player of the TV's open */
+int   sbh_low_take(void);
+const char *sbh_tv_model(void);             /* the TV's model name (system_info http://tizen.org/system/model_name), "" unknown */                   /* 1 once after the TV said its memory is low (then 0 until it says it again) */
 
 #define SDL_CreateWindow(t, x, y, w, h, f) SDL_CreateWindow((t), (x), (y), (w), (h), 0) /* (a plain dummy window: no GL of SDL's own) */
 #define SDL_GL_CreateContext(w)            ((void)(w), (SDL_GLContext)sbh_context())

@@ -66,12 +66,12 @@ namespace StremioOrigin.Start
         }
 
         // the link the code to scan holds: every line between the code and the last, as a report already written
-        public static bool[,] Report(string code, IList<KeyValuePair<string, int>> lines)
+        public static bool[,] Report(string code, IList<KeyValuePair<string, int>> lines, int maxBytes = 900)
         {
             try
             {
                 var text = new List<string>(); for (int i = 1; i < lines.Count - 1; i++) text.Add(lines[i].Key);
-                return Qr.Encode(System.Text.Encoding.UTF8.GetBytes(Qr.ReportUrl(code, text, 900)));
+                return Qr.Encode(System.Text.Encoding.UTF8.GetBytes(Qr.ReportUrl(code, text, maxBytes)));
             }
             catch { return null; }
         }

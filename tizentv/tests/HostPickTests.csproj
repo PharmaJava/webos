@@ -13,5 +13,6 @@
     <Compile Include="../start/Cores.cs" />
     <Compile Include="../start/Qr.cs" />
     <Compile Include="../start/FailLayout.cs" />
+    <Compile Include="../start/LastLog.cs" />
   </ItemGroup>
 </Project>

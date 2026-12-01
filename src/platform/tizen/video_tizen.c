@@ -20,7 +20,7 @@
 enum { PS_NONE = 0, PS_IDLE, PS_READY, PS_PLAYING, PS_PAUSED };
 enum { ST_AUDIO = 1, ST_VIDEO = 2, ST_TEXT = 3 };
 enum { DT_OVERLAY = 0 };
-enum { DM_LETTER_BOX = 0, DM_FULL_SCREEN = 2, DM_DST_ROI = 5 };
+enum { DM_LETTER_BOX = 0, DM_FULL_SCREEN = 2, DM_CROPPED_FULL = 3, DM_DST_ROI = 5 };
 
 typedef void (*cb0)(void *);
 typedef void (*cbi)(int, void *);
@@ -31,7 +31,7 @@ static struct {
   int (*set_play_position)(void *, int, bool, cb0, void *); int (*get_play_position)(void *, int *); int (*get_duration)(void *, int *); int (*get_state)(void *, int *);
   int (*set_completed_cb)(void *, cb0, void *); int (*set_error_cb)(void *, cbi, void *); int (*set_buffering_cb)(void *, cbi, void *);
   int (*get_track_count)(void *, int, int *); int (*get_track_language_code)(void *, int, int, char **); int (*get_current_track)(void *, int, int *); int (*select_track)(void *, int, int);
-  int (*set_volume)(void *, float, float); int (*get_video_size)(void *, int *, int *); int (*get_streaming_download_progress)(void *, int *, int *);
+  int (*set_playback_rate)(void *, float); int (*set_volume)(void *, float, float); int (*get_video_size)(void *, int *, int *); int (*get_streaming_download_progress)(void *, int *, int *);
   int (*get_codec_info)(void *, char **, char **); int (*set_subtitle_silent)(void *, int);
   int (*set_video_roi)(void *, double, double, double, double);
 } P;
@@ -40,6 +40,7 @@ static void *lib, *win, *pl;
 static VidState st = VID_IDLE;
 static char curUrl[4096], err[160], timedBase[4096];
 static double timedDur, timedFrom; /* a stream that can't seek: each seek loads <base>?t=<s>, times count from timedFrom */
+static double evLoadAt; static int evBufOn; /* (the load's moment and the buffering word last logged) */
 static volatile int evPrepared, evCompleted, evError, evBuffering = -1, evSeekDone; /* (set by the player's threads) */
 static int startWait, infoWait, wantPause, pendingSeekMs = -1, seeking, liveShown, isLiveSrc, vol = 100, setWin; static double seekTo, seekAt; /* (a Samsung does not always call back when a seek is done: its position says it) */
 static double posSec, posAt, durSec, lastPollAt;
@@ -61,7 +62,7 @@ static unsigned tGen = 1; /* (the stream and its track choice) */
    stream is created on the drawing thread only when the worker has nothing left (the one before closed: one video
    decoder). A jump or a volume still waiting is replaced by the newer one; a start goes before a waiting volume. Its
    callbacks carry their stream's number: an old stream's late word is ignored. */
-enum { Q_DROP = 1, Q_START, Q_PAUSE, Q_SEEK, Q_VOL, Q_TRACK, Q_SUBOFF, Q_SUBON, Q_PLACE, Q_INFO, Q_TRACKS };
+enum { Q_DROP = 1, Q_START, Q_PAUSE, Q_SEEK, Q_VOL, Q_TRACK, Q_SUBOFF, Q_SUBON, Q_PLACE, Q_INFO, Q_TRACKS, Q_READY, Q_RATE };
 typedef struct { int op; void *h; int i, j; } QCmd;
 static QCmd q[64]; static int qn, qBusy, qStarted; static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t qcv = PTHREAD_COND_INITIALIZER;
 static volatile unsigned curGen = 1; static volatile int startFailGen; static volatile unsigned startedGen; /* (the stream the worker last started: playing only from then, as before the worker) */
@@ -69,11 +70,16 @@ static void *volatile polH; static volatile unsigned polGen; /* the stream the w
 /* what the worker last read, for the drawing thread */
 static pthread_mutex_t pmu = PTHREAD_MUTEX_INITIALIZER;
 static struct { unsigned gen; int posMs, pstate, buf; double at; unsigned infoGen; double dur; int w, h; char ac[32], vc[32]; unsigned trGen; double trAt; int nAud, curAud; VidTrack aud[16]; } pub;
+/* the playback speed (0.5-2, 100 = normal): kept over loads, sent to each stream once it plays (the TV's player takes
+   it only prepared); a refusal puts it back at 1x and says so once */
+static volatile int rateWant = 100, rateRefused; static int rateSent = 100; static double rateAt;
+/* LG's rule for a native rate call (share 36): one call per change, the changes of 350 ms as one, never sent again on
+   a resume or a playing event, a speed set while paused held until it plays; a new stream starts at 1x (its own) */
 static void *q_run(void *a);
 static void q_put(int op, void *h, int i, int j) {
   if (!h) return; pthread_mutex_lock(&qmu);
   if (!qStarted) { qStarted = 1; if (pthread_create(&qThread, NULL, q_run, NULL) == 0) pthread_detach(qThread); }
-  if (op == Q_SEEK || op == Q_VOL || op == Q_PLACE || op == Q_TRACKS) for (int k = 0; k < qn; k++) if (q[k].op == op && q[k].h == h) { q[k].i = i; q[k].j = j; pthread_mutex_unlock(&qmu); return; } /* (still waiting: the newer one) */
+  if (op == Q_SEEK || op == Q_VOL || op == Q_PLACE || op == Q_TRACKS || op == Q_RATE) for (int k = 0; k < qn; k++) if (q[k].op == op && q[k].h == h) { q[k].i = i; q[k].j = j; pthread_mutex_unlock(&qmu); return; } /* (still waiting: the newer one) */
   if (qn >= 64) { fprintf(stderr, "[video-tizen] the player's queue is full: %d dropped\n", op); pthread_mutex_unlock(&qmu); return; }
   int at = qn; if (op == Q_START) for (int k = 0; k < qn; k++) if (q[k].op == Q_VOL && q[k].h == h) { at = k; break; } /* (the picture first, its sound a moment after) */
   memmove(q + at + 1, q + at, sizeof(QCmd) * (size_t)(qn - at)); q[at] = (QCmd){ op, h, i, j }; qn++;
@@ -109,7 +115,7 @@ int video_init(const char *appId) {
   if (!lib) { fprintf(stderr, "[video-tizen] no media player library: %s\n", dlerror()); return 0; }
   SYM(create); SYM(destroy); SYM(set_uri); SYM(set_ecore_wl_display); SYM(set_display_mode); SYM(set_display_roi_area); SYM(prepare_async); SYM(unprepare);
   SYM(start); SYM(stop); SYM(pause); SYM(set_play_position); SYM(get_play_position); SYM(get_duration); SYM(get_state); SYM(set_completed_cb); SYM(set_error_cb);
-  SYM(set_buffering_cb); SYM(get_track_count); SYM(get_track_language_code); SYM(get_current_track); SYM(select_track); SYM(set_volume); SYM(get_video_size);
+  SYM(set_playback_rate); SYM(set_buffering_cb); SYM(get_track_count); SYM(get_track_language_code); SYM(get_current_track); SYM(select_track); SYM(set_volume); SYM(get_video_size);
   SYM(get_streaming_download_progress); SYM(get_codec_info); SYM(set_subtitle_silent);
   *(void **)&P.set_video_roi = dlsym(lib, "player_set_video_roi_area"); if (!P.set_video_roi) SYM(set_video_roi); /* (the source crop: its Tizen name, an older one) */
   fprintf(stderr, "[video-tizen] player library in: create %d prepare %d wl-display %d crop %d\n", !!P.create, !!P.prepare_async, !!P.set_ecore_wl_display, !!P.set_video_roi);
@@ -120,8 +126,10 @@ int video_init(const char *appId) {
 /* Fill / Zoom: a part of the frame (source pixels) shown in a box of the screen; set by video_set_crop, kept until a
    plain window is asked for (each new stream gets it again) */
 static int cropOn, csx, csy, csw, csh; static float cdx, cdy, cdw, cdh;
+static int cropFull; /* a TV without the source crop: Fill / Zoom as the TV's own "cropped full screen" (the frame kept in proportion, its edges past the screen cut) */
 static void place_on(void *h) { /* (the worker) */
   if (!h) return; int sw, sh; screen(&sw, &sh);
+  if (cropFull && P.set_display_mode) { TC("set_display_mode", P.set_display_mode(h, DM_CROPPED_FULL)); return; }
   if (cropOn && vW > 0 && vH > 0 && P.set_video_roi && P.set_display_roi_area && P.set_display_mode) {
     TC("set_display_mode", P.set_display_mode(h, DM_DST_ROI)); TC("set_display_roi_area", P.set_display_roi_area(h, (int)cdx, (int)cdy, (int)cdw, (int)cdh));
     TC("set_video_roi", P.set_video_roi(h, (double)csx / vW, (double)csy / vH, (double)csw / vW, (double)csh / vH)); return; }
@@ -147,7 +155,8 @@ static void *q_run(void *a) { (void)a;
       case 0: if (ph) { int ms = 0, s = 0, b0 = 0, b1 = 0, ok = P.get_play_position && TC("get_play_position", P.get_play_position(ph, &ms)) == 0; if (P.get_state) TC("get_state", P.get_state(ph, &s));
           if (P.get_streaming_download_progress && TC("get_streaming_download_progress", P.get_streaming_download_progress(ph, &b0, &b1)) != 0) b1 = -1;
           pthread_mutex_lock(&pmu); if (ok) pub.posMs = ms; pub.pstate = s; pub.buf = b1; pub.gen = pg; pub.at = now_s(); pthread_mutex_unlock(&pmu); } break; /* (the stream's position, state and download, every 0.25 s) */
-      case Q_DROP: { int s = 0; if (P.get_state) TC("get_state", P.get_state(h, &s));
+      case Q_DROP: { if (sbh_newer()) { if (P.destroy) TC("destroy", P.destroy(h)); break; } /* (the newer TVs: destroy alone, it unprepares itself; the reference found stop and unprepare can hold there) */
+        int s = 0; if (P.get_state) TC("get_state", P.get_state(h, &s));
         if (s == PS_PLAYING || s == PS_PAUSED) TC("stop", P.stop(h));
         if (s >= PS_READY && P.unprepare) TC("unprepare", P.unprepare(h));
         if (P.destroy) TC("destroy", P.destroy(h)); break; }
@@ -155,10 +164,13 @@ static void *q_run(void *a) { (void)a;
       case Q_PAUSE: if (P.pause) TC("pause", P.pause(h)); break;
       case Q_SEEK: if (P.set_play_position) TC("set_play_position", P.set_play_position(h, c.i, false, on_seek, (void *)(uintptr_t)(unsigned)c.j)); break;
       case Q_VOL: if (P.set_volume) TC("set_volume", P.set_volume(h, c.i / 100.0f, c.i / 100.0f)); break;
+      case Q_RATE: { int r2 = P.set_playback_rate ? TC("set_playback_rate", P.set_playback_rate(h, c.i / 100.0f)) : -1;
+        if (r2) { rateWant = 100; rateSent = 100; rateRefused = 1; fprintf(stderr, "[video-tizen] speed %.2fx refused (%d): 1x again\n", c.i / 100.0, r2); } else fprintf(stderr, "[video-tizen] speed %.2fx\n", c.i / 100.0); break; }
       case Q_TRACK: if (P.select_track) TC("select_track", P.select_track(h, c.i, c.j)); break;
       case Q_SUBOFF: if (P.set_subtitle_silent) TC("set_subtitle_silent", P.set_subtitle_silent(h, 1)); break;
       case Q_SUBON: if (P.select_track) TC("select_track", P.select_track(h, ST_TEXT, c.i)); if (P.set_subtitle_silent) TC("set_subtitle_silent", P.set_subtitle_silent(h, 0)); break;
       case Q_PLACE: place_on(h); break;
+      case Q_READY: place_on(h); if (P.set_volume) TC("set_volume", P.set_volume(h, c.i / 100.0f, c.i / 100.0f)); break; /* (the newer TVs: prepared, not started) */
       case Q_INFO: { int d = 0, w = 0, hh = 0; char *ac = NULL, *vc = NULL; if (P.get_duration) TC("get_duration", P.get_duration(h, &d)); if (P.get_video_size) TC("get_video_size", P.get_video_size(h, &w, &hh)); if (P.get_codec_info) TC("get_codec_info", P.get_codec_info(h, &ac, &vc));
         tracks_read(h, (unsigned)c.i);
         pthread_mutex_lock(&pmu); pub.dur = d > 0 ? d / 1000.0 : 0; pub.w = w; pub.h = hh; snprintf(pub.ac, sizeof pub.ac, "%s", ac ? ac : "?"); snprintf(pub.vc, sizeof pub.vc, "%s", vc ? vc : "?"); pub.infoGen = (unsigned)c.i; pthread_mutex_unlock(&pmu); free(ac); free(vc); break; }
@@ -169,7 +181,7 @@ static void drop(void) { if (!pl) return; curGen++; pthread_mutex_lock(&qmu); po
 /* The TV's player follows no redirect (a debrid link answers with one): the final address is found first, on a worker
    thread (the first byte asked for, every hop's Location read), then the player is given it */
 static volatile int rsGen, rsDone; static char rsOut[4096]; static int rsStart;
-typedef struct { char cur[4096], last[4096], in[4096]; int status, gen; } RsHop; /* (each lookup its own: an older one may still be running) */
+typedef struct { char cur[4096], last[4096], in[4096]; int status, gen; Uint32 t0; } RsHop; /* (each lookup its own: an older one may still be running) */
 static void rs_hdr(const char *line, void *ud) {
   RsHop *h = ud; int code;
   if (sscanf(line, "HTTP/%*s %d", &code) == 1) { h->status = code; return; }
@@ -181,9 +193,12 @@ static void rs_hdr(const char *line, void *ud) {
   else { char *sl = strrchr(h->cur, '/'); int n = sl ? (int)(sl - h->cur) + 1 : (int)strlen(h->cur); snprintf(abs_, sizeof abs_, "%.*s%s", n, h->cur, loc); }
   snprintf(h->last, sizeof h->last, "%s", abs_); snprintf(h->cur, sizeof h->cur, "%s", abs_);
 }
-static int rs_sink(const unsigned char *p, size_t n, void *ud) { (void)p; (void)n; (void)ud; return -1; } /* (the first bytes are enough) */
+/* the final address is known once its first bytes come: the download stops there (0 stops it; a live stream that does
+   not keep to the one byte asked for never ends by itself). While none has come (its progress calls, p NULL), it goes
+   on, 10 s at the most: the stream is then handed to the player as it is */
+static int rs_sink(const unsigned char *p, size_t n, void *ud) { RsHop *h = ud; if (p && n) return 0; return SDL_GetTicks() - h->t0 < 10000; }
 static void *rs_thread(void *a) {
-  RsHop *h = a; Uint32 t0 = SDL_GetTicks(); int r = net_pipe_sync(h->in, "Range: bytes=0-0", 0, rs_hdr, rs_sink, h, 8);
+  RsHop *h = a; Uint32 t0 = SDL_GetTicks(); h->t0 = t0; int r = net_pipe_sync(h->in, "Range: bytes=0-0", 0, rs_hdr, rs_sink, h, 8);
   if (h->gen == __atomic_load_n(&rsGen, __ATOMIC_ACQUIRE) && !__atomic_load_n(&rsDone, __ATOMIC_ACQUIRE)) {
     snprintf(rsOut, sizeof rsOut, "%s", h->last[0] ? h->last : h->in);
     fprintf(stderr, "[video-tizen] resolved in %u ms (%s, status %d)\n", (unsigned)(SDL_GetTicks() - t0), h->last[0] ? "redirected" : "direct", r);
@@ -202,8 +217,8 @@ static void open_url(const char *u, int startMs) {
   start_player(u, startMs);
 }
 static void start_player(const char *u, int startMs) {
-  drop(); if (!q_idle()) { snprintf(deferUrl, sizeof deferUrl, "%s", u); deferMs = startMs; deferOn = 1; st = VID_LOADING; err[0] = 0; posSec = startMs > 0 ? startMs / 1000.0 : 0; durSec = 0; return; } deferOn = 0;
-  tGen++; startWait = 0; audioUnsup = 0; evPrepared = evCompleted = evError = evSeekDone = 0; evBuffering = -1; prepared = 0; infoWait = 0; seeking = 0; liveShown = 0; err[0] = 0; setWin = 0;
+  drop(); if (!q_idle() || sbh_clip_open()) { snprintf(deferUrl, sizeof deferUrl, "%s", u); deferMs = startMs; deferOn = 1; st = VID_LOADING; err[0] = 0; posSec = startMs > 0 ? startMs / 1000.0 : 0; durSec = 0; return; } deferOn = 0;
+  rateSent = 100; tGen++; startWait = 0; audioUnsup = 0; evPrepared = evCompleted = evError = evSeekDone = 0; evBuffering = -1; prepared = 0; infoWait = 0; seeking = 0; liveShown = 0; err[0] = 0; setWin = 0;
   posSec = pendingSeekMs > 0 ? pendingSeekMs / 1000.0 : startMs > 0 ? startMs / 1000.0 : 0; posAt = 0; durSec = 0; if (startMs > 0) pendingSeekMs = startMs; vW = vH = 0; /* (a jump asked before it started is kept) */
   if (!lib || !P.create) { st = VID_ERROR; snprintf(err, sizeof err, "no media player on this TV"); return; }
   /* (created here, the worker idle: nothing of ours ahead of these in the player service) */
@@ -215,11 +230,16 @@ static void start_player(const char *u, int startMs) {
   if (P.set_error_cb) TC("set_error_cb", P.set_error_cb(pl, on_error, g));
   if (P.set_buffering_cb) TC("set_buffering_cb", P.set_buffering_cb(pl, on_buffering, g));
   { int sw, sh; screen(&sw, &sh); if (P.set_ecore_wl_display && win) { int r = TC("set_ecore_wl_display", P.set_ecore_wl_display(pl, DT_OVERLAY, win, 0, 0, sw, sh)); fprintf(stderr, "[video-tizen] display on the window: %d\n", r); setWin = 1; } }
-  place_on(pl); /* (its place and crop, before it prepares: the worker idle) */
   if (startSilent) { vol = 0; volFrom = volTo = 0; volMs = 0; } /* (a film held for its previews: its sound never starts before it does) */
-  if (P.set_volume) TC("set_volume", P.set_volume(pl, vol / 100.0f, vol / 100.0f)); volSent = vol;
+  /* the newer TVs (hosts B, C, D): only the source, its callbacks, the window and letter box before it prepares, as the
+     reference does there; its place, crop and volume once it is prepared, before it starts (Q_READY) */
+  if (sbh_newer()) { if (P.set_display_mode) TC("set_display_mode", P.set_display_mode(pl, DM_LETTER_BOX)); volSent = -1; }
+  else { place_on(pl); /* (its place and crop, before it prepares: the worker idle) */
+    if (P.set_volume) TC("set_volume", P.set_volume(pl, vol / 100.0f, vol / 100.0f)); volSent = vol; }
+  { static int said; if (said < 3) { said++; sbh_trace("player", "prepare"); } }
   int r = TC("prepare_async", P.prepare_async(pl, on_prepared, g));
   fprintf(stderr, "[video-tizen] prepare %s -> %d\n", u, r);
+  evLoadAt = now_s(); evBufOn = 0; fprintf(stderr, "[video] ev load %s\n", r ? "refused" : "sent"); /* (the event lines in the webOS shape: one timeline on every TV) */
   st = r == 0 ? VID_LOADING : VID_ERROR; if (r) snprintf(err, sizeof err, "the player refused the stream (%d)", r);
 }
 
@@ -265,13 +285,18 @@ int video_text_tracks(VidTrack *out, int max) { (void)out; (void)max; return 0; 
 void video_select_text(int idx) { if (!pl || !prepared) return; q_put(idx < 0 ? Q_SUBOFF : Q_SUBON, pl, idx, 0); }
 void video_set_window(float x, float y, float w, float h) {
   int sw, sh; screen(&sw, &sh); if (x < 0) x = 0; if (y < 0) y = 0; if (w > sw) w = (float)sw; if (h > sh) h = (float)sh;
-  if (x == wx && y == wy && w == ww && h == wh && !cropOn) return; wx = x; wy = y; ww = w; wh = h; cropOn = 0; q_put(Q_PLACE, pl, 0, 0);
+  if (x == wx && y == wy && w == ww && h == wh && !cropOn && !cropFull) return; wx = x; wy = y; ww = w; wh = h; cropOn = 0; cropFull = 0; q_put(Q_PLACE, pl, 0, 0);
 }
 VidPlaneCaps video_plane_caps(void) { VidPlaneCaps c = { 0, 0, 0, 1 }; return c; }
 int video_partial_plane(void) { return P.set_display_roi_area != NULL; }
 int video_set_crop(int sx, int sy, int sw, int sh, float dx, float dy, float dw, float dh) {
-  if (!P.set_video_roi || !P.set_display_roi_area || sw <= 0 || sh <= 0) return 0; /* (no crop on this TV: the caller keeps the picture whole) */
-  cropOn = 1; csx = sx; csy = sy; csw = sw; csh = sh; cdx = dx; cdy = dy; cdw = dw; cdh = dh; q_put(Q_PLACE, pl, 0, 0);
+  if (!P.set_video_roi || !P.set_display_roi_area || sw <= 0 || sh <= 0) { /* no source crop on this TV (a 2018 set's player has none): */
+    int scw, sch; screen(&scw, &sch);
+    if (P.set_display_mode && sw > 0 && sh > 0 && dx <= 0.5f && dy <= 0.5f && dw >= scw - 1 && dh >= sch - 1) { /* a picture past the screen: the TV's own cropped full screen */
+      if (!cropFull) fprintf(stderr, "[video-tizen] no source crop on this TV: its own cropped full screen instead\n");
+      cropFull = 1; cropOn = 0; wx = 0; wy = 0; ww = (float)scw; wh = (float)sch; q_put(Q_PLACE, pl, 0, 0); return 1; }
+    return 0; } /* (else the caller keeps the picture whole) */
+  cropFull = 0; cropOn = 1; csx = sx; csy = sy; csw = sw; csh = sh; cdx = dx; cdy = dy; cdw = dw; cdh = dh; q_put(Q_PLACE, pl, 0, 0);
   fprintf(stderr, "[video-tizen] crop %d,%d %dx%d of %dx%d into %.0f,%.0f %.0fx%.0f\n", sx, sy, sw, sh, vW, vH, dx, dy, dw, dh); return 1;
 }
 void video_set_surface(int w, int h) { (void)w; (void)h; }
@@ -280,8 +305,9 @@ int video_edge_colors(uint32_t *out4) { (void)out4; return 0; }
 
 void video_pump(void) {
   vol_tick();
+  if (pl && prepared && rateWant != rateSent && st == VID_PLAYING && now_s() - rateAt >= 0.35) { rateSent = rateWant; q_put(Q_RATE, pl, rateSent, 0); } /* (the speed: once a change, playing) */
   { int d = __atomic_load_n(&rsDone, __ATOMIC_ACQUIRE); if (d && d == rsGen) { char u[4096]; snprintf(u, sizeof u, "%s", rsOut); __atomic_store_n(&rsDone, 0, __ATOMIC_RELEASE); start_player(u, rsStart); } }
-  if (deferOn && q_idle()) { char u[4096]; snprintf(u, sizeof u, "%s", deferUrl); deferOn = 0; start_player(u, deferMs); } /* (the stream before is closed: this one starts) */
+  if (deferOn && q_idle() && !sbh_clip_open()) { char u[4096]; snprintf(u, sizeof u, "%s", deferUrl); deferOn = 0; start_player(u, deferMs); } /* (the stream before is closed: this one starts) */
   if (!pl) return;
   if (startFailGen && (unsigned)startFailGen == curGen) { startFailGen = 0; st = VID_ERROR; snprintf(err, sizeof err, "the player would not start"); return; }
   if (evError) { int e = evError; evError = 0; unsigned c = (unsigned)e & 0xff;
@@ -296,11 +322,16 @@ void video_pump(void) {
     if (c == 0x2e) snprintf(err, sizeof err, "200 audio codec not supported (0x%x)", (unsigned)e);
     else if (c == 0x2f || c == 0x24) snprintf(err, sizeof err, "203 video codec or format not supported (0x%x)", (unsigned)e);
     else snprintf(err, sizeof err, "the TV's player stopped (0x%x)", (unsigned)e);
-    fprintf(stderr, "[video-tizen] error 0x%x: %s\n", (unsigned)e, err); return; }
-  if (evPrepared) { evPrepared = 0; infoWait = 1; q_put(Q_INFO, pl, (int)curGen, 0); } /* (its details read by the worker) */
+    { static int said; if (said < 3) { said++; char d[48]; snprintf(d, sizeof d, "error 0x%x", (unsigned)e); sbh_trace("player", d); } }
+    fprintf(stderr, "[video-tizen] error 0x%x: %s\n", (unsigned)e, err); fprintf(stderr, "[video] ev error 0x%x after %.1f s\n", (unsigned)e, now_s() - evLoadAt); return; }
+  if (evPrepared) { evPrepared = 0; infoWait = 1;
+    if (sbh_newer()) { volSent = vol; q_put(Q_READY, pl, vol, 0); }
+    { static int said; if (said < 3) { said++; sbh_trace("player", "prepared"); } }
+    q_put(Q_INFO, pl, (int)curGen, 0); } /* (its details read by the worker) */
   if (infoWait) { pthread_mutex_lock(&pmu); int ok = pub.infoGen == curGen; double d = pub.dur; int w = pub.w, h = pub.h; char ac[32], vc[32]; snprintf(ac, sizeof ac, "%s", pub.ac); snprintf(vc, sizeof vc, "%s", pub.vc); pthread_mutex_unlock(&pmu);
     if (ok) { infoWait = 0; prepared = 1; tGen++; if (d > 0) durSec = d; vW = w; vH = h;
       fprintf(stderr, "[video-tizen] prepared: %dx%d, %.0f s, audio %s, video %s\n", vW, vH, durSec, ac, vc);
+      fprintf(stderr, "[video] ev prepared %dx%d after %.1f s\n", vW, vH, now_s() - evLoadAt);
       if (cropOn) q_put(Q_PLACE, pl, 0, 0); /* (the crop needs the frame's size) */
       pthread_mutex_lock(&qmu); polH = pl; polGen = curGen; pthread_mutex_unlock(&qmu);
       if (pendingSeekMs > 0 && P.set_play_position) { seeking = 1; seekTo = pendingSeekMs / 1000.0; seekAt = now_s(); q_put(Q_SEEK, pl, pendingSeekMs, (int)curGen); } pendingSeekMs = -1;
@@ -321,8 +352,13 @@ void video_pump(void) {
     if (s >= 0) { int moved = s > posSec + 0.01;
       /* the player plays and the picture moves: playing, whatever its last buffering word was */
       if (moved && ps == PS_PLAYING && (st == VID_BUFFERING || st == VID_LOADING)) { st = VID_PLAYING; evBuffering = -1; }
+      if (st == VID_PLAYING && moved && !liveShown) fprintf(stderr, "[video] ev first picture at %.1f s, %.1f s after load\n", s, now_s() - evLoadAt);
       if (st == VID_PLAYING && moved) liveShown = 1; posSec = s; posAt = pat; } }
+  if ((st == VID_BUFFERING) != evBufOn) { evBufOn = st == VID_BUFFERING; fprintf(stderr, "[video] ev buffering %s at %.1f s\n", evBufOn ? "start" : "end", posSec); }
 }
 
 /* (from the host's thread, the app sent to the back: the player is paused by the worker at once, whatever the app's loop is doing) */
 void video_pause_now(void) { if (pl && prepared && P.pause && (st == VID_PLAYING || st == VID_BUFFERING)) { q_put(Q_PAUSE, pl, 0, 0); st = VID_PAUSED; wantPause = 1; } }
+void video_set_rate(float r) { if (r < 0.25f || r > 4) r = 1; rateWant = (int)(r * 100 + 0.5f); rateAt = now_s(); }
+int video_rate_refused(void) { int r = rateRefused; rateRefused = 0; return r; }
+void video_ss_tick(void) {} /* (the TV's screen-saver request is a webOS service; nothing to ask on Samsung) */

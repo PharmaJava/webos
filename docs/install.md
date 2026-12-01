@@ -2,7 +2,7 @@
 
 You switch the TV to Developer Mode once, then install one file from a computer on the same network. About ten minutes.
 
-**You need:** a Samsung TV (Tizen 4.0 or later; see [Compatibility](compatibility.md)), a computer on the same Wi-Fi or cable network, and the file `stremio-origin-tizen-1.1.0.tpk` from this repository's Releases page.
+**You need:** a Samsung TV (Tizen 4.0 or later; see [Compatibility](compatibility.md)), a computer on the same Wi-Fi or cable network, and the file `stremio-origin-tizen-1.2.0.tpk` from this repository's Releases page.
 
 ## Steps
 1. **On the computer, note its IP address** (in its network settings; it looks like four numbers with dots).

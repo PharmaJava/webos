@@ -119,6 +119,39 @@ static class Tests
           Eq(StartCode.BlankBefore(ok) == null ? 1 : 0, 1, "a good start before: nothing");
           var ls = StremioOrigin.Start.FailLayout.Lines("A4-30", "t", "TV", null, prev, "Press OK to start"); Eq(ls[ls.Count - 1].Key, "Press OK to start", "its own last line"); }
 
+        // the start before ended in front by itself: its code, how it ended from the app's own log
+        { var d = new List<string> { "picker tizen 9.0 model X", "pick D", "start D X tizen 9.0", "library system lib", "gl 1920x1080, alpha 8 bits", "init started", "frame f", "steady s", "key Return",
+                                     "picker tizen 9.0 model X", "pick D", "start D X tizen 9.0" };
+          var prev = StartCode.DiedBefore(d); Eq(prev != null ? 1 : 0, 1, "a start that ended in front without a word: found");
+          var su = StartCode.Summarise(prev); Eq(StartCode.Format(su.Host, su.Stage, StartCode.ClosedByItself), "D7-31", "its code: host D, stage 7 (key), reason 31");
+          var away = new List<string>(d); away.Insert(9, "back"); Eq(StartCode.DiedBefore(away) == null ? 1 : 0, 1, "ended while at the back: nothing");
+          var paused = new List<string>(d); paused.Insert(9, "life pause"); Eq(StartCode.DiedBefore(paused) == null ? 1 : 0, 1, "ended after a pause: nothing");
+          var again = new List<string>(paused); again.Insert(10, "life resume"); Eq(StartCode.DiedBefore(again) != null ? 1 : 0, 1, "back in front, then ended: found");
+          var ex = new List<string>(d); ex.Insert(9, "exit 0"); Eq(StartCode.DiedBefore(ex) == null ? 1 : 0, 1, "the app closed itself: nothing");
+          var bl = new List<string>(d); bl.Insert(9, "blank b"); Eq(StartCode.DiedBefore(bl) == null ? 1 : 0, 1, "a blank start has its own screen: nothing here");
+          Eq(StartCode.DiedBefore(d.GetRange(0, 9)) == null ? 1 : 0, 1, "only one start: nothing");
+          string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "sb-lastlog-test"); System.IO.Directory.CreateDirectory(dir);
+          string log = "2026-11-17T10:00:00.000Z [start] old session\n2026-11-17T10:05:00.000Z [exit] bye\n"
+                     + "2026-11-17T12:00:00.100Z [start] 2048 MB of RAM, drawing size full\n2026-11-17T12:00:00.200Z [start] Tizen window 1920x1080 drawable 1920x1080\n"
+                     + "2026-11-17T12:00:05.000Z [home] loading https://v3-cinemeta.strem.io/catalog/movie/top.json?token=SECRET\n"
+                     + "2026-11-17T12:00:14.900Z [mem] app 300 MB\n[crash] signal 11\n[crash] version 1.1.0 build abc addr 0x0 pc 0x1234 lr 0x5678\n[crash] stack 1234 5678\n"
+                     + "b6000000-b6800000 r-xp 00000000 00:00 0 /x/lib/libstremioorigin.so\n[crash] end\n";
+          System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "applog.log"), log);
+          var li = StremioOrigin.Start.LastLog.Read(dir, 10);
+          Eq(li.Crashed ? 1 : 0, 1, "the log's crash lines: a crash");
+          Eq((int)li.RanSec, 14, "it ran 14 s (its first line to its last timed one, to the second)");
+          Eq(li.Crash.Count, 3, "signal, where and stack kept (the end mark left out)");
+          Eq(string.Join("|", li.Tail).Contains("SECRET") ? 1 : 0, 0, "no query string of an address on the screen");
+          Eq(string.Join("|", li.Tail).Contains("12:00:05 [home] loading https://v3-cinemeta.strem.io/..") ? 1 : 0, 1, "times to the second, addresses to their host");
+          Eq(string.Join("|", li.Tail).Contains("old session") ? 1 : 0, 0, "only the start before's lines");
+          System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "applog.log"), "2026-11-17T12:00:00.000Z [start] a\n2026-11-17T12:30:00.000Z [home] still here\n");
+          var lo = StremioOrigin.Start.LastLog.Read(dir, 10); Eq(lo.Crashed ? 1 : 0, 0, "no crash lines: no crash"); Eq(lo.RanSec > 300 ? 1 : 0, 1, "a long run: told apart (the TV switched off)");
+          var lines = StremioOrigin.Start.FailLayout.Lines("D7-31", "The last start crashed", "TV X / Tizen 9.0", li.Crash, prev, "Press OK to start");
+          Eq(StremioOrigin.Start.FailLayout.Report("D7-31", lines, 2400) != null ? 1 : 0, 1, "its code to scan, with the longer report");
+          { var det = new List<string>(li.Crash); det.AddRange(li.Tail); var full = StremioOrigin.Start.FailLayout.Lines("D7-31", "The last start crashed", "TV X / Tizen 9.0", det, prev, "Press OK to start");
+            string pv = Environment.GetEnvironmentVariable("SB_PREVIEW"); if (!string.IsNullOrEmpty(pv)) System.IO.File.WriteAllBytes(pv, StremioOrigin.Start.FailLayout.Make(full, 1920, 1080, StremioOrigin.Start.FailLayout.Report("D7-31", full, 2400)).Png()); }
+          System.IO.Directory.Delete(dir, true); }
+
         Console.WriteLine((failed == 0 ? "PASS " : "FAILED ") + (run - failed) + " of " + run);
         return failed == 0 ? 0 : 1;
     }

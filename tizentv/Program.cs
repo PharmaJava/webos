@@ -45,8 +45,8 @@ namespace StremioOrigin
 
     class Program : TVGLApplication
     {
-        [DllImport("libGLESv2.so")] static extern void glClearColor(float r, float g, float b, float a);
-        [DllImport("libGLESv2.so")] static extern void glClear(uint mask);
+        static void glClearColor(float r, float g, float b, float a) { Gles.ClearColor(r, g, b, a); }   // (GLES by name: FailText.cs)
+        static void glClear(uint mask) { Gles.Clear(mask); }
         const uint GL_COLOR_BUFFER_BIT = 0x4000;
         [DllImport("libdl.so.2")] static extern IntPtr dlopen(string path, int flags);
         [DllImport("libdl.so.2")] static extern IntPtr dlsym(IntPtr h, string sym);
@@ -140,11 +140,37 @@ namespace StremioOrigin
                 }
                 catch (Exception e) { Log("the start before: " + e.Message); }
             }
+            else
+            {
+                // the start before ended in front by itself (a crash, or the TV ended it): how, from the app's own log, first
+                List<string> morreu = null; StremioOrigin.Start.LastLog.Info ult = null;
+                try { morreu = StremioOrigin.Start.StartCode.DiedBefore(StartTrace.All()); } catch { }
+                if (morreu != null) { try { ult = StremioOrigin.Start.LastLog.Read(dados, 10); } catch { ult = new StremioOrigin.Start.LastLog.Info(); } }
+                bool desenhou = false; if (morreu != null) foreach (string l in morreu) if (l.StartsWith("frame")) desenhou = true;
+                if (morreu != null && (ult.Crashed || (ult.RanSec >= 0 && ult.RanSec < 300) || !desenhou))
+                {
+                    Log("the start before closed by itself: its code first");
+                    StartTrace.Mark("note", "the start before closed by itself" + (ult.Crashed ? " (a crash)" : "") + ": its code shown");
+                    try
+                    {
+                        var su = StremioOrigin.Start.StartCode.Summarise(morreu);
+                        string codigo = StremioOrigin.Start.StartCode.Format(su.Host, su.Stage, StremioOrigin.Start.StartCode.ClosedByItself);
+                        var det = new List<string>(ult.Crash); det.AddRange(ult.Tail);
+                        var linhas = StremioOrigin.Start.FailLayout.Lines(codigo, ult.Crashed ? "The last start crashed" : "The last start closed by itself", $"TV {md0 ?? "?"} / Tizen {tv0 ?? "?"} / {RuntimeInformation.FrameworkDescription}", det, morreu, "Press OK to start");
+                        FailText.Show(linhas, W, H, StremioOrigin.Start.FailLayout.Report(codigo, linhas, 2400));
+                        emAviso = true; arranque = () => Arranca(dir, dados);
+                        return;
+                    }
+                    catch (Exception e) { Log("the start before: " + e.Message); }
+                }
+            }
             Arranca(dir, dados);
         }
 
+        string dadosDir;   // (the data folder: the app's own log is read from it when it stops before its first picture)
         void Arranca(Tizen.Applications.DirectoryInfo dir, string dados)
         {
+            dadosDir = dados;
 
             string raiz = Path.GetFullPath(Path.Combine(dir.Resource, ".."));
             string bundled = Path.Combine(raiz, "lib", "libstremioorigin.so");
@@ -167,6 +193,7 @@ namespace StremioOrigin
             {
                 string art = Path.Combine(dir.Resource, "art");
                 Log("Initializing Stremio Origin: art=" + art + ", data=" + dados);
+                StartTrace.Mark("note", "begin init");
                 if (SbLib.Iniciar(art, dados, W, H) != 0)
                 {
                     string err = Marshal.PtrToStringAnsi(SbLib.Erro()) ?? "sb_host_init returned non-zero";
@@ -211,6 +238,14 @@ namespace StremioOrigin
             if (!rodando) { try { glClearColor(0f, 0f, 0f, 1f); glClear(GL_COLOR_BUFFER_BIT); } catch (Exception e) { if (!clearSaid) { clearSaid = true; Log("clear: " + e.Message); } } return true; } // (nothing drawn yet: black, never an undrawn buffer)
             if (!teclasReservadas) { teclasReservadas = true; ReservaTeclasMidia(); }
             int r = SbLib.Quadro();
+            if (r < 0 && !primeiroQuadro)
+            {   // the app stopped before its first picture: why, on screen (its own last log lines), never a silent close
+                Log("the app stopped before its first picture");
+                rodando = false; var det = new List<string>();
+                try { var ult = StremioOrigin.Start.LastLog.Read(dadosDir, 12); det.AddRange(ult.Crash); det.AddRange(ult.Tail); } catch { }
+                Erro(FalhaAntes, "The app stopped before its first picture", det.ToArray());
+                return true;
+            }
             if (r < 0) { fim = true; Log("app ended: closing"); Exit(); return false; } // (the app quit: the process ends with it, it was left spinning on the core and holding the package)
             if (r > 0 && !primeiroQuadro) { primeiroQuadro = true; Log("First frame rendered successfully."); }
             // the TV's own keyboard while the app asks for typed text (Search's keyboard button)
@@ -223,8 +258,8 @@ namespace StremioOrigin
         }
 
         // the TV's Home or another app over this one: the app is told, as on webOS (playback pauses and keeps its place)
-        protected override void OnPause() { base.OnPause(); Log("to the back"); try { if (rodando) SbLib.Vida?.Invoke(0); } catch { } }
-        protected override void OnResume() { base.OnResume(); Log("back in front"); try { if (rodando) SbLib.Vida?.Invoke(1); } catch { } }
+        protected override void OnPause() { base.OnPause(); Log("to the back"); StartTrace.Mark("life", "pause"); try { if (rodando) SbLib.Vida?.Invoke(0); } catch { } }
+        protected override void OnResume() { base.OnResume(); Log("back in front"); StartTrace.Mark("life", "resume"); try { if (rodando) SbLib.Vida?.Invoke(1); } catch { } }
 
         protected override void OnKeyEvent(GLKey k)
         {
@@ -302,7 +337,9 @@ namespace StremioOrigin
                 return false;
             }
 
-            // Route 0: the system's loader, straight from the package (a TV that allows it needs nothing more)
+            // Route 0: the system's loader, straight from the package. Not on these sets: the reference found a package file
+            // refused there (UEP) on 4.0 and 5.x; memfd and the own loader are the ways in, as they are in the reference
+            if (false)
             try
             {
                 dlerror();
@@ -317,6 +354,7 @@ namespace StremioOrigin
             catch (Exception e) { Log("Route 0 (dlopen) exception: " + e.Message); }
 
             // Route 1: memfd + dlopen(/proc/self/fd/N)
+            StartTrace.Mark("note", "begin memfd");
             try
             {
                 if (Metodo1_Memfd(elf, out falhaMemfd))
@@ -328,6 +366,7 @@ namespace StremioOrigin
             catch (Exception e) { falhaMemfd = "Exception " + e.GetType().Name + ": " + e.Message; }
 
             // Route 2: In-memory ELF loader
+            StartTrace.Mark("note", "begin own loader");
             try
             {
                 if (Metodo2_CarregadorElf(elf, out falhaElf))
@@ -451,8 +490,7 @@ namespace StremioOrigin
             }
 
             var pre = new List<string> { "libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1",
-                                         "libEGL.so.1", "libGLESv2.so.2", "libEGL.so", "libGLESv2.so",
-                                         "libSDL2-2.0.so.0", "libSDL2.so", "libz.so.1", "libz.so" };
+                                         "libEGL.so.1", "libGLESv2.so.2", "libEGL.so", "libGLESv2.so" };   // (SDL and zlib are inside the library: the TV's own never loaded beside them)
             foreach (var idx in needed) pre.Add(LeCStr(e, oStrtab + (int)idx));
             foreach (var lib in pre) if (!string.IsNullOrEmpty(lib)) dlopen(lib, RTLD_NOW | RTLD_GLOBAL);
 
@@ -743,7 +781,7 @@ namespace StremioOrigin
         }
 
         // this host's fail reasons, as in the codes of the other hosts and the picker (01-09 the picker's, 10-19 the newer hosts')
-        const int FalhaCarga = 20, FalhaInicio = 21, FalhaOutra = 29;
+        const int FalhaCarga = 20, FalhaInicio = 21, FalhaAntes = 22, FalhaOutra = 29;
 
         void Erro(int razao, string titulo, params string[] detalhes)
         {
@@ -761,9 +799,34 @@ namespace StremioOrigin
             emErro = true;
         }
 
-        static void Main(string[] args)
+        // The package's entry. Sets from 2018 to 2020 (Tizen 4.0 to 5.5) run this host straight away, nothing in front of
+        // it (the way the reference's package for those sets starts, and the way it was proven on a Tizen 4.0 set); the
+        // newer sets are handed to the picker, which starts the host made for them (B, C or D) before any window is made.
+        static bool handed;
+        static int Main(string[] args)
         {
-            new Program().Run(args);
+            if (!handed && !OlderSet())
+            {
+                handed = true;   // (were the picker ever to choose this host itself, its entry comes back here and runs it)
+                return StremioOrigin.Start.Picker.Main(args);
+            }
+            RunHere(args);
+            return 0;
         }
+
+        // Tizen below 6 (a version that cannot be read: not this host's to say, the picker decides)
+        static bool OlderSet()
+        {
+            try
+            {
+                if (!Information.TryGetValue<string>("http://tizen.org/feature/platform.version", out string v) || string.IsNullOrEmpty(v)) return false;
+                int dot = v.IndexOf('.'); int major;
+                return int.TryParse(dot < 0 ? v : v.Substring(0, dot), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out major) && major < 6;
+            }
+            catch { return false; }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void RunHere(string[] args) { new Program().Run(args); }
     }
 }

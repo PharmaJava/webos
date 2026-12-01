@@ -2,6 +2,7 @@
 #include "platform/plat.h"
 #include "core/keys.h"
 #include "core/applog.h"
+#include "core/crashrep.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,40 @@ static int ensure_dir(const char *d) {
   return (stat(d, &st) == 0 && S_ISDIR(st.st_mode));
 }
 
+/* the network as the TV tells it, one line in the log when it changes ("[ctx] net wifi, online"), as webOS writes it
+   from its connection manager: here from Tizen's connection API (opened by name; a TV without it writes nothing),
+   asked every 10 s on a thread of its own */
+#include <pthread.h>
+static void *net_watch(void *a) {
+  (void)a; void *lib = dlopen("libcapi-network-connection.so.1", RTLD_NOW | RTLD_LOCAL); if (!lib) return NULL;
+  int (*create)(void **) = (int (*)(void **))dlsym(lib, "connection_create");
+  int (*get_type)(void *, int *) = (int (*)(void *, int *))dlsym(lib, "connection_get_type");
+  int (*cur_prof)(void *, void **) = (int (*)(void *, void **))dlsym(lib, "connection_get_current_profile");
+  int (*inet)(void *, int *) = (int (*)(void *, int *))dlsym(lib, "connection_profile_get_internet_state");
+  int (*prof_free)(void *) = (int (*)(void *))dlsym(lib, "connection_profile_destroy");
+  void *h = NULL; if (!create || !get_type || create(&h) != 0 || !h) return NULL;
+  char last[48] = "";
+  for (;;) {
+    int ty = 0; const char *kind = get_type(h, &ty) == 0 ? (ty == 3 ? "ethernet" : ty == 1 ? "wifi" : ty == 0 ? "none" : "other") : "?";
+    const char *on = "?";
+    if (ty == 0) on = "no internet";
+    else if (cur_prof && inet) { void *pr = NULL; int st = -1; if (cur_prof(h, &pr) == 0 && pr) { if (inet(pr, &st) == 0) on = st == 1 ? "online" : "no internet"; if (prof_free) prof_free(pr); } }
+    char now[48]; snprintf(now, sizeof now, "%s, %s", kind, on);
+    if (strcmp(now, last)) { snprintf(last, sizeof last, "%s", now); crashrep_set_net(now); } /* (its "[ctx] net" line: crashrep_set_net writes it) */
+    sleep(10);
+  }
+  return NULL;
+}
+/* the TV's screen, for the freeze watch and the reports (crashrep_power: "Active" on, anything else off): the
+   display state every 2 s, where the TV's system library answers it (no answer: nothing said, the screen counts as on) */
+static void *power_watch(void *a) {
+  (void)a; void *lib = dlopen("libcapi-system-device.so.0", RTLD_NOW | RTLD_LOCAL); if (!lib) return NULL;
+  int (*get)(int *) = (int (*)(int *))dlsym(lib, "device_display_get_state"); int st = -1; if (!get || get(&st) != 0) return NULL;
+  for (;;) { if (get(&st) == 0) crashrep_power(st == 2 ? "Screen Off" : "Active"); /* (0 normal, 1 dim: on; 2 off) */ sleep(2); }
+  return NULL;
+}
+static void net_watch_start(void) { static int on; if (on) return; on = 1; { pthread_t pw; if (pthread_create(&pw, NULL, power_watch, NULL) == 0) pthread_detach(pw); } pthread_t t; if (pthread_create(&t, NULL, net_watch, NULL) == 0) pthread_detach(t); }
+
 void plat_pre_init(const char *appId) {
   const char *envArt = getenv("SB_ASSET_DIR");
   if (envArt && envArt[0]) {
@@ -40,10 +75,11 @@ void plat_pre_init(const char *appId) {
 
   ensure_dir(dataDir);
   applog_start(dataDir);
+  net_watch_start(); /* the network line for crash reports and Share logs ("[ctx] net …", share 38) */
   fprintf(stderr, "[store] data in %s\n", dataDir);
   fprintf(stderr, "[store] assets in %s\n", assetDir);
 
-  snprintf(devName, sizeof devName, "Samsung Smart TV (Tizen)");
+  snprintf(devName, sizeof devName, "Samsung Smart TV Tizen"); /* (no parentheses: the relay refuses them in a device header) */
 }
 
 void plat_post_window(SDL_Window *w) { (void)w; }
@@ -162,3 +198,5 @@ void plat_pointer_visible(int on) {
 int plat_panel_lines(void) {
   return 1080;
 }
+
+/* Home's editor on Samsung: the whole Customise Home, as on LG (board.c's home_rows_only() stays 0; Settings opens it, so a remote without yellow reaches it too) */

@@ -19,6 +19,7 @@
     <Compile Include="../../start/StartCode.cs" />
     <Compile Include="../../start/Qr.cs" />
     <Compile Include="../../start/FailLayout.cs" />
+    <Compile Include="../../start/LastLog.cs" />
     <PackageReference Include="Tizen.NET" Version="10.0.0.17508"><ExcludeAssets>Runtime</ExcludeAssets></PackageReference>
     <PackageReference Include="Tizen.NET.Sdk" Version="1.1.*" />
   </ItemGroup>

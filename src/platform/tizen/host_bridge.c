@@ -297,6 +297,7 @@ static const struct { const char *name; SDL_Keycode key; } KEYS[] = {
   { "XF86AudioForward", SDLK_AUDIOFASTFORWARD }, { "MediaFastForward", SDLK_AUDIOFASTFORWARD }, { "FastForward", SDLK_AUDIOFASTFORWARD },
   { "XF86RaiseChannel", SDLK_PAGEUP }, { "ChannelUp", SDLK_PAGEUP }, { "XF86LowerChannel", SDLK_PAGEDOWN }, { "ChannelDown", SDLK_PAGEDOWN },
   { "XF86Red", SDLK_F1 }, { "Red", SDLK_F1 }, { "XF86Green", SDLK_F2 }, { "Green", SDLK_F2 },
+  { "XF86ChannelGuide", SDLK_F2 }, /* the Smart Remote's CH key pressed (Samsung: it has no colour keys): the green key's work, Search, and in live TV the favourites */
   { "XF86Yellow", SDLK_F3 }, { "Yellow", SDLK_F3 }, { "XF86Blue", SDLK_F4 }, { "Blue", SDLK_F4 },
 };
 
@@ -332,6 +333,26 @@ SBH_API void sb_host_life(int front) {
 }
 
 SBH_API void sb_host_window(void *native) { B.window = native; }
+/* host D's silent clip: 1 while its player is open, 0 once it is closed; the app's own player waits for it (one player of
+   the TV's at a time, as the reference keeps it: two at once is what the TV's player service is least tried with) */
+static volatile int clipOpen, lowMem; static volatile double clipSince;
+SBH_API void sb_host_clip(int open) { clipSince = now_s(); clipOpen = open ? 1 : 0; sbh_trace("note", open ? "silent clip open" : "silent clip closed"); }
+/* the TV says its memory is low: the app gives back what it can make again, at its next memory check */
+SBH_API void sb_host_low_memory(void) { lowMem = 1; sbh_trace("note", "the TV said its memory is low"); }
+/* the newer TVs' hosts (B, C, D) say so before sb_host_init; host A never calls it */
+static volatile int newerHost;
+SBH_API void sb_host_newer(void) { newerHost = 1; }
+int sbh_newer(void) { return newerHost; }
+/* the TV's model name, read once from the system's own information (the same on every Tizen) */
+const char *sbh_tv_model(void) {
+  static char m[64]; static int done; if (done) return m; done = 1;
+  void *si = dlopen("libcapi-system-info.so.0", RTLD_NOW); if (!si) return m;
+  int (*get)(const char *, char **) = (int (*)(const char *, char **))dlsym(si, "system_info_get_platform_string");
+  char *v = NULL; if (get && get("http://tizen.org/system/model_name", &v) == 0 && v) { snprintf(m, sizeof m, "%s", v); free(v); }
+  return m;
+}
+int sbh_clip_open(void) { return clipOpen && now_s() - clipSince < 10; } /* (10 s at most: a close that never came does not hold the app's player) */
+int sbh_low_take(void) { if (!lowMem) return 0; lowMem = 0; return 1; }
 /* (asked by host D before its silent clip: a second player beside the app's is never opened) */
 SBH_API int sb_host_playing(void) { return B.begun && !B.ended && video_state() != VID_IDLE ? 1 : 0; }
 SBH_API const char *sb_host_error(void) { return B.err; }
