@@ -1,6 +1,21 @@
 {
- "version": "1.5.4",
+ "version": "1.5.6",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Spanish from Spain",
+   "text": "Titles, descriptions and posters in Spain’s Spanish (or Latin America’s, in Settings, Language). The Library in your language too."
+  },
+  {
+   "icon": "wn_new",
+   "title": "A dimming screensaver",
+   "text": "Settings, Appearance: the screen only darkens, at the level you choose. Delays up to an hour."
+  },
+  {
+   "icon": "wn_av",
+   "title": "HDR picture",
+   "text": "Settings, Playback: Dolby Vision, HDR10 or the file as it is. Sound for DTS films on LG’s 2025 TVs."
+  },
   {
    "icon": "wn_new",
    "title": "Incognito mode",

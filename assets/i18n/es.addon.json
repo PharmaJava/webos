@@ -11,5 +11,10 @@
 "Sent. Look at your TV.": "Enviado. Mira la tele.",
 "This isn’t an addon link (it ends in manifest.json).": "Esto no es un enlace de complemento (termina en manifest.json).",
 "Add an addon by its link": "Añade complementos con su enlace",
-"Settings, Addons, Add an addon: scan the code and paste the link on your phone. It goes to your Stremio account.": "Ajustes, Complementos, Añadir complemento: escanea el código y pega el enlace en el móvil. Se guarda en tu cuenta de Stremio."
+"Settings, Addons, Add an addon: scan the code and paste the link on your phone. It goes to your Stremio account.": "Ajustes, Complementos, Añadir complemento: escanea el código y pega el enlace en el móvil. Se guarda en tu cuenta de Stremio.",
+"Spanish from Spain": "Español de España",
+"Titles, descriptions and posters in Spain’s Spanish (or Latin America’s, in Settings, Language). The Library in your language too.": "Títulos, descripciones y carteles en español de España (o de Latinoamérica, en Ajustes, Idioma). La Biblioteca también en tu idioma.",
+"A dimming screensaver": "Un salvapantallas que oscurece",
+"Settings, Appearance: the screen only darkens, at the level you choose. Delays up to an hour.": "Ajustes, Apariencia: la pantalla solo se oscurece, al nivel que elijas. Esperas de hasta una hora.",
+"Settings, Playback: Dolby Vision, HDR10 or the file as it is. Sound for DTS films on LG’s 2025 TVs.": "Ajustes, Reproducción: Dolby Vision, HDR10 o el archivo tal cual. Sonido en las películas DTS en las TV LG de 2025."
 }
