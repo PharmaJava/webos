@@ -18,8 +18,8 @@ android {
         applicationId 'app.stremioclaude.phone'   // (Stremio Claude: its own id, so it installs beside the official app)
         minSdk 24
         targetSdk 35
-        versionCode 10506 /* x*10000 + y*100 + z: always above the last (Stremio Claude 1.5.3, as on LG) */
-        versionName '1.5.6'
+        versionCode 10507 /* x*10000 + y*100 + z: always above the last (Stremio Claude 1.5.3, as on LG) */
+        versionName '1.5.7'
     }
 
     compileOptions {
