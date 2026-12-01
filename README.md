@@ -18,6 +18,9 @@
 - Seek previews: a picture of the film on the seek bar, for debrid, direct and torrent links
 - Trakt: link with a code, scrobbling, rows on Home, watched marks and Continue Watching from Trakt
 - Home, Discover, Library and Search, with the addons from your Stremio account
+- Profiles: up to five people per account, with faces and an optional lock. They follow your Stremio account, and addons can be on or off per profile
+- Taste: Love, Like or Not for me, and a For you row on Home
+- Arrange rows on Home, and Search plays a pasted link or magnet
 - Film collections in order, in the Library too, and the next film after the credits
 - Live TV and sports from your addons, with All channels, Favorites, Recent and a preview as you browse
 - The best stream picked in one press, and a sources tray with a tab for each addon
@@ -34,8 +37,12 @@
 - Downloads to watch offline: torrents and direct links, a whole season or collection at once, kept in the app, a folder or on an SD card
 - Watch a download while it is still downloading, torrent or direct link
 - Cast to a TV running Stremio Origin: the TV plays and the phone is the full remote, with play, pause and seek, subtitles and audio tracks, and subtitle styling and sync
+- Casting a downloaded film brings its seek previews to the TV, and a profile switch on the phone switches the TV too
+- Subtitle sizes up to 300%, a format tag on every track (ASS, PGS, VobSub), picture subtitles drawn by the app, and real country flags
 - Torrents through a bundled engine, for playing and for downloads
-- Pinch to zoom, picture in picture with its subtitles, and a wider layout on tablets
+- Picture in picture when you leave the app (Android 8.0 and later), with its subtitles
+- DTS and TrueHD sound decoded in the app, and HDR10 where your phone supports it; Dolby Vision files play as their HDR10 or SDR layer
+- Pinch to zoom, and a wider layout on tablets
 - Play in the built-in player or send a stream to an external player
 - 28 languages, Arabic included (right to left); updates and Share logs from the app
 
@@ -47,8 +54,8 @@ Android 7.0 or later. Developed and tested on Android 14. [More](docs/compatibil
 
 ## Privacy
 - Sign-in goes directly to Stremio. Your account stays on the phone.
-- No analytics. Nothing is sent to the developer.
-- Logs stay on the phone. Sharing them is your choice: Settings > About > Share logs.
+- A short, scrubbed device report goes out once a day, and crash reports when the app crashes, so problems can be fixed per device. One switch turns them off: Settings > About. Never titles, links or accounts. [More](https://stremioorigin.com/privacy/)
+- Share logs are sent only when you press Share logs.
 - Casting talks only to TVs on your own network.
 
 ## Trakt
@@ -65,6 +72,7 @@ Stremio Origin uses Trakt but is not endorsed or certified by Trakt.
 - Interface sounds: [Interface Sounds](https://kenney.nl/assets/interface-sounds) by Kenney (CC0).
 - The glass look: [liquid-glass-react](https://github.com/rdev/liquid-glass-react) by rdev; the app ships a modified version.
 - Torrents: [Nuvio Engine](https://github.com/NuvioMedia/nuvio-engine) (GPL-3.0); the app ships a modified version.
+- Country flags: [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc. and other contributors (CC-BY 4.0).
 - Video: libVLC (LGPL-2.1 or later). Downloads: Gopeed's HTTP downloader (GPL-3.0). The full list is in `third_party/licenses/README.txt`.
 
 ## Licence

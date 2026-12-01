@@ -36,6 +36,11 @@ public final class VideoPlane {
     private static volatile long state, pos, dur, vw, vh, live; private static volatile float buffering = 100;
     private static volatile long posAt; /* when pos was read: the native side moves it on between reads */
     private static volatile String error = "";
+    /* the player's own events in the app's kept log (MainActivity.logLine: what Share logs and a crash report read), as
+       the TVs' "[video] ev" lines: opening, the first picture and how long it took, each real wait (half a second or
+       more: libVLC says "buffering" all the time), an error (libVLC gives no code), the end (SHARE 40) */
+    private static volatile long evOpenAt, evBufAt; private static volatile boolean evPic;
+    private static void ev(String s) { MainActivity.logLine("[video] ev " + s); }
     private static int wx, wy, ww, wh, spuWanted = -2, retries; private static String lastUrl;
 
     /* A stream that stops answering holds libVLC's stop() until its network read gives up (minutes on a stalled live
@@ -70,17 +75,17 @@ public final class VideoPlane {
         vlc = new LibVLC(a, o);
         events = ev -> {
             switch (ev.type) {
-                case MediaPlayer.Event.Opening: state = 1; break;
+                case MediaPlayer.Event.Opening: state = 1; ev("opening"); break;
                 case MediaPlayer.Event.Playing: state = 2; MainActivity.vPipUpdate(); if (spuWanted == -2 && player.getSpuTrack() != -1) player.setSpuTrack(-1); break;
                 case MediaPlayer.Event.Paused: state = 3; MainActivity.vPipUpdate(); break;
-                case MediaPlayer.Event.Buffering: buffering = ev.getBuffering(); break; /* it says this all the time while playing: a real wait is the time not moving (the native side sees it) */
-                case MediaPlayer.Event.EndReached: android.util.Log.i("StremioOrigin", "[video] end reached at " + pos + " of " + dur); state = 5; break;
+                case MediaPlayer.Event.Buffering: buffering = ev.getBuffering(); if (evPic) { if (buffering < 100f) { if (evBufAt == 0) evBufAt = System.nanoTime(); } else if (evBufAt != 0) { long w = (System.nanoTime() - evBufAt) / 1000000; evBufAt = 0; if (w >= 500) ev("waited " + w + " ms at " + pos / 1000 + " s"); } } break; /* it says this all the time while playing: a real wait is the time not moving (the native side sees it) */
+                case MediaPlayer.Event.EndReached: ev("end at " + pos / 1000 + " s of " + dur / 1000 + " s"); state = 5; break;
                 case MediaPlayer.Event.EncounteredError: /* a connection dropped mid-film: twice again from where it was, then the player hears it */
-                    if (live == 1 && pos > 0 && retries < 2 && lastUrl != null) { retries++; final long at = pos; ui.postDelayed(() -> reopen(at), 600); android.util.Log.i("StremioOrigin", "[video] dropped at " + at + " ms: again (" + retries + ")"); }
-                    else { state = 6; error = "VLC_ERROR"; android.util.Log.i("StremioOrigin", "[video] error at " + pos); } break;
+                    if (live == 1 && pos > 0 && retries < 2 && lastUrl != null) { retries++; final long at = pos; ui.postDelayed(() -> reopen(at), 600); ev("dropped at " + at + " ms: again (" + retries + ")"); }
+                    else { state = 6; error = "VLC_ERROR"; ev("error at " + pos / 1000 + " s (libVLC gives no code)"); } break;
                 case MediaPlayer.Event.TimeChanged: pos = ev.getTimeChanged(); posAt = System.nanoTime(); if (live == 0 && pos > 0) live = 1; if (vw <= 0 && !"fit".equals(sizeMode)) applySize(); break;
                 case MediaPlayer.Event.LengthChanged: dur = ev.getLengthChanged(); break;
-                case MediaPlayer.Event.Vout: vouts = ev.getVoutCount(); if (vouts > 0) { live = 1; vw = vh = 0; applySize(); } break;
+                case MediaPlayer.Event.Vout: vouts = ev.getVoutCount(); if (vouts > 0) { live = 1; vw = vh = 0; applySize(); if (!evPic) { evPic = true; ev("first picture after " + (System.nanoTime() - evOpenAt) / 1000000 + " ms"); } } break;
                 case MediaPlayer.Event.ESAdded: case MediaPlayer.Event.ESSelected: if (spuWanted == -2 && player.getSpuTrack() != -1) player.setSpuTrack(-1); if (!swDecode && legacyVideo()) { swDecode = true; final long at = pos; android.util.Log.i("StremioOrigin", "[video] an old video codec: decoded in software"); ui.post(() -> reopen(at)); } break; /* the file's subtitles stay off until the player asks (it shows its own) */
                 default: break;
             }
@@ -107,12 +112,17 @@ public final class VideoPlane {
         /* the surface replaced under a film (a turn, back from the background, picture in picture): pictures must flow
            again on the new one within a moment, else the film's output is attached to it afresh and opened there again */
         v.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder h) { surfAt = System.nanoTime(); if (lastUrl != null && live == 1) { final int d0 = shown(); ui.postDelayed(() -> { if (player != null && lastUrl != null && live == 1 && state == 2 && !userPaused && hasVideo() && (vouts == 0 || shown() == d0)) recover("the surface was replaced"); }, 1200); } }
+            @Override public void surfaceCreated(SurfaceHolder h) { surfAt = System.nanoTime();
+                if (surfGone && player != null) { surfGone = false; try { IVLCVout out = player.getVLCVout(); if (!out.areViewsAttached()) { out.setVideoView(view); out.attachViews(layoutL); if (view.getWidth() > 0 && view.getHeight() > 0 && !swDecode && !inPip()) out.setWindowSize(view.getWidth(), view.getHeight()); } } catch (Throwable e) { } } /* (its output on the new surface at once) */
+                if (lastUrl != null && live == 1) { final int d0 = shown(); ui.postDelayed(() -> { if (player != null && lastUrl != null && live == 1 && state == 2 && !userPaused && hasVideo() && (vouts == 0 || shown() == d0)) recover("the surface was replaced"); }, 1200); } }
             @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { }
-            @Override public void surfaceDestroyed(SurfaceHolder h) { } });
+            /* the surface taken away as the window closes for good (the small window dismissed, the app ended): the film's
+               output let go of it before it goes, on this thread, so libVLC never draws into a surface that is gone (it
+               crashed in the GPU's driver: the app ended while its film played in the small window) */
+            @Override public void surfaceDestroyed(SurfaceHolder h) { if (player == null) return; MainActivity act = MainActivity.self; if (act != null && !act.isFinishing() && !act.isDestroyed()) return; /* (only as the window closes for good: the small window dismissed, the app ended; behind, a turn or the small window itself are libVLC's own to handle) */ try { IVLCVout out = player.getVLCVout(); if (out.areViewsAttached()) { out.detachViews(); surfGone = true; } } catch (Throwable e) { } } });
         if (old != null) l.removeView(old); /* (its last picture gone with it: black under the page until the next one's first) */
     }
-    private static IVLCVout.OnNewVideoLayoutListener layoutL; private static volatile int vouts; private static long surfAt; private static int recoveries;
+    private static IVLCVout.OnNewVideoLayoutListener layoutL; private static volatile int vouts; private static long surfAt; private static int recoveries; private static volatile boolean surfGone; /* (the output let go of a surface taken away: attached again to the next) */
     /* the pictures shown so far (libVLC's own count), -1 unknown */
     private static int shown() { try { org.videolan.libvlc.interfaces.IMedia m = player.getMedia(); if (m == null) return -1; org.videolan.libvlc.interfaces.IMedia.Stats st = m.getStats(); m.release(); return st != null ? st.displayedPictures : -1; } catch (Throwable e) { return -1; } }
     /* the film has a picture at all (a radio stream, an audio file: never watched for one) */
@@ -198,7 +208,7 @@ public final class VideoPlane {
         try { IVLCVout out = player.getVLCVout(); if (out.areViewsAttached()) out.detachViews(); out.setVideoView(view); out.attachViews(layoutL); if (view.getWidth() > 0 && view.getHeight() > 0) out.setWindowSize(view.getWidth(), view.getHeight()); } catch (Throwable e) { }
         if (!userPaused) player.play(); }
     public static void load(final String url, final String headers, final long startMs) {
-        userPaused = false; run(() -> { lastUrl = url; retries = 0; stalls = 0;
+        userPaused = false; evOpenAt = System.nanoTime(); evPic = false; evBufAt = 0; run(() -> { lastUrl = url; retries = 0; stalls = 0;
             ensure(); if (player == null) return; fresh(); if (player == null) return; /* (the stream before let go off the main thread) */
             Media m = new Media(vlc, Uri.parse(url));
             swDecode = false; placeView(); m.setHWDecoderEnabled(true, false);
@@ -315,14 +325,16 @@ public final class VideoPlane {
         final ArrayList<String> out = new ArrayList<>(); final Object lock = new Object(); final boolean[] done = { false };
         run(() -> {
             if (player != null) { MediaPlayer.TrackDescription[] t = type == 1 ? player.getAudioTracks() : player.getSpuTracks(); int cur = type == 1 ? player.getAudioTrack() : player.getSpuTrack();
-                if (t != null) for (MediaPlayer.TrackDescription d : t) if (d.id >= 0) out.add(d.id + "|" + (d.name != null ? d.name : "") + "|" + (d.id == cur ? 1 : 0)); }
+                int ord = 0; if (t != null) for (MediaPlayer.TrackDescription d : t) if (d.id >= 0) { out.add((type == 2 ? ord : d.id) + "|" + (d.name != null ? d.name : "") + "|" + (d.id == cur ? 1 : 0)); ord++; } } /* (subtitles by their place in the file, 0, 1, 2..., as the app counts a file's tracks; libVLC's own ids are its business) */
             synchronized (lock) { done[0] = true; lock.notifyAll(); }
         });
         synchronized (lock) { long end = System.currentTimeMillis() + 300; while (!done[0]) { long w = end - System.currentTimeMillis(); if (w <= 0) break; try { lock.wait(w); } catch (InterruptedException e) { break; } } }
         return out.toArray(new String[0]);
     }
     /* a track by its id (-1: subtitles off) */
-    public static void select(final int type, final int id) { run(() -> { if (player == null) return; if (type == 1) player.setAudioTrack(id); else { spuWanted = id; player.setSpuTrack(id); } }); }
+    public static void select(final int type, final int id) { run(() -> { if (player == null) return; if (type == 1) { player.setAudioTrack(id); return; }
+        int vid = -1; if (id >= 0) { MediaPlayer.TrackDescription[] t = player.getSpuTracks(); int ord = 0; if (t != null) for (MediaPlayer.TrackDescription d : t) if (d.id >= 0) { if (ord == id) { vid = d.id; break; } ord++; } } /* (the file's n-th subtitle track: libVLC's id for it) */
+        spuWanted = vid; player.setSpuTrack(vid); }); }
     public static void addSubtitle(final String url, final boolean select) { run(() -> { if (player != null) player.addSlave(Media.Slave.Type.Subtitle, Uri.parse(url), select); }); }
     public static void spuDelay(final long us) { run(() -> { if (player != null) player.setSpuDelay(us); }); }
 

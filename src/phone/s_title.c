@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "phone/phone.h"
+#include "core/taste.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -23,7 +24,7 @@
 #include "screens/detail.h"
 #include "core/rating.h"
 
-typedef struct { const cJSON *v; char id[96], name[256], thumb[512], ov[700], date[32]; int ep, sn; } Ep;
+typedef struct { const cJSON *v; char id[SB_VID], name[256], thumb[512], ov[700], date[32]; int ep, sn; } Ep;
 typedef struct { int sn, first, n; } Season;
 static struct { DetailParams p; Item it; cJSON *meta; int gotMeta, openStreams; unsigned gen; Ep *eps; int ne; Season seasons[64]; int ns, cur; int tab; ItemList sim; int simGot; Scroll v, sv, fv; char genres[200], facts[2][120]; char cast[CASTN][96]; char face[CASTN][512]; char faceId[CASTN][16]; char role[CASTN][96]; int tid[CASTN]; int ncast, faceGot, credOn, faceAsked; double castAt; Rating rate; int rateGot; int descOpen; int *watched; int fi; Timer1 in; } D;
 
@@ -100,7 +101,7 @@ static float mainHold, dlHold; /* Play's hold and Download's, 0..1 (last frame's
 static int held_long(float x, float y, float w, float h, double *since, float *prog) {
   *prog = 0; if (!ph_pressed(x, y, w, h)) { *since = 0; return 0; } if (!*since) *since = app_now();
   float p = (float)((app_now() - *since - 0.12) / 0.45); *prog = p < 0 ? 0 : p > 1 ? 1 : p; if (holdFired != ph_last_press() && *prog < 1) ph_hold_feel(*prog); /* ticks rising with the swell */
-  if (*prog >= 1 && holdFired != ph_last_press()) { holdFired = ph_last_press(); pplat_haptic_k(HK_POP, 1); return 1; } return 0; }
+  if (*prog >= 1 && holdFired != ph_last_press()) { holdFired = ph_last_press(); ph_hold_mark(); pplat_haptic_k(HK_POP, 1); return 1; } return 0; } /* (ph_hold_mark: what it opens under the finger, the stream list, takes no tap from its lift) */
 static int hold_ended(void) { return holdFired == ph_last_press(); }
 /* as the TV's title page (screens/detail.c play_target): what Play plays is the series' place, state.video_id (the latest
    episode watched, or the next one once its credits were reached), else the first episode not yet watched (specials
@@ -136,9 +137,11 @@ static void dl_act(int a, int b) { (void)a; (void)b; if (!D.gotMeta || hold_ende
 static void ep_dl(int k, int b) { (void)b; if (k < 0 || k >= D.ne) return; Ep *e = &D.eps[k]; char nm[300]; snprintf(nm, sizeof nm, "S%d E%d  %s", e->sn, e->ep, e->name); ph_download(&D.it, e->id, nm); }
 static void list_act(int a, int b) { (void)a; (void)b; lib_toggle(&D.it); if (lib_has(D.it.id)) { char pb[600]; ph_fly(sb_poster_of(&D.it, pb, sizeof pb), 2); } /* it flies to the Library */ toast(lib_has(D.it.id) ? T("Added to Library") : T("Removed from Library"), 1600, NULL); app_refresh_boards(); }
 static void trailer_act(int a, int b) { (void)a; (void)b; detail_trailer(D.it.type, D.it.id, D.it.name); }
+/* the mark's pill: none, Love, Like, Not for me, none again (Taste); its icon turns and the colour fills as Watched's */
+static void mark_act(int a, int b) { (void)a; (void)b; int was = taste_mark(D.it.id), m = taste_next_mark(was); taste_set_mark(D.it.id, D.it.type, m); pplat_haptic_k(m == TASTE_NONE ? HK_TICK : HK_POP, 0.6f); ph_mark_toast(was, m); app_refresh_boards(); }
 static void seen_act(int a, int b) { (void)a; (void)b; lib_toggle_watched(&D.it, js_arr(D.meta, "videos")); toast(lib_is_marked_watched(&D.it) ? T("Marked as watched") : T("Marked as unwatched"), 1600, NULL); cJSON *lit = lib_get(D.it.id); if (lit && D.watched) lib_ep_watched_map(lit, js_arr(D.meta, "videos"), D.watched); app_refresh_boards(); }
 static void face_act(int i, int b) { (void)b; if (i < 0 || i >= D.ncast) return; if (!D.faceId[i][0] && D.tid[i]) { credits_person_imdb(D.tid[i], on_person_id, (void *)(((uintptr_t)(D.gen & 0xffffff) << 8) | (uintptr_t)i)); return; } if (!D.faceId[i][0]) { toast(T("Not sure who this is yet"), 1600, NULL); return; }
-  DetailParams p; memset(&p, 0, sizeof p); snprintf(p.it.type, sizeof p.it.type, "person"); snprintf(p.it.id, sizeof p.it.id, "%s", D.faceId[i]); snprintf(p.it.name, sizeof p.it.name, "%s", D.cast[i]); app_go(SCR_SIM, &p, 0); }
+  DetailParams p; memset(&p, 0, sizeof p); snprintf(p.it.type, sizeof p.it.type, "person"); snprintf(p.it.id, sizeof p.it.id, "%s", D.faceId[i]); snprintf(p.it.name, sizeof p.it.name, "%s", D.cast[i]); snprintf(p.it.poster, sizeof p.it.poster, "%s", D.face[i]); app_go(SCR_SIM, &p, 0); } /* (their photo with them: their page's pill holds it) */
 static void similar_act(int a, int b) { (void)a; (void)b; DetailParams p; memset(&p, 0, sizeof p); p.it = D.it; app_go(SCR_SIM, &p, 0); }
 static void desc_act(int a, int b) { (void)a; (void)b; D.descOpen = !D.descOpen; }
 static void reviews_act(int a, int b);
@@ -152,10 +155,12 @@ void ph_logo_ahead(const Item *it) { char lb[600]; const char *lg = sb_logo_of(i
 #define NPOP 48
 static Tween pop[NPOP]; static unsigned popGen; static int spoilOpen[REV_MAXC], showN;
 static float pop_k(int i, float y) { if (popGen != D.gen) { popGen = D.gen; for (int k = 0; k < NPOP; k++) tween_set(&pop[k], 0); memset(spoilOpen, 0, sizeof spoilOpen); showN = 6; }
-  if (i >= NPOP) return 1; int in = y < SB_H - INS_B - BAR_H - 120 && y > -260; /* well into view, not under the bar */ if (in && pop[i].to == 0) tween_to(&pop[i], 1, 0.5f, EASE_OUT); else if (!in && pop[i].to > 0) tween_set(&pop[i], 0); /* out of view: ready to come in again */
+  if (i >= NPOP) return 1; int in = y < SB_H - INS_B - BAR_H - 120 && y > -260; /* well into view, not under the bar */ if (in && pop[i].to == 0) tween_to(&pop[i], 1, 0.5f, EASE_OUT); else if (pop[i].to > 0 && (y > SB_H || y < -260)) tween_set(&pop[i], 0); /* (fully off the screen: ready to come in again; on it, never gone at once) */
   tween_tick(&pop[i], phDt); return pop[i].v; }
 static void pop_begin(float k, float cx, float cy) { gfx_opacity_push(k); float sc = 0.94f + 0.06f * k; gfx_offset_push(0, 26 * (1 - k)); gfx_scale_push(sc, sc, cx, cy); }
 static void pop_end(void) { gfx_scale_pop(); gfx_offset_pop(); gfx_opacity_pop(); }
+static struct { GLuint tex; float x, y, w, h, a; int on; } SL; /* the logo where the page put it this frame (sticky_logo draws it) */
+static void sticky_logo(void);
 static uint32_t src_col(const char *s) { if (strstr(s, "IMDb")) return RGB(0xf5, 0xc5, 0x18); if (strstr(s, "Rotten") || strstr(s, "RT")) return RGB(0xfa, 0x32, 0x0a); if (strstr(s, "Meta")) return RGB(0x66, 0xcc, 0x33); if (strstr(s, "Trakt")) return RGB(0xed, 0x1c, 0x24); if (strstr(s, "TMDB")) return RGB(0x01, 0xb4, 0xe4); return ACC2; }
 /* a source's mark, drawn in its own colours (no pictures to fetch): the IMDb yellow plate, TMDB's teal-to-blue pill,
    Trakt's red disc with its ring, the tomato, Metacritic's dark disc. Returns its width at height h */
@@ -223,7 +228,7 @@ static float reviews_draw(float y) {
     float cwid = cw * 0.84f, ch = 360, gap = 18, ip = 32; /* ip: the card's inner margin */ ph_drag(0, y, SB_W, ch, &revS, 0); scroll_tick(&revS); revS.max = R->nc * (cwid + gap) - gap - cw; if (revS.max < 0) revS.max = 0;
     gfx_clip_push(0, y - 10, SB_W, ch + 20);
     for (int i = 0; i < R->nc; i++) { const RevComment *c = &R->c[i]; float x = PAD + i * (cwid + gap) - revS.pos; if (x > SB_W || x + cwid < 0) continue;
-      int hide = c->spoiler && !spoilOpen[i]; float k = 1; if (i < NPOP - 20) { Tween *t = &pop[20 + i]; int in = y < SB_H - INS_B - BAR_H - 160 && y > -ch && x < SB_W - 40 && x > -cwid + 40; if (in && t->to == 0) tween_to(t, 1, 0.45f, EASE_OUT); else if (!in && t->to > 0) tween_set(t, 0); tween_tick(t, phDt); k = t->v; } /* each comes in as it slides into view */
+      int hide = c->spoiler && !spoilOpen[i]; float k = 1; if (i < NPOP - 20) { Tween *t = &pop[20 + i]; int in = y < SB_H - INS_B - BAR_H - 160 && y > -ch && x < SB_W - 40 && x > -cwid + 40; if (in && t->to == 0) tween_to(t, 1, 0.45f, EASE_OUT); else if (t->to > 0 && (y > SB_H || y < -ch || x > SB_W || x < -cwid)) tween_set(t, 0); /* (reset only fully off the screen: scrolled back up, the cards went at once while still in view) */ tween_tick(t, phDt); k = t->v; } /* each comes in as it slides into view */
       gfx_opacity_push(k); gfx_offset_push(40 * (1 - k), 0);
       float pk = press_k(x, y, cwid, ch), sc = 1 - 0.02f * pk; gfx_scale_push(sc, sc, x + cwid / 2, y + ch / 2);
       gfx_rrect(x, y, cwid, ch, 26, SURF); gfx_rrect_v(x, y, cwid, 90, 26, col_alpha(src_col(c->from) | 0xff000000u, 0.12f), WHITE_A(0)); gfx_ring(x, y, cwid, ch, 26, 1, WHITE_A(14));
@@ -286,7 +291,7 @@ static void draw(void) { ph_fly_ready(&D.it);
   ph_drag(0, 0, SB_W, SB_H - INS_B - BAR_H, &D.v, 1); scroll_tick(&D.v);
   int wide = SB_W > SB_H; /* sideways (a tablet held flat), as on the TV: the picture fills the screen, the name, facts, pills and story on it */
   float y0 = -D.v.pos, coverH = SB_W * 9 / 16 + INS_T + 20; if (coverH > SB_H * 0.62f) coverH = SB_H * 0.62f; if (wide) coverH = SB_H; char buf[600];
-  const char *bg = sb_bg_mid(&D.it, buf, sizeof buf); GLuint tex = bg && *bg ? img_get_shaped(bg, (int)SB_W, (int)coverH, 0, 1) : 0;
+  const char *bg = sb_bg_mid(&D.it, buf, sizeof buf); GLuint tex = bg && *bg ? img_get_shaped(bg, (int)SB_W, (int)coverH, 0, wide ? 2 : 1) : 0; /* (sideways: the picture's own top kept, cut from the bottom only) */
   float py = y0 * 0.5f; if (py > 0) py = 0;
   if (!tex || !ph_picture(tex, 0, py, SB_W, coverH + (py < 0 ? 0 : 0), 0, WHITE_A(255))) ph_box(0, py, SB_W, coverH, 0);
   gfx_rrect_v(0, py + coverH * 0.3f, SB_W, coverH * 0.7f + 2, 0, col_alpha(PAGE | 0xff000000u, 0), PAGE | 0xff000000u);
@@ -299,7 +304,7 @@ static void draw(void) { ph_fly_ready(&D.it);
   { static Tween la, ma; static unsigned g; static double openAt; if (g != D.gen) { g = D.gen; tween_set(&la, 0); tween_set(&ma, 0); openAt = app_now(); }
     int logoReady = lt && asp > 0, wait = logo && *logo && !lt && !img_failed(logo) && app_now() - openAt < 2.5; /* the logo is waited for (never the name first, then the logo over it) */ tween_to(&la, logoReady || !wait ? 1 : 0, 0.35f, EASE_CSS_EASE); tween_tick(&la, phDt);
     gfx_opacity_push(la.v);
-    if (logoReady) { float w = lw, h = w / asp; if (h > lh) { h = lh; w = h * asp; } gfx_image(lt, PAD, y + lh - h, w, h, 0, WHITE_A(255), 0, 0, 1, 1); }
+    if (logoReady) { float w = lw, h = w / asp; if (h > lh) { h = lh; w = h * asp; } SL.tex = lt; SL.x = PAD; SL.y = y + lh - h; SL.w = w; SL.h = h; SL.a = la.v; SL.on = 1; } /* (drawn last, as the one logo that docks at the top: sticky_logo) */
     else if (!wait) text_draw_wrapped(D.it.name, PAD, y + lh - 2 * 54, SB_W - 2 * PAD, 2, F_H1, 800, TXT, -0.6f, ALIGN_START, 54);
     gfx_opacity_pop(); y += lh + 16;
     tween_to(&ma, D.it.metaLine[0] || D.genres[0] ? 1 : 0, 0.35f, EASE_CSS_EASE); tween_tick(&ma, phDt); gfx_opacity_push(ma.v);
@@ -324,12 +329,13 @@ static void draw(void) { ph_fly_ready(&D.it);
   /* everything that can be done, as one row of pills that scrolls sideways: Play (or Resume) first and lit, then
      Download, My List, Trailer, Watched, Similar. All there from the start (no row that grows as things arrive) */
   { static Scroll pv; float h = 76, gap = 12, x = PAD - pv.pos, x0 = x; int hasTr = !D.gotMeta || trailer_available(D.meta, D.it.id);
-    const char *ic[7] = { "play", "ph_down", lib_has(D.it.id) ? "ph_lib" : "ph_plus" /* (in the Library: its own sign, the bar's; the tick is Watched's alone) */, "trailer", lib_is_marked_watched(&D.it) ? "check" : "eye", "collection", "similar" };
-    char rl[120]; snprintf(rl, sizeof rl, "%s%s%s", T("Resume"), resLeft[0] ? "  \xc2\xb7  " : "", resLeft); const char *lb[7] = { resume ? rl : T("Play"), T("Download"), T("My List"), T("Trailer"), T("Watched"), T("Collection"), T("Similar") };
-    HitFn fn[7] = { resume ? resume_act : title_play, dl_act, list_act, trailer_act, seen_act, coll_open, similar_act };
+    int mk = taste_mark(D.it.id); /* (Taste: this profile's mark, cycled by the pill after Watched) */
+    const char *ic[8] = { "play", "ph_down", lib_has(D.it.id) ? "ph_lib" : "ph_plus" /* (in the Library: its own sign, the bar's; the tick is Watched's alone) */, "trailer", lib_is_marked_watched(&D.it) ? "check" : "eye", taste_mark_icon(mk), "collection", "similar" };
+    char rl[120]; snprintf(rl, sizeof rl, "%s%s%s", T("Resume"), resLeft[0] ? "  \xc2\xb7  " : "", resLeft); const char *lb[8] = { resume ? rl : T("Play"), T("Download"), T("My List"), T("Trailer"), T("Watched"), taste_mark_name(mk), T("Collection"), T("Similar") };
+    HitFn fn[8] = { resume ? resume_act : title_play, dl_act, list_act, trailer_act, seen_act, mark_act, coll_open, similar_act };
     ph_drag(0, y - 6, SB_W, h + 12, &pv, 0); scroll_tick(&pv);
-    static Tween onT[7]; static unsigned onG; if (onG != D.gen) { onG = D.gen; for (int q = 0; q < 7; q++) tween_set(&onT[q], (q == 2 && lib_has(D.it.id)) || (q == 4 && lib_is_marked_watched(&D.it))); } /* (opened: as they are, no animation) */
-    for (int i = 0; i < 7; i++) { if (i == 3 && !hasTr) continue; if (i == 5 && !CL.key[0]) continue; /* (the collection: once it is known) */ int main = i == 0, on = (i == 2 && lib_has(D.it.id)) || (i == 4 && lib_is_marked_watched(&D.it));
+    static Tween onT[8]; static unsigned onG; if (onG != D.gen) { onG = D.gen; for (int q = 0; q < 8; q++) tween_set(&onT[q], (q == 2 && lib_has(D.it.id)) || (q == 4 && lib_is_marked_watched(&D.it)) || (q == 5 && mk != TASTE_NONE)); } /* (opened: as they are, no animation) */
+    for (int i = 0; i < 8; i++) { if (i == 3 && !hasTr) continue; if (i == 5 && (!SB_TASTE_MARKS || strncmp(D.it.id, "tt", 2))) continue; if (i == 6 && !CL.key[0]) continue; /* (the collection: once it is known) */ int main = i == 0, on = (i == 2 && lib_has(D.it.id)) || (i == 4 && lib_is_marked_watched(&D.it)) || (i == 5 && mk != TASTE_NONE);
       tween_to(&onT[i], on, 0.38f, EASE_OUT); tween_tick(&onT[i], phDt); float ok = onT[i].v; /* toggled: the colour fills in, the icon turns into the other one with a little pop */
       int bare = !main && SB_W <= SB_H && SB_W < 1000; /* a phone upright: the obvious ones by their icon alone (with room, sideways or on a tablet, their names too) */
       float w = bare ? h : text_width(lb[i], F_SMALL + 1, 800, 0) + 40 + 14 + 48; if (main) { static Tween mw; static unsigned mg; if (mg != D.gen || mw.v <= 0) { mg = D.gen; tween_set(&mw, w); } tween_to(&mw, w, 0.3f, EASE_WEB); tween_tick(&mw, phDt); w = mw.v; } /* (its words changing: it glides to its new width) */
@@ -415,8 +421,17 @@ static void draw(void) { ph_fly_ready(&D.it);
   }
   y += 30; to_reviews(y + D.v.pos); y += reviews_draw(y);
   D.v.max = y + D.v.pos - (SB_H - INS_B - BAR_H) + 30;
-  { char tb[300]; snprintf(tb, sizeof tb, "\001%s", D.it.name); top_bar(tb, 1, D.v.pos - coverH + 220); }
+  if (SL.on) sticky_logo(); else { char tb[300]; snprintf(tb, sizeof tb, "\001%s", D.it.name); top_bar(tb, 1, D.v.pos - coverH + 220); } /* (the logo docks at the top; a title with no logo keeps its name on the top's pill) */ /* (scrolled, the name's pill in its poster's colour) */
 }
+/* the title's logo stays: it scrolls with the page until its middle reaches the top's slot, then stays there, centred
+   and smaller, on a pill of the bar's liquid glass (as the Library's name), the move tied to the scroll (back up: the
+   same in reverse); behind it only the top's soft edge, as on the Library */
+static void sticky_logo(void) { if (!SL.on) return; SL.on = 0;
+  float dockY = INS_T + 50, cxn = SL.x + SL.w / 2, cyn = SL.y + SL.h / 2, d = cyn - dockY, p = clampf(1 - d / 160, 0, 1); p = p * p * (3 - 2 * p);
+  float sd = fminf(1, fminf(400 / SL.w, 78 / SL.h)), sc = 1 + (sd - 1) * p, cx = cxn + (SB_W / 2 - cxn) * p, cy = fmaxf(cyn, dockY), bk = clampf((p - 0.55f) / 0.45f, 0, 1);
+  float w = SL.w * sc, h = SL.h * sc;
+  if (bk > 0.002f) { phone_top_glass(INS_T, bk); float px = cx - w / 2 - 34, py = cy - h / 2 - 16, pw = w + 68, ph = h + 32; ph_top_pill(px, py, pw, ph, bk, 0); gfx_rrect(px, py, pw, ph, ph / 2, RGBA(14, 12, 20, (int)(150 * bk))); } /* (the pill as the logo docks; deeper inside, any logo reads on it) */
+  gfx_opacity_push(SL.a); gfx_image(SL.tex, cx - w / 2, cy - h / 2, w, h, 0, WHITE_A(255), 0, 0, 1, 1); gfx_opacity_pop(); }
 static int key(int k) { if (k == K_CH_UP) { scroll_top(&D.v); return 1; } return 0; }
 static const Item *focused(void) { return NULL; }
 static int origin(float *x, float *y) { *x = SB_W / 2; *y = SB_H * 0.3f; return 1; }
@@ -431,7 +446,7 @@ void detail_paint_lib(void) {}
 /* ---- a title's trailer in the player (the Trailer action, the held card's menu): as the TV's title page does ---- */
 #include "core/trailer.h"
 #include "screens/player.h"
-static struct { unsigned tok; char type[16], id[64]; int busy; } TR;
+static struct { unsigned tok; char type[16], id[SB_ID]; int busy; } TR;
 static void on_trailer(const Trailer *t, const char *err, void *ud) {
   (void)err; (void)ud; TR.busy = 0; TR.tok = 0;
   fprintf(stderr, "[trailer] found: %s, the player %s\n", t ? "yes" : "no", player_waiting() ? "waits" : "does not wait");

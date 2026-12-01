@@ -22,6 +22,8 @@ static float pxPerUnit = 1; static double insAt;
 #include "core/store.h"
 #include "core/json.h"
 #include "core/stremio.h"
+#include "core/profiles.h"
+#include "ui/face.h"
 static int lastDw, lastDh; int phPlayerLayout; /* the player is up: its own sideways rows */
 int ph_tabw(void) { return !phPlayerLayout && SB_W > SB_H && SB_H >= 950; } /* a tablet (or an unfolded phone) held sideways: the pages laid out as a hub; a phone sideways is never this tall */
 static double turnAt; /* the player opened on an upright screen: the phone is turning sideways */
@@ -59,7 +61,7 @@ void ph_scrub(float x, float y, float w, float h, int n, const float *cx, const 
 static int inside(float px, float py, float x, float y, float w, float h);
 static int scrub_cell(const ScrubR *r, float x) { int best = 0; float bd = 1e9f; for (int i = 0; i < r->n; i++) { float m = r->cx[i] + r->cw[i] / 2, d = x > m ? x - m : m - x; if (d < bd) { bd = d; best = i; } } return best; }
 static int inside(float px, float py, float x, float y, float w, float h) { return px >= x && py >= y && px < x + w && py < y + h; }
-static struct { int edge, tabs; int down, drag, pressed; float x0, y0, x, y, lx, ly; double t0, lt; float vel; Scroll *s; int axis; float hp[8]; double ht[8]; int hn; ScrubR sc; int scOn, scCell; Scroll *caught; } F; /* caught: a moving list stopped by this finger (the gesture not decided yet) */
+static struct { int edge, tabs; int down, drag, pressed; float x0, y0, x, y, lx, ly; double t0, lt; float vel; Scroll *s; int axis; float hp[8]; double ht[8]; int hn; ScrubR sc; int scOn, scCell; Scroll *caught; float moved; } F; /* moved: the farthest the finger went from where it came down */ /* caught: a moving list stopped by this finger (the gesture not decided yet) */
 void phone_tap_point(float *x, float *y);
 static Timer1 flyT; static char flyPic[512]; static float flyX, flyY; static int flySlot; static double flyPulse = -9;
 /* the bubble waits for its round copy of the poster (made from the poster already there: a moment), at most 0.4 s, so
@@ -97,6 +99,7 @@ static void hold_tick(void) {
   float v = phDt > 0 ? (F.x - holdLastX) / phDt : 0; holdLastX = F.x; holdVel += ((holdOn ? v : 0) - holdVel) * (phDt * 10 > 1 ? 1 : phDt * 10);
 }
 static int pressStale; static float barTop = 1e9f; /* (last frame's) */
+int ph_over_bar(float y) { return y >= barTop - 110; } /* (the bar and its row of choices: a hold there is theirs (the profile's face), never a row's under them) */
 /* a press under the bar: only the bar's own things (wholly inside its band) take it */
 static int barDrawing, sheetDrawing, sheetShown; /* (a sheet open: only what it draws reacts to a finger) */ /* (the bar, its row of choices and the mini player being drawn: theirs the presses that start on them) */
 static int under_bar(float x, float y, float h) { (void)x; (void)y; (void)h; if (sheetShown && !sheetDrawing) return 1; return F.y0 >= barTop && !barDrawing && !sheet && !app_overlay; } /* (a sheet open: the page and the bar under it never light up under the finger) */ /* (started on the bar: nothing of the page under it is pressed or held, even a card wholly inside its band) */
@@ -113,12 +116,13 @@ void phone_out(void (*draw)(void), float k) {
 /* the press: only the thing the finger came down on, never what shows up under it afterwards (a menu opened by a
    hold, the next page, a row that moved in): the pressed thing is the smallest box asking while the finger is down,
    and only that same box fades after the lift */
-static SbRect pressR, pressNow; static int pressFrame = -1; static int frameNo; unsigned app_frame_no(void) { return (unsigned)frameNo; }
+static SbRect pressR, pressNow; static int pressFrame = -1; static double dragFadeAt; static int dragFadeOn; /* (a press that became a drag or a held slide: its light fades as after a lift, never gone at once) */ static int frameNo; unsigned app_frame_no(void) { return (unsigned)frameNo; }
 void ph_press_cancel(void) { pressStale = 1; relAt = -10; pressR.w = 0; } /* new things under a finger still down: none of them pressed */
 float press_k(float x, float y, float w, float h) { scr_rect(&x, &y, &w, &h);
   if (F.down && !F.drag && !pressStale && !under_bar(x, y, h) && inside(F.x0, F.y0, x, y, w, h)) {
     if (pressFrame != frameNo) { pressFrame = frameNo; pressR = pressNow; pressNow = rect(x, y, w, h); } else if (w * h < pressNow.w * pressNow.h) pressNow = rect(x, y, w, h);
     float t = (float)(app_now() - F.t0) / 0.08f; return t > 1 ? 1 : t; }
+  if (F.down && F.drag && !pressStale && pressNow.w > 0 && fabsf(x - pressNow.x) < 2 && fabsf(y - pressNow.y) < 2 && fabsf(w - pressNow.w) < 2 && fabsf(h - pressNow.h) < 2) { if (!dragFadeOn) { dragFadeOn = 1; dragFadeAt = app_now(); } float t = (float)(app_now() - dragFadeAt) / 0.3f; if (t < 1) return (1 - t) * (1 - t); return 0; }
   if (!F.down && pressR.w > 0 && fabsf(x - pressR.x) < 2 && fabsf(y - pressR.y) < 2 && fabsf(w - pressR.w) < 2 && fabsf(h - pressR.h) < 2) { float t = (float)(app_now() - relAt) / 0.3f; if (t < 1) return (1 - t) * (1 - t); }
   return 0;
 }
@@ -134,7 +138,7 @@ static Screen sheetHost; /* (below) */
 void phone_finger(const SDL_Event *e, int w, int h) { (void)w; (void)h; { extern void app_touch(void); app_touch(); } /* (a finger is activity: what waits for a still screen waits for it too) */
   float x = e->tfinger.x * SB_W, y = e->tfinger.y * SB_H; double now = e->tfinger.timestamp / 1000.0; /* the event's own time (the frame's clock is the same for every event in it) */
   if (ph_rtl_mirror()) x = SB_W - x; /* (right to left: the pages are drawn mirrored, the finger is read the same way) */
-  if (e->type == SDL_FINGERDOWN) { if (F.down) return; pressStale = 0; pressR.w = 0; pressNow.w = 0; pressFrame = -1; memset(&F, 0, sizeof F); F.down = 1; F.x0 = F.x = F.lx = x; F.y0 = F.y = F.ly = y; F.t0 = app_now(); F.lt = now;
+  if (e->type == SDL_FINGERDOWN) { if (F.down) return; pressStale = 0; pressR.w = 0; pressNow.w = 0; pressFrame = -1; dragFadeOn = 0; memset(&F, 0, sizeof F); F.down = 1; F.x0 = F.x = F.lx = x; F.y0 = F.y = F.ly = y; F.t0 = app_now(); F.lt = now;
     if (player_open() && app_overlay != &sheetHost) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); F.down = 0; return; } /* the player has its own touch (src/phone/player_phone.c) */
     { extern int app_can_back(void); F.edge = !sheet && !app_overlay && !backGoing && app_can_back() && SCR != SCR_HOME && SCR != SCR_DISC && SCR != SCR_LIB && SCR != SCR_LOGIN && SCR != SCR_SET; (void)ph_settings_direct; F.tabs = !sheet && !app_overlay && !tabGoing && strip_at(SCR) >= 0 && y < SB_H - INS_B - BAR_H - 100; /* (not on the bar or its choices) */ } /* from the left edge of an inner page: maybe a swipe back */
     { int p = cur ^ 1; for (int i = nScrub[p] - 1; i >= 0; i--) if (inside(x, y, scrubs[p][i].x, scrubs[p][i].y, scrubs[p][i].w, scrubs[p][i].h)) { F.sc = scrubs[p][i]; F.scOn = 1; F.scCell = -1; break; } } /* held on a row of choices: sliding picks */
@@ -143,7 +147,7 @@ void phone_finger(const SDL_Event *e, int w, int h) { (void)w; (void)h; { extern
     return; }
   if (player_open() && app_overlay != &sheetHost) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); return; }
   if (!F.down) return;
-  if (e->type == SDL_FINGERMOTION) { F.x = x; F.y = y;
+  if (e->type == SDL_FINGERMOTION) { F.x = x; F.y = y; { float dm = hypotf(x - F.x0, y - F.y0); if (dm > F.moved) F.moved = dm; }
     if (F.tabs && !F.drag && hypotf(x - F.x0, y - F.y0) > 12) { int side = 0, p = cur ^ 1; for (int i = 0; i < nDrag[p]; i++) if (drags[p][i].axis == 0 && inside(F.x0, F.y0, drags[p][i].x, drags[p][i].y, drags[p][i].w, drags[p][i].h)) side = 1;
       int i = strip_at(SCR), j = x < F.x0 ? i + 1 : i - 1; if (!side && fabsf(x - F.x0) > fabsf(y - F.y0) * 1.3f && j >= 0 && j < 4) { F.drag = 8; tabVel = 0; if (F.caught) { F.caught->drag = 0; F.caught = NULL; } } else F.tabs = 0; } /* sideways where no row scrolls sideways: the next page */
     if (F.drag == 8) { int i = strip_at(SCR); float dx = x - F.x0; if ((dx < 0 && i == 3) || (dx > 0 && i == 0)) dx *= 0.25f; tabDx = dx; double dt = now - F.lt; if (dt > 0.001) tabVel = tabVel * 0.4f + (float)((x - F.lx) / dt) * 0.6f; F.lx = x; F.ly = y; F.lt = now; return; }
@@ -156,7 +160,7 @@ void phone_finger(const SDL_Event *e, int w, int h) { (void)w; (void)h; { extern
       if (F.s && F.axis == 1 && y > F.y0 && F.s->pos <= 0.5f) for (int i = 0; i < nDrag[p]; i++) { DragR *d = &drags[p][i]; if (d->pull && d->s != F.s && inside(F.x0, F.y0, d->x, d->y, d->w, d->h)) { F.s = d->s; break; } } /* a list at its top pulled down: the sheet goes with the finger */
       if (F.caught && F.caught != F.s) F.caught->drag = 0; F.caught = NULL; /* (another list, or none: the stopped one is free again) */
       if (F.s) { F.s->drag = 1; F.s->vel = 0; F.lx = F.x0; F.ly = F.y0; hist_add(F.axis ? F.y0 : F.x0, F.lt); } } /* from where the finger went down: the content keeps up with it */
-    if (F.s) { float d = F.axis ? F.ly - y : F.lx - x; Scroll *s = F.s; if (!s->free && (s->pos < 0 || s->pos > s->max)) d *= 0.4f; s->pos += d; hist_add(F.axis ? y : x, now); }
+    if (F.s) { float d = F.axis ? F.ly - y : F.lx - x; Scroll *s = F.s; if (!s->free && (s->pos < 0 || s->pos > s->max)) d *= 0.4f; s->pos += d; if (s->stopTop && s->pos < 0) s->pos = 0; hist_add(F.axis ? y : x, now); }
     else if (F.pressed) app_pointer_move(x, y);
     F.lx = x; F.ly = y; F.lt = now; return; }
   if (e->type == SDL_FINGERUP) { F.down = 0;
@@ -168,6 +172,7 @@ void phone_finger(const SDL_Event *e, int w, int h) { (void)w; (void)h; { extern
     if (F.s) { hist_add(F.axis ? y : x, now); F.s->drag = 0; F.s->vel = -hist_vel(now); F.s = NULL; return; } /* a fling: the content carries on at the finger's speed */
     if (F.pressed) { app_pointer_button(0, x, y); F.pressed = 0; return; }
     if (F.drag) return;
+    if (F.moved > 28) return; /* a swipe that nothing took (a back swipe slightly off, a page that does not scroll): never a tap on what it started over */
     relX = F.x0; relY = F.y0; relAt = app_now(); if (pressFrame >= 0) pressR = pressNow; /* the box it pressed: only it fades */
     app_pointer_move(x, y); app_pointer_button(1, x, y); app_pointer_button(0, x, y); }
 }
@@ -177,6 +182,7 @@ void scroll_tick(Scroll *s) { if (phGhost) return; float dt = phDt;
   if (s->max < 0) s->max = 0; if (s->drag) { s->toTop = 0; return; } /* (a finger takes it from there) */
   if (s->toTop) { float k = (float)((app_now() - s->at) / 0.5); float to = s->to > s->max ? s->max : s->to < 0 ? 0 : s->to; if (k >= 1) { s->toTop = 0; s->pos = to; } else { float e = k < 0.5f ? 4 * k * k * k : 1 - powf(-2 * k + 2, 3) / 2; s->pos = s->from + (to - s->from) * e; } s->vel = 0; return; } /* a smooth glide to a place (the top, a category), 0.5 s */
   if (fabsf(s->vel) > 8) { s->pos += s->vel * dt; s->vel *= expf(-dt * 2.1f); } else s->vel = 0; /* a long, soft glide (iOS-like) */
+  if (s->stopTop && s->pos < 0) { s->pos = 0; if (s->vel < 0) s->vel = 0; } /* (a fling up to the top stops there) */
   float t = s->pos < 0 ? 0 : s->pos > s->max ? s->max : s->pos;
   if (t != s->pos) { s->vel *= expf(-dt * 22); float k = dt * 12 > 1 ? 1 : dt * 12; s->pos += (t - s->pos) * k; if (fabsf(t - s->pos) < 0.5f) s->pos = t; } /* past an end: it stretches, then springs back */
 }
@@ -185,12 +191,17 @@ void scroll_tick(Scroll *s) { if (phGhost) return; float dt = phDt;
    field lets go of it too */
 static int kbOn; static double kbAt; static int kbSeen;
 void (*phKeyboardGone)(void);
-void phone_keyboard(int on) { if (on && kbOn && KB_H > 0 && SDL_IsTextInputActive()) return; /* already up: not again */ if (on) { if (SDL_IsTextInputActive()) SDL_StopTextInput(); SDL_StartTextInput(); kbAt = app_now(); kbSeen = 0; } else if (kbOn) SDL_StopTextInput(); kbOn = on; }
+__attribute__((weak)) int pplat_field_native(void) { return 0; }
+__attribute__((weak)) void pplat_field_show(const void *o, float x, float y, float w, float h, float f, int b, uint32_t c, const char *t, int k, int m) { (void)o; (void)x; (void)y; (void)w; (void)h; (void)f; (void)b; (void)c; (void)t; (void)k; (void)m; }
+__attribute__((weak)) int pplat_field_take(char *out, int cap) { (void)out; (void)cap; return 0; }
+__attribute__((weak)) void pplat_field_hide(void) {}
+float ph_px_per_unit(void) { return pxPerUnit; }
+void phone_keyboard(int on) { int nat = pplat_field_native(); if (!on) pplat_field_hide(); if (on && kbOn && KB_H > 0 && (nat || SDL_IsTextInputActive())) return; /* already up: not again */ if (on) { if (!nat) { if (SDL_IsTextInputActive()) SDL_StopTextInput(); SDL_StartTextInput(); } kbAt = app_now(); kbSeen = 0; } else if (kbOn && SDL_IsTextInputActive()) SDL_StopTextInput(); kbOn = on; } /* (nat: the system's own field brings its keyboard when it is drawn; SDL's hidden one never also comes up) */
 static void keyboard_tick(void) {
   static int n; if (!kbOn && KB_H <= 0.5f && (n++ % 30)) return; /* still: now and then only */
   float px = pplat_keyboard(), u = px / pxPerUnit; KB_H += (u - KB_H) * (phDt * 22 > 1 ? 1 : phDt * 22); if (fabsf(u - KB_H) < 0.5f) KB_H = u;
   if (kbOn && px > 0) kbSeen = 1;
-  if (kbOn && kbSeen && px <= 0 && app_now() - kbAt > 0.5) { kbOn = 0; SDL_StopTextInput(); if (phKeyboardGone) phKeyboardGone(); }
+  if (kbOn && kbSeen && px <= 0 && app_now() - kbAt > 0.5) { kbOn = 0; if (SDL_IsTextInputActive()) SDL_StopTextInput(); pplat_field_hide(); if (phKeyboardGone) phKeyboardGone(); }
 }
 
 /* ---- sheets ---- */
@@ -227,6 +238,7 @@ float phone_tab_dx(int *nb) { int i = strip_at(SCR); float dx = F.down && F.drag
   int j = dx < 0 ? i + 1 : i - 1; if (j >= 0 && j < 4) *nb = STRIP[j]; return dx; }
 static void tab_tick(void) { { int i = strip_at(SCR); if (i >= 0 && SCR != SCR_HOME && ((i > 0 && STRIP[i - 1] == SCR_HOME) || (i < 3 && STRIP[i + 1] == SCR_HOME))) { void ph_home_keep(void); ph_home_keep(); } } /* (Home beside: its spotlight's picture kept ready) */ tween_tick(&tabT, phDt); if (tabGoing && fabsf(tabT.v - tabT.to) < 0.5f) { extern int phoneSwipeBack; tabGoing = 0; tween_set(&tabT, 0); if (tabTo >= 0) { phoneSwipeBack = 1; app_go((Scr)tabTo, NULL, 1); } tabTo = -1; } }
 float phone_back_k(void) { return F.down && F.drag == 7 ? backK : backT.v; }
+static float bar_back_k(void) { float b = phone_back_k(); return backGoing ? b + (1 - b) * backGo.v : b; } /* the bar's buttons: let go, they carry on with the page going out (they held still at the finger's last point, then jumped to the end: 2026-11-20) */
 /* the page as a card under the finger: how big (k) and moved by (tx, ty), the spot first touched staying under it;
    gone > 0: let go far enough, shrinking toward where the page was opened from (ox, oy) */
 void phone_back_card(float *k, float *tx, float *ty, float *alpha, float ox, float oy) {
@@ -246,9 +258,12 @@ float sheet_panel_bare(float h, float a) {
   float m = 12, e = 1 - powf(1 - a, 3), pulled = pull.pos < 0 ? -pull.pos : 0, ch = h - INS_B + 10, y = SB_H - INS_B - m - ch * e + pulled + (1 - e) * (INS_B + m);
   float dimK = a * (1 - (pulled / (ch + 1)) * 0.8f); { int c = colOn; col_off(); gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(130 * dimK))); hit_act(0, 0, SB_W, SB_H, dim_act, 0, 0); if (c) col_on(); }
   hit_shield(m, y, SB_W - 2 * m, ch); dragFloor[cur] = nDrag[cur]; ph_drag_pull(0, 0, SB_W, SB_H, &pull); ph_drag_pull(m, y, SB_W - 2 * m, ch, &pull); return y; } /* (a finger anywhere while it is open moves the sheet, never the page under it) */
+/* a sheet with no card at all (Rate a few): the page dimmed and shut off under it, nothing pulled */
+void sheet_cover(float a) { int c = colOn; col_off(); gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(236 * a))); hit_shield(0, 0, SB_W, SB_H); /* (deep: the page's own bars never show through) */ if (c) col_on(); dragFloor[cur] = nDrag[cur]; }
+static void sheet_glass(float top, int moving);
 float sheet_panel(float h, float a) {
   float m = 12, e = 1 - powf(1 - a, 3), pulled = pull.pos < 0 ? -pull.pos : 0, ch = h - INS_B + 10, y = SB_H - INS_B - m - ch * e + pulled + (1 - e) * (INS_B + m);
-  float dimK = a * (1 - (pulled / (ch + 1)) * 0.8f); { int c = colOn; col_off(); gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(130 * dimK))); hit_act(0, 0, SB_W, SB_H, dim_act, 0, 0); glass_grab(y > 0 ? y : 0); if (c) col_on(); } lglass_old(m, y, SB_W - 2 * m, ch, 44, RGBA(20, 18, 28, 196)); hit_shield(m, y, SB_W - 2 * m, ch);
+  float dimK = a * (1 - (pulled / (ch + 1)) * 0.8f); { int c = colOn; col_off(); gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(130 * dimK))); hit_act(0, 0, SB_W, SB_H, dim_act, 0, 0); sheet_glass(y > 0 ? y : 0, a < 0.999f || pulled > 0.5f); if (c) col_on(); } lglass_old(m, y, SB_W - 2 * m, ch, 44, RGBA(20, 18, 28, 196)); hit_shield(m, y, SB_W - 2 * m, ch);
   dragFloor[cur] = nDrag[cur]; ph_drag_pull(0, 0, SB_W, SB_H, &pull); ph_drag_pull(m, y, SB_W - 2 * m, ch, &pull);
   gfx_rrect(SB_W / 2 - 30, y + 14, 60, 6, 3, WHITE_A(70));
   return y;
@@ -289,7 +304,39 @@ static void tab_act(int i, int b) { (void)b;
   ph_sheet_close(); app_go(TABS[i], NULL, 1); }
 static void tab_set(int i, int b) { (void)b; if (i == pill_at()) return; tab_act(i, 0); }
 static int is_root(void) { return SCR == SCR_HOME || SCR == SCR_DISC || SCR == SCR_LIB; }
-static void left_act(int a, int b) { (void)a; (void)b; if (is_root()) app_go(SCR_SET, NULL, 0); else app_back(); }
+static void lglass_p(float x, float y, float w, float h, float r, uint32_t tint, float press);
+static float qpDrawAt[2]; static int gmLight; /* the next grab's sharp backdrop made light (the top's strip) */
+static int qpOpen, qpUsed, lastOver = -1; static double qpAt; static Tween qpA; /* the profiles on the fly: held on the profile button, they rise over it */
+static void left_act(int a, int b) { (void)a; (void)b; if (qpUsed) { qpUsed = 0; return; } /* (the hold opened the faces: the lift is not a tap) */ if (is_root()) app_go(SCR_SET, NULL, 0); else app_back(); }
+static void qp_close(int a, int b) { (void)a; (void)b; qpOpen = 0; tween_to(&qpA, 0, 0.28f, EASE_CSS_EASE); }
+static void qp_pick(int i, int b) { (void)b; const Profile *p = profiles_at(i); qp_close(0, 0); if (!p) return; extern void whos_quick(const char *id); whos_quick(p->id); }
+/* the faces over the profile button: who is watching first, a tap switches (a locked one asks its code on the page).
+   They grow out of the button and go back into it; the light under the finger glides from face to face with it; held
+   and slid, letting go on a face picks it; pulled down, the card follows the finger and goes; nothing under it moves */
+static void lglass_old(float x, float y, float w, float h, float r, uint32_t tint);
+static Scroll qpBlock[2]; static float qpHl = -1, qpHlV, qpPull;
+static void qp_draw(float cx, float cy) { tween_tick(&qpA, phDt); float k = qpA.v; if (k <= 0.005f) { qpHl = -1; qpPull = 0; return; } int n = profiles_count(); if (n < 1) return;
+  float rowH = 92, pw = 330, ph = n * rowH + 24, px = fmaxf(12, cx - 46), py = cy - 60 - ph, e = 1 - powf(1 - k, 3);
+  hit_shield(0, 0, SB_W, SB_H); hit_act(0, 0, SB_W, SB_H, qp_close, 0, 0); for (int a = 0; a < 2; a++) { qpBlock[a].max = 0; qpBlock[a].pos = 0; ph_drag(0, 0, SB_W, SB_H, &qpBlock[a], a); } /* (the page under it: not scrolled, not swiped) */
+  static int slideOn, wasDown; int over = -1; float fy = 0; { float fx, x0, y0; int held, down = ph_finger(&fx, &fy, &x0, &y0, &held); int inCard = x0 >= px && x0 <= px + pw && y0 >= py && y0 <= py + ph + 80;
+    { static double outFor; if (down && qpOpen && !qpUsed && !slideOn && !inCard && outFor != ph_last_press()) { outFor = ph_last_press(); qp_close(0, 0); ph_press_cancel(); } } /* (a finger down anywhere outside it: it goes at once, as iOS's own menus) */
+    if (down && qpOpen && (qpUsed || slideOn)) { slideOn = 1; if (fx >= px - 20 && fx <= px + pw + 20 && fy >= py + 12 && fy < py + 12 + n * rowH) over = (int)((fy - py - 12) / rowH); }
+    else if (down && qpOpen && inCard && fy - y0 > 6) { qpPull = fy - y0; } /* (pulled down: the card goes with the finger) */
+    if (!down && wasDown) { if (slideOn) { slideOn = 0; qpUsed = 0; if (lastOver >= 0 && lastOver < n) { pplat_haptic_k(HK_TICK, 0.6f); qp_pick(lastOver, 0); } } else if (qpPull > 90) qp_close(0, 0); }
+    if (!down && !(qpPull > 90)) qpPull *= 1 - clampf(phDt * 14, 0, 1); /* (not far enough: back up softly) */
+    static int ov = -1; if (over != ov && over >= 0) pplat_haptic_k(HK_TICK, 0.35f); ov = over; lastOver = over; wasDown = down; }
+  float dy = qpPull * 0.85f; py += dy; float sc = 0.35f + 0.65f * e; /* (from the button and back into it) */
+  gfx_opacity_push(k * (1 - clampf(qpPull / 260, 0, 0.6f))); gfx_scale_push(sc, sc, cx, cy);
+  gfx_shadow(px, py + 10, pw, ph, 34, 40, BLACK_A(120)); lglass_old(px, py, pw, ph, 34, RGBA(16, 14, 22, 120));
+  /* the light: on the face under the finger, gliding there on a spring (the one watching when no finger) */
+  { int act = 0; for (int i = 0; i < n; i++) if (!strcmp(profiles_at(i)->id, profiles_active())) act = i; float want = over >= 0 ? over : act;
+    if (qpHl < 0) { qpHl = want; qpHlV = 0; } float dt = phDt > 0.05f ? 0.05f : phDt; for (int q = 0; q < 4; q++) { float h2 = dt / 4, acc = -420 * (qpHl - want) - 2 * sqrtf(420) * 0.85f * qpHlV; qpHlV += acc * h2; qpHl += qpHlV * h2; }
+    float hy = py + 12 + qpHl * rowH; gfx_rrect(px + 8, hy + 4, pw - 16, rowH - 8, 30, WHITE_A(over >= 0 ? 34 : 18)); }
+  for (int i = 0; i < n; i++) { const Profile *p = profiles_at(i); float ry = py + 12 + i * rowH;
+    int act = !strcmp(p->id, profiles_active()); if (act) gfx_ring_out(px + 22, ry + 12, 68, 68, 34, 3, col_alpha(ACC, 0.9f)); face_draw(p->seed, p->pal, px + 56, ry + rowH / 2, 68 * (i == over ? 1.08f : 1), NULL, 1);
+    char nm[64]; profiles_short(p->name, nm, sizeof nm); text_draw(nm, px + 108, ry + rowH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, act ? 800 : 600, TXT, 0, pw - 160, ALIGN_START);
+    if (profiles_locked(p->id)) icon_draw("pf_lock", px + pw - 50, ry + rowH / 2 - 13, 26, WHITE_A(150)); hit_act(px, ry, pw, rowH, qp_pick, i, 0); }
+  gfx_scale_pop(); gfx_opacity_pop(); }
 static void tv_act(int a, int b) { (void)a; (void)b; cast_open(); }
 /* the row of choices above the bar: a page fills it while it draws (ctx_row_*), the bar shows it */
 typedef struct { char l[8][64]; int on[8], n; float ap[8]; /* ap: how far each chip is in (0..1: coming or going, it grows or shrinks in its place) */ HitFn act, set; int nset; Tween show; float lastPos; int seen; } CxRow;
@@ -310,9 +357,15 @@ float ctx_room(void) { return CX.n && !cx_beside(&CX) ? 92 : 0; }
    (two small targets, six passes: well under a millisecond), then shown inside each control's shape with a light
    tint, a bright rim, light from the top and a soft shadow, so what scrolls under the bar shows through it. */
 static int needGm; /* the next grab is for liquid glass (the bar, a bubble): its sharp backdrop too (full size, heavy: only then) */
-static GLuint grabTex, picTex; static int grabW, grabH; static GfxTarget gm[2]; static int gmOk; /* gm: the page under the bar lightly blurred (the liquid glass's backdrop, 6 px) */ /* picTex: the player's glass (glassOk 2) */ static GfxTarget gb[2]; static float glassTop, glassH; static int glassOk;
+static GLuint grabTex, picTex; static int grabW, grabH; static GfxTarget gmA[2], gmS[2], *gm = gmA; static int gmOk; /* gm: the page under the bar lightly blurred (the liquid glass's backdrop, 6 px) */ /* picTex: the player's glass (glassOk 2) */ static GfxTarget gbA[2], gbP[2], gbS[2], *gb = gbA; static float sgTop, sgH, sgY = -1; static double sgAt = -9; static int sgOk; /* gbS: the page under a sheet at rest, blurred and kept (as Settings' gbP) */ static float pgTop, pgH; static double pgAt = -9; static int pgOk; /* gbP: the page under Settings' cards, blurred and kept (gb points at it while it is made) */ static float glassTop, glassH; static int glassOk;
 static void glass_band(float top, float bottom);
 static void glass_grab(float top) { int c = colOn; col_off(); glass_band(top, SB_H); if (c) col_on(); } /* (the whole screen, a column on or not) */
+/* the page under a sheet, blurred for its card: fresh while the sheet moves (rising, pulled, going); at rest kept and
+   blurred again a few times a second (a copy of the screen and six blur passes every frame, ~6 ms: the sheets ran
+   under the screen's rate). Its own buffers: a sheet over Settings keeps Settings' copy as it is */
+static void sheet_glass(float top, int moving) { extern int gfx_in_target(void); if (phGhost || gfx_in_target()) return; double now = app_now(); extern int player_open(void);
+  if (moving || !sgOk || fabsf(top - sgY) > 0.5f || now - sgAt > 0.12 || player_open()) { gb = gbS; glass_grab(top); gb = gbA; sgOk = glassOk == 1; sgAt = now; sgTop = glassTop; sgH = glassH; sgY = top; } /* (over a film: the picture moves under it, fresh each frame) */
+  if (sgOk) { glassTop = sgTop; glassH = sgH; glassOk = 4; } }
 double ph_grab_ms; /* (development: the glass's copy and blurs, read by the slow-frame log) */
 static void glass_band_(float top, float bottom);
 static void glass_band(float top, float bottom) { Uint64 tq = SDL_GetPerformanceCounter(); glass_band_(top, bottom); ph_grab_ms += (double)(SDL_GetPerformanceCounter() - tq) * 1000.0 / (double)SDL_GetPerformanceFrequency(); }
@@ -326,9 +379,13 @@ static void glass_band_(float top, float bottom) {
   gfx_target_begin(&gb[0], 0xff000000u); gfx_image(grabTex, 0, 0, SB_W, bh * SB_W / bw, 0, WHITE_A(255), 0, 1, 1, 0); gfx_target_end();
   static const float spread[3] = { 2.0f, 3.6f, 5.2f }; /* (twice the steps at twice the resolution: the same softness) */
   for (int i = 0; i < 3; i++) { gfx_blur_pass(&gb[1], gb[0].tex, bw, bh, 0, spread[i]); gfx_blur_pass(&gb[0], gb[1].tex, bw, bh, 1, spread[i]); }
-  gmOk = 0; if (needGm) { needGm = 0; int mw = W, mh = H; gmOk = 1; /* at the screen's own resolution: no texel ever shows through the glass */ for (int i = 0; i < 2; i++) { if (gm[i].fbo && (gm[i].w != mw || gm[i].h != mh)) gfx_target_free(&gm[i]); if (!gm[i].fbo && !gfx_target_create(&gm[i], mw, mh)) gmOk = 0; }
+  gmOk = 0; if (needGm && gmLight) { needGm = 0; gmLight = 0; int mw = W, mh = H; gmOk = 1; /* (the top's strip: the bar's own pixels, two pass pairs at the bar's step (its backdrop a touch crisper, never softer), the strip as short as its pills) */ /* (the top's strip, under its pills: half the pixels, two passes; a full copy of its own every frame cost the scroll its top rate) */
+    for (int i = 0; i < 2; i++) { if (gm[i].fbo && (gm[i].w != mw || gm[i].h != mh)) gfx_target_free(&gm[i]); if (!gm[i].fbo && !gfx_target_create(&gm[i], mw, mh)) gmOk = 0; }
+    if (gmOk) { gfx_target_begin(&gm[0], 0xff000000u); gfx_image(grabTex, 0, 0, SB_W, mh * SB_W / mw, 0, WHITE_A(255), 0, 1, 1, 0); gfx_target_end(); float sp = 6.0f * 1.75f * sc / 1.7f / 2.0f;
+      for (int k = 0; k < 2; k++) { gfx_blur_pass(&gm[1], gm[0].tex, mw, mh, 0, sp); gfx_blur_pass(&gm[0], gm[1].tex, mw, mh, 1, sp); } } }
+  else if (needGm) { needGm = 0; int mw = W, mh = H; gmOk = 1; /* (two pass pairs, as the top's strip: every pill's glass the same) */ /* at the screen's own resolution: no texel ever shows through the glass */ for (int i = 0; i < 2; i++) { if (gm[i].fbo && (gm[i].w != mw || gm[i].h != mh)) gfx_target_free(&gm[i]); if (!gm[i].fbo && !gfx_target_create(&gm[i], mw, mh)) gmOk = 0; }
     if (gmOk) { gfx_target_begin(&gm[0], 0xff000000u); gfx_image(grabTex, 0, 0, SB_W, mh * SB_W / mw, 0, WHITE_A(255), 0, 1, 1, 0); gfx_target_end(); float sp = 6.0f * 1.75f * sc / 1.7f / 2.0f; /* (the library's 6 px in screen pixels, over four passes: a 9-tap pass is about 1.7 of its steps wide; four of them smooth out its taps) */
-      for (int k = 0; k < 4; k++) { gfx_blur_pass(&gm[1], gm[0].tex, mw, mh, 0, sp); gfx_blur_pass(&gm[0], gm[1].tex, mw, mh, 1, sp); } } }
+      for (int k = 0; k < 2; k++) { gfx_blur_pass(&gm[1], gm[0].tex, mw, mh, 0, sp); gfx_blur_pass(&gm[0], gm[1].tex, mw, mh, 1, sp); } } }
   glassTop = top; glassH = bottom - top; glassOk = 1;
 }
 static void lglass_old(float x, float y, float w, float h, float r, uint32_t tint);
@@ -336,9 +393,9 @@ static void lglass_old(float x, float y, float w, float h, float r, uint32_t tin
    the plain glass below. press: 0..1 (its highlights) */
 static void lglass_p(float x, float y, float w, float h, float r, uint32_t tint, float press) {
   if (glassOk == 1 && gmOk && !getenv("SB_OLDGLASS")) { float u0, v0, u1, v1; glass_uv(x, y, w, h, &u0, &v0, &u1, &v1); (void)tint;
-    { float n = x * 0.013f, tm = (float)app_now() * (1 + 0.13f * n) + 17.0f * n, ph = 2.39f * n; /* a lens drifting along it on its own pace, as the main build's bar */
+    { float n = w * 0.013f + h * 0.007f, tm = (float)app_now() * (1 + 0.13f * n) + 17.0f * n, ph = 2.39f * n; /* (each pill's own pace, from its size: from its place on screen, a row scrolled made its light jump) */ /* a lens drifting along it on its own pace, as the main build's bar */
       float su = 0.5f + 0.42f * (0.55f * sinf(tm * 0.27f + ph) + 0.3f * sinf(tm * 0.43f + 2.0f + 1.7f * ph) + 0.15f * sinf(tm * 0.71f + 4.4f + 2.3f * ph)); gfx_lens_spot(su, 0.9f); }
-    gfx_shadow(x, y + 21, w, h, r, 70, BLACK_A(64)); gfx_liquid_lens(gm[0].tex, gb[0].tex, x, y, w, h, r, 95 * 1.75f, press, u0, v0, u1, v1); return; } /* (bent a little harder than liquid-glass-react's 70) */
+    gfx_shadow(x, y + 21, w, h, r, 70, BLACK_A(64)); gfx_liquid_lens(gm[0].tex, gb[0].tex, x, y, w, h, r, fminf(95 * 1.75f, fminf(w, h) * 1.45f), press, /* (bent in measure with its size: a small pill bent as hard as the bar showed the blur's grain) */ u0, v0, u1, v1); return; } /* (bent a little harder than liquid-glass-react's 70) */
   lglass_old(x, y, w, h, r, tint); }
 __attribute__((unused)) static void lglass(float x, float y, float w, float h, float r, uint32_t tint) { lglass_p(x, y, w, h, r, tint, 0); }
 /* its "elasticity" (0.15): near the finger (within 200 of its edges) it leans towards it and stretches along that way;
@@ -359,11 +416,25 @@ static void glass_uv(float x, float y, float w, float h, float *u0, float *v0, f
 static void lglass_old(float x, float y, float w, float h, float r, uint32_t tint) {
   if (phGhost && !phGhostGlass) { gfx_rrect(x, y, w, h, r, WHITE_A(10)); gfx_rrect(x, y, w, h, r, tint); gfx_rrect_v(x, y, w, h, r, WHITE_A(28), WHITE_A(4)); gfx_ring(x, y, w, h, r, 1.5f, WHITE_A(46)); return; } /* a page drawn under one being swiped: its glass would read a copy of another page (light blocks); plain, the same look */
   if (glassOk) { float u0, v0, u1, v1; glass_uv(x, y, w, h, &u0, &v0, &u1, &v1);
-    gfx_image(glassOk == 2 ? picTex : gb[0].tex, x, y, w, h, r, WHITE_A(255), u0, v0, u1, v1); gfx_rrect(x, y, w, h, r, tint); }
+    gfx_image(glassOk == 2 ? picTex : glassOk == 3 ? gbP[0].tex : glassOk == 4 ? gbS[0].tex : gb[0].tex, x, y, w, h, r, WHITE_A(255), u0, v0, u1, v1); gfx_rrect(x, y, w, h, r, tint); }
   else gfx_rrect(x, y, w, h, r, RGBA(30, 28, 40, 235));
   gfx_rrect_v(x, y, w, h, r, WHITE_A(28), WHITE_A(4));                /* light from the top, over the whole shape (a part of it with this corner breaks the curve) */
   gfx_ring(x, y, w, h, r, 1.5f, WHITE_A(46));                          /* the rim (one line: no second outline) */
 }
+/* a pill of the main bar's liquid glass at the top (a title's name, the Library's order button), its ring too */
+void ph_top_pill(float x, float y, float w, float h, float k, float press) {
+  if (k <= 0.01f || w <= 0) return; gfx_opacity_push(k); lglass_p(x, y, w, h, h / 2, RGBA(16, 14, 22, 92), press); gfx_ring(x, y, w, h, h / 2, 1, WHITE_A(44)); gfx_opacity_pop(); }
+static uint32_t titleTint, titleTint2; /* the next title pill's colours (a title page: its poster's, its logo's), 0 the bar's own */
+void ph_title_tint(uint32_t c) { titleTint = c; titleTint2 = 0; }
+void ph_title_tint2(uint32_t a, uint32_t b) { titleTint = a; titleTint2 = b; }
+static float titleRmax; /* the next title pill's corners at most this round (a name on two lines keeps a one-line pill's ends) */
+void ph_title_rmax(float r) { titleRmax = r; }
+void ph_title_pill(float x, float y, float w, float h, float k) { uint32_t t = titleTint; titleTint = 0; float rm = titleRmax; titleRmax = 0; if (w <= 0) return;
+  if (!t) { float X = x - TITLE_PX, Y = y - TITLE_PY, W2 = w + 2 * TITLE_PX, H2 = h + 2 * TITLE_PY, R = rm > 0 ? fminf(H2 / 2, rm) : H2 / 2; if (k <= 0.01f) return;
+    gfx_opacity_push(k); lglass_p(X, Y, W2, H2, R, RGBA(16, 14, 22, 92), 0); gfx_ring(X, Y, W2, H2, R, 1, WHITE_A(44)); gfx_opacity_pop(); return; }
+  float X = x - TITLE_PX, Y = y - TITLE_PY, W2 = w + 2 * TITLE_PX, H2 = h + 2 * TITLE_PY; if (k <= 0.01f) return; /* (the title's own colour in the bar's glass: the pill carries its poster) */
+  titleTint2 = 0; gfx_opacity_push(k); lglass_p(X, Y, W2, H2, H2 / 2, RGBA(16, 14, 22, 92), 0); /* (the bar's liquid glass, bending what is under it; its colour laid in it, deeper at the foot) */
+  gfx_rrect_v(X, Y, W2, H2, H2 / 2, col_alpha(t | 0xff000000u, 0.30f), col_alpha(t | 0xff000000u, 0.50f)); gfx_rrect_v(X, Y, W2, H2 * 0.55f, H2 / 2, WHITE_A(30), WHITE_A(0)); gfx_ring(X, Y, W2, H2, H2 / 2, 1, col_alpha(col_mix(t | 0xff000000u, WHITE_A(255), 0.55f), 0.55f)); gfx_opacity_pop(); } /* (the bar's liquid glass, a single tint of the title's colour in it) */
 /* the glass from a picture of the whole screen (the player's film, copied small): blurred once, then each panel shows
    its part (ph_glass) until the next one */
 void ph_glass_picture(const unsigned char *rgba, int w, int h) {
@@ -395,7 +466,7 @@ void ph_glass_picture_live(const unsigned char *rgba, int w, int h) {
 void ph_glass_picture_reset(void) { pmOk = 0; }
 /* a shape of it; 0 when there is no fresh copy of the film (the caller's plain glass then) */
 int ph_liquid_pic(float x, float y, float w, float h, float r, float press) {
-  if (!pmOk || app_now() - pmAt > 0.7) return 0;
+  if (!pmOk) return 0; { extern VidState video_state(void); if (app_now() - pmAt > 0.7 && video_state() != VID_PAUSED) return 0; } /* (paused: no new copies come, the last one is the picture: the glass stays, not the plain dark one) */
   float ax = x, ay = y, bx = x + w, by = y + h; gfx_to_screen(&ax, &ay); gfx_to_screen(&bx, &by); gfx_mirror_span(&ax, &bx);
   float u0 = ax / FULLW, u1 = bx / FULLW, v0 = 1 - ay / SB_H, v1 = 1 - by / SB_H;
   gfx_liquid_lens(pm[0].tex, pm[0].tex, x, y, w, h, r, fminf(60.0f * 1.75f, fminf(w, h) * 0.9f), press, u0, v0, u1, v1); return 1; }
@@ -404,7 +475,33 @@ void ph_liquid_bubble(float x, float y, float w, float h, float r, float press) 
 
 void ph_glass(float x, float y, float w, float h, float r, uint32_t tint) { lglass_old(x, y, w, h, r, tint); } /* (pages' glass: the plain one) */
 void ph_glass_grab(void) { glass_grab(0); }
-void ph_glass_grab_liquid(void) { needGm = 1; glass_grab(0); } /* (for a bubble of liquid glass on a page) */
+/* the page under the cards, when it is only the page's slow glows (Settings at rest): blurred into its own copy a few
+   times a second, not every frame (a copy of the screen and six blur passes, ~6 ms: Settings ran at 30 a second).
+   fresh: something under the cards moves now (a page sliding in or out): blurred this frame */
+void ph_glass_grab_page(int fresh) { extern int gfx_in_target(void); if (phGhost || gfx_in_target()) return; double now = app_now();
+  if (fresh || !pgOk || now - pgAt > 0.12 || pgH != SB_H) { gb = gbP; glass_grab(0); gb = gbA; pgOk = glassOk == 1; pgAt = now; pgTop = glassTop; pgH = glassH; }
+  if (pgOk) { glassTop = pgTop; glassH = pgH; glassOk = 3; } }
+/* the page under a menu that opened over it: blurred while it opens, then kept as it was (refreshed under a still
+   menu, what moved behind showed through the frost as a flicker) */
+void ph_glass_grab_still(int fresh) { extern int gfx_in_target(void); if (phGhost || gfx_in_target()) return;
+  if (fresh || !pgOk || pgH != SB_H) { gb = gbP; glass_grab(0); gb = gbA; pgOk = glassOk == 1; pgAt = app_now(); pgTop = glassTop; pgH = glassH; }
+  if (pgOk) { glassTop = pgTop; glassH = pgH; glassOk = 3; } }
+/* a hold that opened something under the finger: that finger's lift picks nothing there (only a new touch does) */
+static double holdPress = -1;
+void ph_hold_mark(void) { holdPress = ph_last_press(); }
+int ph_hold_finger(void) { return holdPress >= 0 && ph_last_press() == holdPress; }
+void ph_glass_grab_liquid(void) { needGm = 1; glass_grab(0); }
+/* a sheet's card of liquid glass (cast, the remote, a stream's card): fresh while it moves or over a film; at rest the
+   page under it kept, blurred again a few times a second (grabbed and blurred twice every frame, it ran the cast sheet
+   at 68 a second on a 120 Hz phone). Its own buffers, swapped in for the drawing only */
+static int slOk; static double slAt = -9; static float slTop, slH, slK;
+void ph_liquid_sheet(float x, float y, float w, float h, float r, int moving) { extern int gfx_in_target(void); extern int player_open(void); double now = app_now();
+  if (phGhost || gfx_in_target()) return;
+  float key = x + 3 * y + 7 * w + 11 * h;
+  if (moving || !slOk || now - slAt > 0.12 || player_open() || fabsf(key - slK) > 0.5f) { GfxTarget *ob = gb, *om = gm; gb = gbS; gm = gmS; needGm = 1; glass_grab(0); slOk = glassOk == 1 && gmOk; gb = ob; gm = om; slAt = now; slTop = glassTop; slH = glassH; slK = key; }
+  if (!slOk) return; GfxTarget *ob = gb, *om = gm; int oo = glassOk, og = gmOk; float ot = glassTop, oh = glassH;
+  gb = gbS; gm = gmS; glassOk = 1; gmOk = 1; glassTop = slTop; glassH = slH; ph_liquid_bubble(x, y, w, h, r, 0);
+  gb = ob; gm = om; glassOk = oo; gmOk = og; glassTop = ot; glassH = oh; } /* (for a bubble of liquid glass on a page) */
 int ph_glass_full(void) { return glassOk == 1 && glassTop < 0.5f && glassH > SB_H - 1; } /* (the whole page grabbed just now) */ /* the page so far, blurred: what ph_glass shows */
 static void circle_btn(float cx, float cy, float r, const char *icon, uint32_t tint, int lit, HitFn act) {
   static Elx E[8]; static int ne; static float ex0[8]; int ei = -1; for (int i = 0; i < ne; i++) if (ex0[i] == cx) ei = i; if (ei < 0 && ne < 8) { ei = ne++; ex0[ei] = cx; memset(&E[ei], 0, sizeof E[ei]); } if (ei < 0) ei = 0; /* (each button's own, by where it is) */
@@ -424,18 +521,19 @@ static void cx_draw(CxRow *C, int slot, float xoff, float k, int live) {
     if (live && over > 0) { if (beside) ph_drag(PAD, ry - 6, vw, 84, S, 0); else ph_drag(0, ry - 6, SB_W, 84, S, 0); }
     if (se != lastSel[slot]) { if (lastSel[slot] != -2 && !S->drag) { S->vel = 0; S->free = 0; } lastSel[slot] = se; cxTo[slot] = clampf(want, 0, S->max); cxGo[slot] = 1; if (!live) S->pos = cxTo[slot]; }
     if (S->drag) cxGo[slot] = 0; if (cxGo[slot]) { S->pos += (cxTo[slot] - S->pos) * clampf(phDt * 10, 0, 1); if (fabsf(cxTo[slot] - S->pos) < 0.5f) cxGo[slot] = 0; } else scroll_tick(S); }
+  float scrollOff = beside || tot >= SB_W - 36 ? S->pos : 0; /* (the row's own scroll: the chosen one's spring lives in the row's content, so it rides a swipe exactly) */
   float x = (beside ? PAD - S->pos : tot < SB_W - 36 ? (SB_W - tot + 10) / 2 : 18 - S->pos) + xoff; gfx_opacity_push(k); int clip = beside && over > 0; if (clip) gfx_clip_push(PAD - 14 + xoff, ry - 40, vw + 14, h + 80); /* (more than fit beside the bar: they scroll in their own strip) */
   float cxs[8], cws[8]; int sel = -1; for (int i = 0; i < C->n; i++) { cws[i] = (text_width(C->l[i], fpx, 700, 0) + 56 * cs) * C->ap[i]; cxs[i] = x; x += cws[i] + 10 * C->ap[i]; if (C->on[i]) sel = i; }
   static Elx CE[3][8]; for (int i = 0; i < C->n; i++) { float pk = live ? press_k(cxs[i], ry, cws[i], h) : 0; elastic(&CE[slot][i], cxs[i], ry, cws[i], h, pk > 0.5f); el_push(&CE[slot][i], cxs[i] + cws[i] / 2, ry + h / 2); float a = C->ap[i]; if (a < 0.999f) { if (a < 0.01f) { el_pop(); continue; } float fw = cws[i] / a; gfx_opacity_push(a); gfx_scale_push(a, a, cxs[i] + cws[i] / 2, ry + h / 2); lglass_p(cxs[i] + cws[i] / 2 - fw / 2, ry, fw, h, h / 2, RGBA(16, 14, 22, 92), pk); gfx_scale_pop(); gfx_opacity_pop(); } else lglass_p(cxs[i], ry, cws[i], h, h / 2, RGBA(16, 14, 22, 92), pk); el_pop(); } /* (coming or going: the whole chip grows or shrinks in its place) */
   /* the chosen one: on a spring, in the row's own frame (so a row moving across carries it exactly) */
-  static float sx0[3], sv[3], sw0[3]; static int seenS[3]; float tx = sel >= 0 ? cxs[sel] - xoff : 0, tw = sel >= 0 ? cws[sel] : 0;
+  static float sx0[3], sv[3], sw0[3]; static int seenS[3]; float tx = sel >= 0 ? cxs[sel] - xoff + scrollOff : 0, tw = sel >= 0 ? cws[sel] : 0;
   if (sel >= 0) { if (!seenS[slot] || !live) { sx0[slot] = tx; sv[slot] = 0; sw0[slot] = tw; seenS[slot] = 1; }
     float dt = phDt > 0.05f ? 0.05f : phDt; const float kk = 340, c = 2 * sqrtf(340) * 0.8f; for (int q = 0; q < 4; q++) { float h2 = dt / 4, acc = -kk * (sx0[slot] - tx) - c * sv[slot]; sv[slot] += acc * h2; sx0[slot] += sv[slot] * h2; }
     sw0[slot] += (tw - sw0[slot]) * clampf(phDt * 14, 0, 1);
-    float st = tanhf(fabsf(sv[slot]) / 900), w0 = sw0[slot] * (1 + 0.28f * st), h0 = h * (1 - 0.12f * st) * C->ap[sel], x0 = sx0[slot] + xoff + sw0[slot] / 2 - w0 / 2, y0 = ry + h / 2 - h0 / 2;
+    float st = tanhf(fabsf(sv[slot]) / 900), w0 = sw0[slot] * (1 + 0.28f * st), h0 = h * (1 - 0.12f * st) * C->ap[sel], x0 = sx0[slot] - scrollOff + xoff + sw0[slot] / 2 - w0 / 2, y0 = ry + h / 2 - h0 / 2;
     gfx_rrect(x0, y0, w0, h0, h0 / 2, WHITE_A(242)); }
   else seenS[slot] = 0;
-  for (int i = 0; i < C->n; i++) { float mid = cxs[i] + cws[i] / 2; int under = sel >= 0 && mid > sx0[slot] + xoff && mid < sx0[slot] + xoff + sw0[slot];
+  for (int i = 0; i < C->n; i++) { float mid = cxs[i] + cws[i] / 2; int under = sel >= 0 && mid > sx0[slot] - scrollOff + xoff && mid < sx0[slot] - scrollOff + xoff + sw0[slot]; /* (the chosen light where it is drawn: the row's scroll taken off) */
     float a = C->ap[i]; if (a < 0.01f) continue; if (a < 0.999f) { gfx_opacity_push(a); gfx_scale_push(a, a, mid, ry + h / 2); }
     if (!under) { float tw2 = text_width(C->l[i], fpx, 700, 0); soft_shadow(mid - tw2 / 2, ry + h / 2 - 16, tw2, 32); }
     text_draw(C->l[i], mid, ry + h / 2 - text_line_height(fpx) / 2.0f, fpx, 700, under ? RGB(14, 12, 20) : WHITE_A(240), 0, 0, ALIGN_CENTER);
@@ -477,12 +575,15 @@ static void bar_draw_in(void) {
   if (ph_dl_active()) { float dx = SLOT(3) + 22, dy = cy - 26; gfx_circle(dx, dy, 9, ACC2 | 0xff000000u); } /* downloading: a dot on its place */
   /* left: the profile, or Back on an inner page */
   { /* the left button: Profile on the tabs, Back inside; swiping back to a tab, one turns into the other under the finger */
-    extern int app_back_target(void); int to = app_back_target(); float ph_settings_back_k(void); float sk = SCR == SCR_SET ? ph_settings_back_k() : 0, bkk = fmaxf(phone_back_k(), sk); float want = is_root() ? 1 : (to == SCR_HOME || to == SCR_DISC || to == SCR_LIB) ? bkk : 0;
-    static Tween rootT; static int seen; if (!seen) { seen = 1; tween_set(&rootT, want); } if (F.drag == 7 || backGoing || sk > 0.001f) tween_set(&rootT, want); else tween_to(&rootT, want, 0.25f, EASE_WEB); tween_tick(&rootT, phDt);
+    extern int app_back_target(void); int to = app_back_target(); float ph_settings_back_k(void); float sk = SCR == SCR_SET ? ph_settings_back_k() : 0, bkk = fmaxf(bar_back_k(), sk); float want = is_root() ? 1 : (to == SCR_HOME || to == SCR_DISC || to == SCR_LIB) ? bkk : 0;
+    static Tween rootT; static int seen; if (!seen) { seen = 1; tween_set(&rootT, want); } if (F.drag == 7 || backGoing || sk > 0.001f) tween_set(&rootT, want); else tween_to(&rootT, want, 0.34f, EASE_LINEAR); tween_tick(&rootT, phDt);
     float u = rootT.v, c0 = SLOT(0); circle_btn(c0, cy, r, "", WHITE_A(240), 0, left_act);
-    if (u < 0.99f) icon_draw_rot("ph_back", c0 - 26, cy - 26, 52, WHITE_A((int)(240 * (1 - u))), -90 * u);
-    if (u > 0.01f) icon_draw_rot("ph_sliders", c0 - 26, cy - 26, 52, WHITE_A((int)(240 * u)), 90 * (1 - u)); }
-  { extern const char *update_avail(void); if (update_avail() && is_root()) gfx_circle(SLOT(0) + 30, cy - 30, 9, RGB(0x34, 0xc7, 0x59)); } /* a newer version out: a green dot on Settings (About installs it), as on the TV */
+    { float ba = 1 - clampf(u / 0.5f, 0, 1); if (ba > 0.01f) icon_draw_rot("ph_back", c0 - 26, cy - 26, 52, WHITE_A((int)(240 * ba)), -90 * u); } /* (the arrow turns away first) */
+    if (u > 0.01f) { const Profile *pp = profiles_on() ? profiles_get(profiles_active()) : NULL; /* the one watching on the tabs (Settings with a tap, the faces held); no account: Settings' sign */
+      if (pp) { float fd = 2 * r - 22, fu = clampf((u - 0.22f) / 0.78f, 0, 1), q = fu - 1, fs = 1 + 2.0f * q * q * q + 1.0f * q * q; if (fs > 0.02f) face_draw(pp->seed, pp->pal, c0, cy, fd * fs, NULL, 1); } /* (then the face grows in whole, settling softly: never see-through, its layers showing through each other) */ else icon_draw_rot("ph_sliders", c0 - 26, cy - 26, 52, WHITE_A((int)(240 * u)), 90 * (1 - u)); }
+    { float fx, fy, x0, y0; int held; if (is_root() && profiles_on() && !qpOpen && ph_finger(&fx, &fy, &x0, &y0, &held) && hypotf(x0 - c0, y0 - cy) < r && hypotf(fx - x0, fy - y0) < 24) { if (!qpAt) qpAt = app_now(); else if (app_now() - qpAt > 0.45) { qpAt = 0; qpOpen = 1; qpUsed = 1; tween_to(&qpA, 1, 0.3f, EASE_OUT); pplat_haptic_k(HK_POP, 0.8f); ph_press_cancel(); } } else qpAt = 0; } }
+  { extern const char *update_avail(void); if (update_avail() && is_root()) gfx_circle(SLOT(0) + 30, cy - 30, 9, RGB(0x34, 0xc7, 0x59)); }
+  qpDrawAt[0] = SLOT(0); qpDrawAt[1] = cy; /* (the faces over it are drawn last, over the whole bar) */ /* a newer version out: a green dot on Settings (About installs it), as on the TV */
   /* right: Search and the TV */
   { int cs = cast_icon_state(), on = cs == 3; float ccx = SLOT(5); /* the cast button: dim with no TV around, a pulse while connecting, lit when connected */
     if (cs == 0) gfx_opacity_push(0.5f); circle_btn(ccx, cy, r, on ? "ph_cast_on" : "ph_cast", WHITE_A(240), 0, tv_act); /* (connected: the TV-connected icon, nothing else) */ if (cs == 0) gfx_opacity_pop();
@@ -495,12 +596,13 @@ static void bar_draw_in(void) {
   /* a bubble swallowed at one of its places: the pill swells there and settles, on a spring (a breath past, then home) */
   float swq = (float)((app_now() - flyPulse) / 0.55), sw = swq >= 0 && swq < 1 ? sinf(swq * (float)M_PI * 1.6f) * expf(-swq * 3.2f) : 0; float swx = SLOT(flySlot);
   int swOn = fabsf(sw) > 0.002f && flySlot >= 1 && flySlot <= 3; if (swOn) gfx_scale_push(1 + 0.045f * sw, 1 + 0.10f * sw, swx, cy);
-  lglass_p(px, cy - r, pw, ph, r, RGBA(16, 14, 22, 92), tpk);
+  { static float bl; float want = fmaxf(0.5f * tpk * (1 - tHold), 0.22f * tHold), kk = clampf(phDt * (want > bl ? 12 : 5), 0, 1); bl += (want - bl) * kk; /* (the bar's light: a tap's a moment, a hold's softer and kept while the finger slides along it, eased out after) */
+    lglass_p(px, cy - r, pw, ph, r, RGBA(16, 14, 22, 92), bl); }
   if (swOn && sw > 0) { gfx_clip_push(px, cy - r, pw, ph); float gr = r * (0.6f + 1.6f * swq); gfx_glow_round(swx - gr, cy - gr, 2 * gr, 2 * gr, col_alpha(ACC2 | 0xff000000u, 0.32f * sw), px, cy - r, pw, ph, r); gfx_clip_pop(); } /* its light spreading inside the pill */
   float w = SLOT(2) - SLOT(1); int tab = pill_at();
   /* a page being swiped back to one of the places (Settings opened from Downloads, a page swiped away): the drop comes
      in there with the finger, so landing changes nothing */
-  float tabA = 1; static int lastTab = -9, lensSnap; { extern int app_back_target(void); float ph_settings_back_k(void); if (tab < 0) { int to = app_back_target(); float k = fmaxf(phone_back_k(), SCR == SCR_SET ? ph_settings_back_k() : 0); for (int j = 0; j < 3; j++) if (to == TABS[j] && k > 0.001f) { tab = j; tabA = k; } } }
+  float tabA = 1; static int lastTab = -9, lensSnap; { extern int app_back_target(void); float ph_settings_back_k(void); if (tab < 0) { int to = app_back_target(); float k = fmaxf(bar_back_k(), SCR == SCR_SET ? ph_settings_back_k() : 0); for (int j = 0; j < 3; j++) if (to == TABS[j] && k > 0.001f) { tab = j; tabA = k; } } }
   if (tab >= 0 && lastTab < 0) lensSnap = 1; lastTab = tab;
   /* the place you are in: a drop of the same glass inside the pill. It rides a spring (never a jump, whatever comes
      next), follows a page being swiped across under the finger, follows a held finger; its speed stretches it the
@@ -543,8 +645,9 @@ static void bar_draw_in(void) {
     { float pr2 = R * 0.66f, pa = 1 - e * e; GLuint t = flyPic[0] ? img_get_shaped(flyPic, 160, 160, 80, 2) : 0; if (t && pa > 0.02f) { gfx_opacity_push(pa); ph_picture(t, x - pr2, y - pr2, 2 * pr2, 2 * pr2, pr2, WHITE_A(255)); gfx_opacity_pop(); } } /* the poster inside, melting into the glass */
     gfx_ring(x - Rx, y - Ry, 2 * Rx, 2 * Ry, Ry, 1.4f, WHITE_A(70)); gfx_opacity_pop();
     timer_tick(&flyT, phDt); if (!flyT.on) { flyPulse = app_now(); pplat_haptic_k(HK_CLICK, 0.8f); } }
+  if (qpOpen || qpA.v > 0.005f) qp_draw(qpDrawAt[0], qpDrawAt[1]); /* the faces held up over the profile button */
 }
-void phone_tick(float dt) { phDt = dt; frameNo++;
+void phone_tick(float dt) { phDt = dt; frameNo++; ph_native_field_frame();
   { extern int player_from_preview(void); extern int player_to_preview(int anim); int pplat_held(void); static int seenSide, wasFrom; static double upAt; int from = player_from_preview();
     if (from != wasFrom) { wasFrom = from; seenSide = 0; upAt = 0; }
     if (from && frameNo % 6 == 0) { int h = pplat_held(); if (h == 0) { seenSide = 1; upAt = 0; } else if (h == 1 && seenSide) { if (!upAt) upAt = app_now(); else if (app_now() - upAt > 0.35) { upAt = 0; player_to_preview(1); } } else upAt = 0; } } /* a channel from the page's preview, the phone turned upright again: back into the preview */
@@ -586,13 +689,20 @@ void phone_register(void) {
 
 /* the bar at the top of a page, once it has moved: the same glass as the bottom bar, from the screen's edge down, fading
    in with the scroll (k 0..1); its lower edge melts into the page */
+__attribute__((weak)) int pplat_top_island(void) { return 0; } /* the phone has a Dynamic Island (iOS answers; elsewhere: no) */
+/* Taste's marks, each its colour on a phone: Love red, Like green, Not for me orange */
+uint32_t ph_mark_colour(int m) { return m == 3 ? RGB(0xF2, 0x3B, 0x55) : m == 2 ? RGB(0x2F, 0xC2, 0x6B) : m == 1 ? RGB(0xF5, 0x8C, 0x24) : WHITE_A(230); } /* (TASTE_LOVE 3, TASTE_LIKE 2, TASTE_NO 1) */
+/* a mark set or taken away: "Loved", "Liked", "Not for me" or "Love removed", its sign popping in (core/app.c toast) */
+void ph_mark_toast(int was, int now) { extern const char *taste_mark_name(int m); int m = now ? now : was; if (m < 1 || m > 3) return; char msg[120], key[4] = { 3, (char)('0' + m), now ? 0 : 'r', 0 };
+  if (now) snprintf(msg, sizeof msg, "%s", now == 3 ? T("Loved") : now == 2 ? T("Liked") : taste_mark_name(now)); else snprintf(msg, sizeof msg, T("%s removed"), taste_mark_name(was));
+  toast(msg, 1700, key); }
 void phone_top_glass(float h, float k) {
-  if (k <= 0.01f) return; glass_band(0, h + 24); gfx_opacity_push(k); int gok = glassOk && !(phGhost && !phGhostGlass); /* (under a swipe with nothing grabbed for it: plain) */
-  /* the glass, then one continuous shade of the page across its lower edge: deepening over its last part, easing off
-     over what is under it, so the edge never reads as a line */
-  if (gok) gfx_image(gb[0].tex, 0, 0, SB_W, h, 0, WHITE_A(255), 0, 1, 1, 1 - h / glassH); else gfx_rect(0, 0, SB_W, h, RGBA(26, 24, 34, 255));
-  gfx_rect(0, 0, SB_W, h, RGBA(14, 12, 20, 110)); gfx_rrect_v(0, 0, SB_W, h, 0, WHITE_A(10), WHITE_A(0));
-  { uint32_t pg = PAGE | 0xff000000u; float a = 0.62f; gfx_rrect_v(0, h - 40, SB_W, 40, 0, col_alpha(pg, 0), col_alpha(pg, a));
-    for (int q = 0; q < 4; q++) { float u0 = q / 4.0f, u1 = (q + 1) / 4.0f; gfx_rrect_v(0, h + 56 * u0, SB_W, 56 / 4.0f + 0.5f, 0, col_alpha(pg, a * (1 - u0) * (1 - u0)), col_alpha(pg, a * (1 - u1) * (1 - u1))); } }
-  gfx_opacity_pop();
-}
+  /* an iPhone with a Dynamic Island: nothing on top, the page runs up under it (the user's call, 2026-11-19); only what is
+     under the top is grabbed, for the names' pills. A notch or a plain status bar: the soft edge below */
+  if (pplat_top_island()) { if (k > 0.01f) { needGm = 1; glass_band(0, h + 24); } return; }
+  /* no blur drawn on top (the user's call, 2026-11-20): only the page under the top's pills grabbed, for their liquid
+     glass, and a faint shade behind the clock so it reads on any picture */
+  if (k <= 0.01f) return; needGm = 1; gmLight = 1; glass_band(0, h + 104); /* (the strip only as tall as the pills reach; its sharp backdrop light: half the pixels, two passes (the bar's full one here cost 5-8 frames a second)) */
+  gfx_rrect_v(0, 0, SB_W, INS_T + 30, 0, BLACK_A((int)(60 * k)), BLACK_A(0)); }
+/* where the bar's profile face sits (Who's watching flies the one chosen there): the first of the bar's six places */
+void ph_bar_face(float *x, float *y, float *d) { float r = 44, barW = bar_w(); *x = SB_W / 2 - barW / 2 + barW / 12.0f; *y = SB_H - INS_B - 18 - 44; *d = 2 * r - 22; }

@@ -76,7 +76,10 @@ public class CastService extends Service {
         return b.build(); }
     static void refresh() { MainActivity a = MainActivity.self; if (a == null || !running) return; Context c = a.getApplicationContext(); sessionState(); NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE); if (nm != null) try { nm.notify(ID, build(c)); } catch (Throwable e) { } }
     /* from the app: what plays on the TV (t null: nothing any more) */
-    public static void update(String t, String s, String artUrl, boolean isPlaying, long pos, long dur) { MainActivity a = MainActivity.self; if (a == null) return; Context c = a.getApplicationContext();
+    static volatile boolean linkHeld; static volatile boolean shownNow; /* (the TV's link kept while the app is out of sight; something on the TV shown now) */
+    public static void link(boolean on) { linkHeld = on; MainActivity a = MainActivity.self; if (a == null) return; final boolean wasShown = shownNow; a.runOnUiThread(() -> { if (on && !running) update(null, null, null, false, 0, 0); else if (!on && !wasShown && running) update(null, null, null, false, 0, 0); }); }
+    public static void update(String t, String s, String artUrl, boolean isPlaying, long pos, long dur) { MainActivity a = MainActivity.self; if (a == null) return; Context c = a.getApplicationContext(); shownNow = t != null; /* (before a held link fills in the app's name) */
+        if (t == null && linkHeld) { t = c.getApplicationInfo().loadLabel(c.getPackageManager()).toString(); s = ""; artUrl = ""; isPlaying = false; pos = 0; dur = 0; } /* (nothing playing, the TV still linked: kept going out of sight, paused, as the shared code asks for up to 20 min) */
         if (t == null) { holdOff(); if (running) { running = false; if (session != null) { session.setActive(false); session.release(); session = null; } c.stopService(new Intent(c, CastService.class)); } return; }
         holdOn(c); title = t; sub = s == null ? "" : s; art = artUrl == null ? "" : artUrl; playing = isPlaying; posMs = pos; durMs = dur; channel(c); ensureSession(c);
         if (!running) { running = true; Intent i = new Intent(c, CastService.class); try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i); } catch (Throwable e) { running = false; } return; }

@@ -4,7 +4,7 @@ plugins {
 }
 
 def keyProps = new Properties()
-def keyPropsFile = new File(System.getProperty('user.home'), 'stremiobrew-build/android/keys/phone.properties')
+def keyPropsFile = new File(System.getProperty('user.home'), 'origin-build/android/keys/phone.properties')
 def hasKeys = keyPropsFile.exists()
 if (hasKeys) {
     keyPropsFile.withInputStream { keyProps.load(it) }
@@ -18,8 +18,8 @@ android {
         applicationId 'app.stremioorigin.phone'
         minSdk 24
         targetSdk 35
-        versionCode 10100 /* x*10000 + y*100 + z: always above the last (the train: 1.1) */
-        versionName '1.1.0'
+        versionCode 10200 /* x*10000 + y*100 + z: always above the last (the train: 1.2) */
+        versionName '1.2.0'
     }
 
     compileOptions {

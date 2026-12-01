@@ -6,7 +6,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ABI="${1:-arm64-v8a}"; API="${API:-21}"
-PRIV="$HOME/stremiobrew-build"
+PRIV="$HOME/origin-build"
 NDK="${NDK:-$PRIV/android/sdk/ndk/27.2.12479018}"
 SDLSRC="${SDLSRC:-$PRIV/mac/SDL2-2.30.12}"
 W="$PRIV/android/work/$ABI"; OUT="$ROOT/build/phone-$ABI/deps"; mkdir -p "$W" "$OUT/lib" "$OUT/include"

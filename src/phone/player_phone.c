@@ -28,6 +28,7 @@
 #include "core/best.h"
 #include "core/video.h"
 #include "core/live.h"
+#include "core/taste.h"
 #include "ui/spoil.h"
 extern int player_waiting_picture(void);
 #include <stdint.h>
@@ -117,14 +118,16 @@ static float pill(float x, float y, const char *icon, const char *label, int lit
 static void a_keep(int a, int b) { (void)a; (void)b; keep(); }
 static void a_back(int a, int b) { (void)a; (void)b; if (infoRow >= 0) { infoRow = -1; tween_to(&infoA, 0, 0.2f, EASE_CSS_EASE); return; } if (panel) { void ph_live_panel_state(int on); ph_live_panel_state(0); player_tray_close(); panel = 0; tween_to(&panA, 0, 0.3f, EASE_WEB); ui_show(1); return; } player_back(); } /* the panel shrinks back into its pill; the controls come back */
 /* the cast button: what plays goes to the TV, from here (connected: at once, the phone's player shut; else the TVs, then
-   there once one is connected); a download played from the phone: its own link (the TV can't reach the phone's file) */
-static void a_tv(int a, int b) { (void)a; (void)b; keep(); Item it; char vid[96]; const Stream *st; if (!player_now(&it, vid, sizeof vid, &st)) { cast_open(); return; }
-  Stream s2 = *st; if (!strncmp(s2.url, "file:", 5) || !strncmp(s2.url, "http://127.0.0.1", 16)) { extern const Dl *ph_dl_find(const char *id, const char *vid); const Dl *d = ph_dl_find(it.id, vid); if (!d || !d->url[0]) { cast_open(); return; } snprintf(s2.url, sizeof s2.url, "%s", d->url); s2.p2p = !strncmp(d->url, "p2p://", 6); }
-  pplat_haptic_k(HK_TICK, 0.6f); int was = cast_connected(); cast_play(&s2, it.type, it.id, vid, player_time()); if (was) player_back(); }
+   there once one is connected); a finished download: served from the phone (phone/lanfile.c); one still coming, played
+   through the phone's own server: its own link (the TV can't reach that address) */
+static void a_tv(int a, int b) { (void)a; (void)b; keep(); Item it; char vid[SB_VID]; const Stream *st; if (!player_now(&it, vid, sizeof vid, &st)) { cast_open(); return; }
+  Stream s2 = *st; if (!strncmp(s2.url, "file:", 5) || !strncmp(s2.url, "http://127.0.0.1", 16)) { extern const Dl *ph_dl_find(const char *id, const char *vid); const Dl *d = ph_dl_find(it.id, vid); if (!strncmp(s2.url, "file://", 7) && d && d->state == DL_DONE) { /* (its file, as it is) */ } else if (d && d->url[0]) { snprintf(s2.url, sizeof s2.url, "%s", d->url); s2.p2p = !strncmp(d->url, "p2p://", 6); } else if (!cast_connected()) { cast_open(); return; } }
+  pplat_haptic_k(HK_TICK, 0.6f); if (!cast_connected()) { cast_play(&s2, it.type, it.id, vid, player_time()); return; }
+  int r = cast_from_player(&s2, it.type, it.id, vid, player_time()); if (r < 0) return; /* (not sent, said why: the film goes on here) */ if (!r) { cast_open(); return; } player_back(); } /* (on the TV now: the phone's player gives way) */
 extern int player_now(Item *it, char *vid, size_t vcap, const Stream **st);
 static int dlMode; /* the download button: 0 none (a torrent played: it downloads from Downloads only), 1 all, 2 a torrent download played: its card on a tap, nothing else */
 static int dlOpen; static Tween dlOpenT;
-static void a_dl(int a, int b) { (void)a; (void)b; if (dlMode == 2) { dlOpen = !dlOpen; pplat_haptic_k(HK_TICK, 0.5f); keep(); return; } Item it; char vid[96]; const Stream *st; if (!player_now(&it, vid, sizeof vid, &st)) return; keep(); /* what plays, kept for later: lock the phone, watch it offline */
+static void a_dl(int a, int b) { (void)a; (void)b; if (dlMode == 2) { dlOpen = !dlOpen; pplat_haptic_k(HK_TICK, 0.5f); keep(); return; } Item it; char vid[SB_VID]; const Stream *st; if (!player_now(&it, vid, sizeof vid, &st)) return; keep(); /* what plays, kept for later: lock the phone, watch it offline */
   int s0 = ph_dl_state(it.id, vid, NULL); if (s0 == DL_DONE) { toast(T("Already downloaded"), 1600, NULL); return; }
   if (s0 >= 0) { ph_dl_toggle(it.id, vid); pplat_haptic_k(HK_PICK, 0.7f); return; } /* (its button shows it: no words) */ /* again: pause or go on (held: Downloads) */
   char ep[200] = ""; { int se = 0, e = 0; const char *c = strchr(vid, ':'); if (c && sscanf(c, ":%d:%d", &se, &e) == 2) snprintf(ep, sizeof ep, "S%d E%d", se, e); }
@@ -142,7 +145,7 @@ static void bytes_s2(double b, char *o, size_t c) { if (b >= 1e9) snprintf(o, c,
 static void dl_paused_badge(float cx, float cy, float r) { float bx = cx + r * 0.62f, by = cy + r * 0.62f, br = 15; gfx_circle(bx, by, br + 2.5f, BLACK_A(170)); gfx_circle(bx, by, br, RGB(0xf5, 0xb4, 0x2a)); gfx_rrect(bx - 6, by - 7, 4, 14, 1.5f, RGB(20, 16, 8)); gfx_rrect(bx + 2, by - 7, 4, 14, 1.5f, RGB(20, 16, 8)); }
 static float dcX, dcY, dcW, dcH; /* the open card, for a tap away */
 static int dlReading; /* the film plays from this very download (as it comes): no pause for it */
-static void a_dlcardpause(int a, int b) { (void)a; (void)b; Item it; char vid[96]; const Stream *st; if (!player_now(&it, vid, sizeof vid, &st)) return; ph_dl_toggle(it.id, vid); pplat_haptic_k(HK_PICK, 0.7f); keep(); }
+static void a_dlcardpause(int a, int b) { (void)a; (void)b; Item it; char vid[SB_VID]; const Stream *st; if (!player_now(&it, vid, sizeof vid, &st)) return; ph_dl_toggle(it.id, vid); pplat_haptic_k(HK_PICK, 0.7f); keep(); }
 static void dl_card(const Item *it, const char *vid, int ds, float pr) {
   if (!dlOpen && dlOpenT.v <= 0.001f) return; extern const Dl *ph_dl_find(const char *id, const char *vid); const Dl *d = ph_dl_find(it->id, vid); if (!d) { dlOpen = 0; return; }
   if (dlOpen) keep(); /* open: the controls stay until it is folded */
@@ -186,15 +189,19 @@ static void a_epback(int a, int b) { (void)a; (void)b; player_tray_back(); panV.
 
 /* ---- the panel: a column of glass on the right ---- */
 static int rowShown = -1; /* a language row looked at (lit, no tick): set for one call */
+static const char *rowTag; /* the next row's format tag ("PGS", "ASS", "VobSub", "DVB"), as the TV's rows show it, then none again */
 static int rowVwt; /* the next row's value weight (a font row's: its value in that font), then the usual again */
 static float row_item(float x, float y, float w, const char *lb, const char *sub, const char *vl, int on, int spin, PFn fn, int a, int b) {
-  int shown = rowShown; rowShown = -1; int vwt = rowVwt ? rowVwt : 700; rowVwt = 0; int lit = shown >= 0 ? shown : on;
+  int shown = rowShown; rowShown = -1; int vwt = rowVwt ? rowVwt : 700; rowVwt = 0; int lit = shown >= 0 ? shown : on; const char *tag = rowTag && *rowTag ? rowTag : NULL; rowTag = NULL;
   int nl = sub && *sub ? text_wrap_count(sub, w - 130, 2, 26, 500, 0) : 0; float h = 92 + nl * 32; if (y + h < 0 || y > SB_H) return h + 10;
   float pk = ppress(x, y, w, h); gfx_rrect(x, y, w, h, 18, lit ? col_alpha(ACC, 0.26f) : WHITE_A(pk > 0 ? (int)(14 + 20 * pk) : 8));
   float vw = vl && *vl ? text_width(vl, 28, vwt, 0) : 0, room = 150 + vw + (on && vw > 0 ? 56 : 0);
   if (vw > 0) { float lbw = text_width(lb, 34, lit ? 800 : 600, 0); /* (a narrow tray: the name whole, the value shortened, never the name gone to "..."; room kept for a tick or a spinner beside the value) */
     if (lbw > w - room) { float ex = spin ? 56 : on ? 80 : 0, avail = w - 84 - ex; if (lbw + vw > avail) { float vmax = fmaxf(avail - lbw, avail * 0.4f); if (vmax < vw) vw = vmax; } room = 84 + vw + ex; } }
-  text_draw(lb, x + 30, y + 24, 34, lit ? 800 : 600, WHITE_A(lit ? 255 : 230), 0, w - room, ALIGN_START);
+  float tgw = tag ? text_width(tag, 20, 800, 0.4f) + 22 : 0; /* (the format's pill after the name, the name shortened for it, never the pill) */
+  text_draw(lb, x + 30, y + 24, 34, lit ? 800 : 600, WHITE_A(lit ? 255 : 230), 0, w - room - (tag ? tgw + 12 : 0), ALIGN_START);
+  if (tag) { float lw = fminf(text_width(lb, 34, lit ? 800 : 600, 0), w - room - tgw - 12), tx = x + 30 + lw + 12, th = 32, ty = y + 24 + text_line_height(34) / 2.0f - th / 2;
+    gfx_rrect(tx, ty, tgw, th, 9, WHITE_A(lit ? 34 : 20)); gfx_ring(tx, ty, tgw, th, 9, 1, WHITE_A(lit ? 70 : 44)); text_draw(tag, tx + tgw / 2, ty + th / 2 - text_line_height(20) / 2.0f, 20, 800, WHITE_A(lit ? 250 : 200), 0.4f, 0, ALIGN_CENTER); }
   if (nl) text_draw_wrapped(sub, x + 30, y + 70, w - 130, 2, 26, 500, WHITE_A(150), 0, ALIGN_START, 32);
   if (vl && *vl) text_draw(vl, x + w - 30, y + h / 2 - text_line_height(28) / 2.0f, 28, vwt, ACC2, 0, vw + 1, ALIGN_END);
   if (spin) spinner(x + w - 52 - (vw > 0 ? vw + 20 : 0), y + h / 2, 16); else if (on) icon_draw("ph_check", x + w - 70 - (vw > 0 ? vw + 16 : 0), y + h / 2 - 24, 48, ACC2); /* (beside its count, never on it) */
@@ -337,6 +344,7 @@ static float col_draw(int c, float x, float y, float w, float lt) {
           else if (ds >= 0) { float cx2 = x + 35, cy2 = y + 35; gfx_circle(cx2, cy2, 19, BLACK_A(140)); gfx_ring(cx2 - 15, cy2 - 15, 30, 30, 15, 3, WHITE_A(50)); for (int q = 0; q <= 30; q++) { if (q > 30 * pr) break; float an = q * 12 * (float)M_PI / 180; gfx_circle(cx2 + 13.5f * sinf(an), cy2 - 13.5f * cosf(an), 1.6f, ACC2 | 0xff000000u); } } }
         int nl = text_draw_wrapped(lb, x + tw + 30, y + 16, w - tw - 48, 2, 32, 700, WHITE_A(240), 0, ALIGN_START, 38); if (sub && *sub) text_draw(sub, x + tw + 30, y + 24 + nl * 38, 26, 500, WHITE_A(140), 0, w - tw - 48, ALIGN_START);
         phit(x, y, w, h, a_item, c, i); } y += h + 8; continue; }
+    { extern const char *player_tray_item_tag(int c, int i); rowTag = player_tray_item_tag(c, i); }
     { extern int player_tray_item_lang(int c, int i, int *shown, int *ticked); int sh2, tk2; if (player_tray_item_lang(c, i, &sh2, &tk2)) { rowShown = sh2; on = tk2; } } /* a language: lit when looked at, ticked only when its subtitle is on */
     y += row_item(x, y, w, lb, sub, vl, on, spin, a_item, c, i); }
   return y;
@@ -479,7 +487,7 @@ static void panel_draw(void) {
 /* ---- the viewer notice, as on the TV: as the picture first runs, IMDb's Parents Guide read as an age and what for,
    for 6 s, controls or not: one small glass pill, the age in an accent badge, each reason with three dots for how much
    (amber when severe), coming in one after the other; top left, under the title while the controls show ---- */
-static struct { ParGuide g; int age; unsigned sess; double at; char id[96]; Tween a; } PGN;
+static struct { ParGuide g; int age; unsigned sess; double at; char id[SB_ID]; Tween a; } PGN;
 static void on_pgn(const ParGuide *g, void *ud) { if ((unsigned)(uintptr_t)ud != PGN.sess || !g || !g->n || !player_live()) return;
   int sev = 0, mod = 0; for (int i = 0; i < g->n; i++) { sev += g->lvl[i] == PG_SEVERE; mod += g->lvl[i] == PG_MODERATE; }
   PGN.g = *g; PGN.age = sev >= 3 ? 18 : sev ? 16 : mod ? 13 : 7; PGN.at = app_now(); }
@@ -545,6 +553,44 @@ static void prompt_draw(float osd) {
     gfx_scale_pop(); if (promptN < 2) promptR[promptN++] = rect(x, y, w, h); right = x - 16; (void)i; }
   gfx_opacity_pop();
 }
+/* ---- at the credits, as Netflix asks: the title's mark (Taste), Not for me, Like, Love in a glass capsule over the
+   credits' buttons (bottom right);
+   a tap marks it, the one picked lit a moment with its name, then it goes. A title already marked: nothing (a show is
+   marked once, for all its episodes). The sheet after the film is gone: this is where it is asked ---- */
+static SbRect markR[3]; static int markN; static char mkFor[64], mkType[16]; static double mkAt; static int mkPicked;
+static const int MKC[3] = { TASTE_NO, TASTE_LIKE, TASTE_LOVE };
+static int mkMark; /* (the one picked here, for its animation) */
+static void marks_credits_tap(int k) { if (k < 0 || k > 2 || !mkFor[0] || mkPicked) return; int m = MKC[k];
+  taste_set_mark(mkFor, mkType, m); pplat_haptic_k(m == TASTE_NO ? HK_TICK : HK_POP, 0.7f); mkPicked = 1; mkMark = m; mkAt = app_now(); keep(); } /* (no notice: the bar itself answers) */
+static float back_out(float u) { float q = u - 1; return 1 + 2.2f * q * q * q + 1.2f * q * q; } /* (0 to 1, a little past, settling) */
+static void marks_credits_draw(float osd) {
+  static Tween mA; markN = 0; extern int player_credits_now(void); Item it; char v[SB_VID]; const Stream *st; int have = player_now(&it, v, sizeof v, &st);
+  if (have && strcmp(mkFor, it.id)) { snprintf(mkFor, sizeof mkFor, "%s", it.id); snprintf(mkType, sizeof mkType, "%s", it.type); mkPicked = 0; mkAt = 0; }
+  float t = mkPicked ? (float)(app_now() - mkAt) : 0; int cur = have ? taste_mark(it.id) : TASTE_NONE;
+  int want = have && player_credits_now() && !panel && !locked && ((cur == TASTE_NONE && !mkPicked) || (mkPicked && t < 1.9f));
+  tween_to(&mA, want ? 1 : 0, want ? 0.32f : 0.4f, EASE_WEB); tween_tick(&mA, phDt); float a = mA.v; if (a <= 0.01f) return;
+  float h = 84, y = (SB_H - 44 - h) + (barY() - 70 - h - (SB_H - 44 - h)) * osd, d = 66, gap = 8, pad = 9, right = SB_W - 40 + (1 - a) * (mkPicked ? 0 : 120);
+  if (promptN > 0) y -= h + 16; /* (over the credits' buttons, right edges in line, the same height and glass: one column) */
+  /* picked: the others go, the bar closes round the one picked, its word comes in beside it */
+  int pi = -1; for (int k = 0; k < 3; k++) if (mkPicked && MKC[k] == mkMark) pi = k;
+  const char *word = mkMark == TASTE_LOVE ? T("Loved") : mkMark == TASTE_LIKE ? T("Liked") : taste_mark_name(TASTE_NO);
+  float c = pi >= 0 ? clampf((t - 0.12f) / 0.38f, 0, 1) : 0, ce = c * c * (3 - 2 * c); /* (the closing, eased) */
+  float wFull = 2 * pad + 3 * d + 2 * gap, ww = pi >= 0 ? text_width(word, 28, 800, 0) : 0, wSmall = pad + d + 16 + ww + 30, w = wFull + (wSmall - wFull) * ce, x = right - w;
+  gfx_opacity_push(a); pglass(x, y, w, h, h / 2, RGBA(14, 12, 20, 96), RGBA(16, 14, 24, 150), 1, 0); gfx_ring(x, y, w, h, h / 2, 1.5f, WHITE_A(40));
+  gfx_clip_push(x, y, w, h);
+  for (int k = 0; k < 3; k++) { float cx0 = right - wFull + pad + k * (d + gap) + d / 2, cy = y + h / 2, cx = cx0, sc = 1, al = 1; uint32_t mc = ph_mark_colour(MKC[k]);
+    if (pi >= 0 && k != pi) { float u = clampf(t / 0.22f, 0, 1); al = 1 - u; sc = 1 - 0.4f * u; } /* (the others shrink away) */
+    if (k == pi) { cx = cx0 + ((x + pad + d / 2) - cx0) * ce; float u = clampf(t / 0.42f, 0, 1); sc = 0.86f + 0.14f * back_out(u); } /* (the one picked: to the bar's start, a bounce) */
+    if (al <= 0.01f) continue; float pk = pi < 0 ? ppress(cx - d / 2, y, d, h) : 0; sc *= 1 - 0.08f * pk;
+    gfx_opacity_push(al); gfx_scale_push(sc, sc, cx, cy);
+    if (k == pi) { float r = d / 2 * clampf(t / 0.2f, 0, 1); gfx_circle(cx, cy, r, mc); /* (its colour fills it from the middle) */
+      float rg = clampf((t - 0.05f) / 0.5f, 0, 1); if (rg > 0 && rg < 1) { float rr = d / 2 + 26 * rg; gfx_ring(cx - rr, cy - rr, 2 * rr, 2 * rr, rr, 3 * (1 - rg), col_alpha(mc, 0.8f * (1 - rg))); } } /* (one ring goes out from it) */
+    else if (pk > 0) gfx_circle(cx, cy, d / 2, WHITE_A((int)(40 * pk)));
+    icon_draw(taste_mark_icon(MKC[k]), cx - 18, cy - 18, 36, WHITE_A(k == pi ? 255 : 240)); gfx_scale_pop(); gfx_opacity_pop();
+    if (pi < 0 && markN < 3) markR[markN++] = rect(cx - d / 2 - gap / 2, y, d + gap, h); }
+  if (pi >= 0) { float u = clampf((t - 0.3f) / 0.3f, 0, 1), e = 1 - (1 - u) * (1 - u); gfx_opacity_push(e); /* (its word slides in) */
+    text_draw(word, x + pad + d + 16 + (1 - e) * 18, y + h / 2 - text_line_height(28) / 2.0f, 28, 800, WHITE_A(245), 0, 0, ALIGN_LEFT); gfx_opacity_pop(); }
+  gfx_clip_pop(); gfx_opacity_pop(); }
 void phone_player_draw(void) {
   nhit = 0; nholds = 0; { static char last[16]; const char *m = player_aspect(); if (strcmp(m, last)) { snprintf(last, sizeof last, "%s", m); void video_size_mode(const char *mode); video_size_mode(m); } } /* the picture's size: libVLC's own scaling */ int play = !player_paused() || seekHeld; /* (a seek holding the film: it plays on after) */
   { extern int player_failed(void); int lv = player_live();
@@ -574,7 +620,7 @@ void phone_player_draw(void) {
     title_draw(48, SB_W - 680); /* (no back button: a swipe down or the phone's Back closes it) */
     { int cs = cast_icon_state(); if (cs == 0) gfx_opacity_push(0.5f); circle(TVX, TOPY, TOPR, cs == 3 ? "ph_cast_on" : "ph_cast", 0, a_tv, 0); /* (connected: the TV-connected icon, nothing else) */ if (cs == 0) gfx_opacity_pop();
       if (cs == 2) { float ph = fmodf((float)app_now(), 1.2f) / 1.2f, rr = TOPR + 4 + 14 * ph; gfx_ring(TVX - rr, TOPY - rr, 2 * rr, 2 * rr, rr, 2.5f, col_alpha(ACC2 | 0xff000000u, 0.7f * (1 - ph))); } } circle(LOCKX, TOPY, TOPR, "lock", 0, a_lock, 0);
-    { Item it_; char v_[96]; const Stream *s_; if (player_now(&it_, v_, sizeof v_, &s_) && !strncmp(s_->url, "file:", 5)) { /* playing a download: where the download button would be, a quiet glass capsule saying it plays from the phone (no connection needed); a tap opens Downloads */
+    { Item it_; char v_[SB_VID]; const Stream *s_; if (player_now(&it_, v_, sizeof v_, &s_) && !strncmp(s_->url, "file:", 5)) { /* playing a download: where the download button would be, a quiet glass capsule saying it plays from the phone (no connection needed); a tap opens Downloads */
         dlMode = 0; const char *lb = T("On this phone"); float th = 2 * TOPR * 0.78f, tw2 = text_width(lb, 24, 700, 0), cw2 = 22 + 30 + 10 + tw2 + 24, cx2 = DLX + TOPR - cw2, cy2 = TOPY - th / 2;
         pglass(cx2, cy2, cw2, th, th / 2, BLACK_A(70), BLACK_A(115), 0, 0); gfx_ring(cx2, cy2, cw2, th, th / 2, 1.5f, WHITE_A(40));
         gfx_circle(cx2 + 22 + 15, TOPY, 15, ACC | 0xff000000u); icon_draw("check", cx2 + 22 + 4, TOPY - 11, 22, WHITE_A(255));
@@ -590,7 +636,7 @@ void phone_player_draw(void) {
       else { dlMode = 0; dlOpen = 0; extern int player_choosing(void); if (player_choosing() && !(player_now(&it_, v_, sizeof v_, &s_) && s_->p2p)) { gfx_opacity_push(0.45f); circle(DLX, TOPY, TOPR, "ph_down", 0, NULL, 0); gfx_opacity_pop(); } } /* the stream still being chosen: the button is there already, quiet, so it never pops in */
       if (dlMode && player_now(&it_, v_, sizeof v_, &s_) && !s_->p2p && !strncmp(s_->url, "http", 4)) { float pr_ = 0; int ds = ph_dl_state(it_.id, v_, &pr_);
         if (ds >= 0 && ds != DL_DONE && pr_ > 0 && dlOpenT.v < 0.05f) { float r = TOPR + 6; for (int q = 0; q <= 60; q++) { if (q > 60 * pr_) break; float an = q * 6 * (float)M_PI / 180; gfx_circle(DLX + r * sinf(an), TOPY - r * cosf(an), 3, ds == DL_PAUSED ? RGB(0xf5, 0xb4, 0x2a) : ACC2 | 0xff000000u); } } } } /* its ring fills as it comes (amber while paused) */
-    { Item it_; char v_[96]; const Stream *s_; if (player_now(&it_, v_, sizeof v_, &s_) && s_->p2p) { extern const char *player_p2p_line(void); const char *pl = player_p2p_line(); /* a torrent: its peers and speed, small, under the buttons, at the right */
+    { Item it_; char v_[SB_VID]; const Stream *s_; if (player_now(&it_, v_, sizeof v_, &s_) && s_->p2p) { extern const char *player_p2p_line(void); const char *pl = player_p2p_line(); /* a torrent: its peers and speed, small, under the buttons, at the right */
         static Tween pA; tween_to(&pA, pl[0] ? 1 : 0, 0.3f, EASE_CSS_EASE); tween_tick(&pA, phDt); static char kept[160]; if (pl[0]) snprintf(kept, sizeof kept, "%s", pl);
         if (pA.v > 0.01f && kept[0]) { float th = 2 * TOPR * 0.78f, tw2 = text_width(kept, 24, 700, 0), cw2 = 22 + 12 + 12 + tw2 + 24, cx2 = SB_W - 36 - cw2, cy2 = TOPY + TOPR + 22; float my = cy2 + th / 2; gfx_opacity_push(pA.v);
           pglass(cx2, cy2, cw2, th, th / 2, BLACK_A(70), BLACK_A(115), 0, 0); gfx_ring(cx2, cy2, cw2, th, th / 2, 1.5f, WHITE_A(40));
@@ -622,7 +668,7 @@ void phone_player_draw(void) {
     if (lv) { gfx_rrect(x0, by - 5, bw, 10, 5, RGB(0xff, 0x4d, 0x4d)); } else {
     float pb = d > 0 ? (float)(player_buffered() / d) : 0; pb = clampf(pb, 0, 1); float th = G.mode == 4 || G.mode == 1 ? 14 : 10;
     gfx_rrect(x0, by - th / 2, bw, th, th / 2, WHITE_A(55));
-    { Item it_; char v_[96]; const Stream *s_; float ph_dl_fraction(const char *id, const char *vid); float fd = player_now(&it_, v_, sizeof v_, &s_) ? ph_dl_fraction(it_.id, v_) : -1; /* a download of it, in order: the part on the phone */
+    { Item it_; char v_[SB_VID]; const Stream *s_; float ph_dl_fraction(const char *id, const char *vid); float fd = player_now(&it_, v_, sizeof v_, &s_) ? ph_dl_fraction(it_.id, v_) : -1; /* a download of it, in order: the part on the phone */
       if (fd > 0 && fd < 1) gfx_rrect(x0, by - th / 2, bw * fd, th, th / 2, col_alpha(ACC2 | 0xff000000u, 0.45f)); }
     gfx_rrect(x0, by - th / 2, bw * pb, th, th / 2, WHITE_A(90)); gfx_rrect(x0, by - th / 2, bw * pd, th, th / 2, ACC);
     if (d > 0) { extern int player_marks(double *s, double *e, int max); double ms[3], me[3]; int nm = player_marks(ms, me, 3); /* the intro, the recap, the credits: marked on the bar */
@@ -684,7 +730,7 @@ void phone_player_draw(void) {
   { int landing = G.mode == 4 || G.mode == 1 || app_now() - seekAt < 0.6 || (heldT >= 0 && fabs(player_time() - heldT) > 1.5); /* chosen, sent, or the film not there yet */
     if (seekHeld && !landing && !player_waiting_picture()) { seekHeld = 0; video_play(); }
     if (!landing && !seekHeld) tween_to(&seekDim, 0, 0.3f, EASE_CSS_EASE); tween_tick(&seekDim, phDt); }
-  prompt_draw(locked ? 0 : uiA.v * (1 - panA.v)); notice_draw(locked ? 0 : uiA.v * (1 - panA.v)); panel_draw(); delay_card(); pos_card();
+  prompt_draw(locked ? 0 : uiA.v * (1 - panA.v)); marks_credits_draw(locked ? 0 : uiA.v * (1 - panA.v)); notice_draw(locked ? 0 : uiA.v * (1 - panA.v)); panel_draw(); delay_card(); pos_card();
   if (G.on && G.mode == 5 && infoRow < 0 && hypotf(G.x - G.x0, G.y - G.y0) < 20) { int onRow = 0; for (int i = 0; i < nholds; i++) if (G.x0 >= holds[i].x && G.x0 < holds[i].x + holds[i].w && G.y0 >= holds[i].y && G.y0 < holds[i].y + holds[i].h) onRow = 1; if (onRow && app_now() - downAt < 0.45) ph_hold_feel((float)((app_now() - downAt - 0.08) / 0.37)); }
   if (G.on && G.mode == 5 && infoRow < 0 && hypotf(G.x - G.x0, G.y - G.y0) < 20 && app_now() - downAt > 0.45) /* a stream held: its details */
     for (int i = nholds - 1; i >= 0; i--) if (G.x0 >= holds[i].x && G.x0 < holds[i].x + holds[i].w && G.y0 >= holds[i].y && G.y0 < holds[i].y + holds[i].h) { infoRow = holds[i].i; tween_to(&infoA, 1, 0.28f, EASE_WEB); G.mode = 8; pplat_haptic_k(HK_POP, 1); dragV->drag = 0; dragV->vel = 0; break; }
@@ -815,7 +861,7 @@ int phone_player_finger(const SDL_Event *e) {
     G.lx = x; G.ly = y; G.lt = now; return 1; }
   if (e->type == SDL_FINGERUP) { G.on = 0; lockHold = 0; tween_to(&pressA, 0, 0.2f, EASE_CSS_EASE); if (swallowUp) { swallowUp = 0; G.mode = 0; return 1; } int moved = hypotf(x - G.x0, y - G.y0) > 24;
     if (G.mode == 10) { G.mode = 0; if (now - G.lt > 0.09) cV = 0; float proj = cF + cV * 0.22f; /* where the throw would carry it */
-      if (proj > 0.34f && cF > 0.04f) { cMode = 3; pplat_haptic_k(HK_CLICK, 0.6f); } else cMode = 2; return 1; } /* far enough: on its way out; else home on a spring */ /* far enough (or flung): it fades out and closes; else it comes back */ /* all the way (or flung): closed; else it settles back */
+      if (proj > 0.5f && cF > 0.22f) { cMode = 3; /* (a real pull: half the way with its throw, a fifth of it by the finger; a quick brush down settles back) */ pplat_haptic_k(HK_CLICK, 0.6f); } else cMode = 2; return 1; } /* far enough: on its way out; else home on a spring */ /* far enough (or flung): it fades out and closes; else it comes back */ /* all the way (or flung): closed; else it settles back */
     if (G.mode == 8) { G.mode = 0; return 1; }
     if (G.mode == 11) { G.mode = 0; float pw = SB_W * 0.52f > 1200 ? 1200 : SB_W * 0.52f; if (now - G.lt > 0.08) { TD.vx = TD.vy = 0; } /* (held still before letting go: no throw) */
       float px2 = TD.ox + TD.vx * 0.18f, py2 = TD.oy + TD.vy * 0.18f; /* where the throw would carry it */
@@ -836,6 +882,7 @@ int phone_player_finger(const SDL_Event *e) {
     if (moved) return 1;
     { extern int player_failed(void); if (!player_live() && !player_failed() && !panel) return 1; } /* the first loading: nothing to show yet (Back still leaves) */
     if (locked) { lockHold = 0; return 1; }
+    for (int q = 0; q < markN; q++) if (x >= markR[q].x && x < markR[q].x + markR[q].w && y >= markR[q].y && y < markR[q].y + markR[q].h) { marks_credits_tap(q); return 1; } /* (the mark at the credits) */
     for (int q = 0; q < promptN; q++) if (x >= promptR[q].x && x < promptR[q].x + promptR[q].w && y >= promptR[q].y && y < promptR[q].y + promptR[q].h) { player_prompt_go(promptN == 2 ? 1 - q : 0); pplat_haptic(); return 1; } /* (only a hold on the lock opens it) */
     if ((ui_on() || panel) && phit_at(x, y)) return 1;
     if (panel) { a_back(0, 0); return 1; } /* a tap beside the panel puts it away */

@@ -231,7 +231,7 @@ static void ep_short(const Dl *d, char *out, size_t cap) { int se = 0, e = 0; co
 #include "core/seekprev.h"
 #include "core/prevspike.h"
 static int find(const char *id, const char *vid);
-static struct { char id[64], vid[96]; int on; } PV[8]; static int pvBusy = -1;
+static struct { char id[SB_ID], vid[SB_VID]; int on; } PV[8]; static int pvBusy = -1;
 static void say_done(const Dl *d);
 static void done_later(Dl *d) { int ext = strlen(d->file) > 4 && !strcasecmp(d->file + strlen(d->file) - 4, ".mkv");
   if (!ext || !prev_enabled() || !prev_available()) { say_done(d); return; }
@@ -369,7 +369,7 @@ void ph_dl_pause(int i) { load(); if (i < 0 || i >= nd) return; if (eng() && D[i
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
-static struct { char path[600], id[64], vid[96], up[SB_URL_MAX]; long long size, got, rg[24][2], pend[16][2]; int nrg, npend, done, live, wr, tee; char teeUp[600], teeSrc[200]; long long badA, badB, hFrom[8]; double hAt[8]; int hN; } SV[4]; /* hFrom/hAt: where the player opened it lately */ /* tee: a torrent film played through here (its engine address teeUp): what passes is kept once it is a download */ static pthread_mutex_t svMu = PTHREAD_MUTEX_INITIALIZER; static int svPort, svSock = -1;
+static struct { char path[600], id[SB_ID], vid[SB_VID], up[SB_URL_MAX]; long long size, got, rg[24][2], pend[16][2]; int nrg, npend, done, live, wr, tee; char teeUp[600], teeSrc[200]; long long badA, badB, hFrom[8]; double hAt[8]; int hN; } SV[4]; /* hFrom/hAt: where the player opened it lately */ /* tee: a torrent film played through here (its engine address teeUp): what passes is kept once it is a download */ static pthread_mutex_t svMu = PTHREAD_MUTEX_INITIALIZER; static int svPort, svSock = -1;
 /* the server's view of each download played: its parts (a torrent's, else from the start to what has come), where a part
    not here yet comes from (the torrent engine, the link), and the parts the film fetched itself (written into the file,
    then counted by the download: what is watched ahead is downloaded too) */
@@ -422,9 +422,22 @@ static void *sv_client(void *arg) { int c = (int)(intptr_t)arg; char req[2048]; 
       pxAt = mono_s(); pxK = k; net_pipe_sync(up, hd, 0, px_hdr, px_body, &x, 30); if (x.f) { fflush(x.f); fclose(x.f); } px_push(&x); break; }
     usleep(200000); if (++idle > 600) break; }
   free(b); if (f) fclose(f); close(c); return NULL; }
-static void *sv_accept(void *arg) { (void)arg; for (;;) { int c = accept(svSock, NULL, NULL); if (c < 0) { usleep(100000); continue; } pthread_t t; if (pthread_create(&t, NULL, sv_client, (void *)(intptr_t)c) == 0) pthread_detach(t); else close(c); } return NULL; }
-static int sv_start(void) { if (svSock >= 0) return 1; int s0 = socket(AF_INET, SOCK_STREAM, 0); if (s0 < 0) return 0; struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = 0;
-  if (bind(s0, (struct sockaddr *)&a, sizeof a) || listen(s0, 8)) { close(s0); return 0; } socklen_t al = sizeof a; getsockname(s0, (struct sockaddr *)&a, &al); svPort = ntohs(a.sin_port); svSock = s0; pthread_t t; pthread_create(&t, NULL, sv_accept, NULL); pthread_detach(t); return 1; }
+/* The phone's own server for a download still coming. iOS takes an app's listening sockets back while it is suspended
+   in the background: the server then looked alive and the player, sent to its port, found nothing there ("Not enough
+   peers yet" over a download running fine). So it is checked before each use and made again (a new port) when it
+   no longer answers, and its thread ends when its socket fails */
+static void *sv_accept(void *arg) { int s = (int)(intptr_t)arg;
+  for (;;) { int c = accept(s, NULL, NULL);
+    if (c < 0) { int e = errno; if (svSock != s) return NULL; /* (replaced: this one is done) */
+      if (e == EINTR || e == EAGAIN || e == EWOULDBLOCK || e == ECONNABORTED || e == EMFILE || e == ENFILE) { usleep(100000); continue; }
+      fprintf(stderr, "[dl] the local server's socket failed (%s): made again on the next play\n", strerror(e)); if (svSock == s) { svSock = -1; close(s); } return NULL; }
+    pthread_t t; if (pthread_create(&t, NULL, sv_client, (void *)(intptr_t)c) == 0) pthread_detach(t); else close(c); } }
+static int sv_alive(void) { int p = socket(AF_INET, SOCK_STREAM, 0); if (p < 0) return 1; struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = htons((unsigned short)svPort);
+  int ok = connect(p, (struct sockaddr *)&a, sizeof a) == 0; close(p); return ok; }
+static int sv_start(void) {
+  if (svSock >= 0) { if (sv_alive()) return 1; fprintf(stderr, "[dl] the local server on port %d no longer answers (the system took it back): made again\n", svPort); int old = svSock; svSock = -1; shutdown(old, SHUT_RDWR); close(old); }
+  int s0 = socket(AF_INET, SOCK_STREAM, 0); if (s0 < 0) return 0; struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = 0;
+  if (bind(s0, (struct sockaddr *)&a, sizeof a) || listen(s0, 8)) { close(s0); return 0; } socklen_t al = sizeof a; getsockname(s0, (struct sockaddr *)&a, &al); svPort = ntohs(a.sin_port); svSock = s0; pthread_t t; pthread_create(&t, NULL, sv_accept, (void *)(intptr_t)s0); pthread_detach(t); return 1; }
 static int sv_serve(int i) { if (!sv_start()) return -1; pthread_mutex_lock(&svMu); int k = -1; for (int q = 0; q < 4; q++) if (SV[q].live && !strcmp(SV[q].id, D[i].id) && !strcmp(SV[q].vid, D[i].vid)) k = q; if (k < 0) for (int q = 0; q < 4; q++) if (!SV[q].live) { k = q; break; } if (k < 0) k = 0;
   snprintf(SV[k].id, sizeof SV[k].id, "%s", D[i].id); snprintf(SV[k].vid, sizeof SV[k].vid, "%s", D[i].vid); snprintf(SV[k].path, sizeof SV[k].path, "%s", D[i].file); SV[k].size = D[i].size; SV[k].got = D[i].got; SV[k].done = 0; SV[k].live = 1; pthread_mutex_unlock(&svMu); return k; }
 /* a torrent film: played through the phone's own server (its engine address behind), so a download asked for while it
@@ -445,6 +458,11 @@ int ph_dl_play_any(int i) { load(); if (i < 0 || i >= nd) return 0; if (D[i].sta
 void ph_dl_play(int i) { load(); if (i < 0 || i >= nd || D[i].state != DL_DONE) return; Dl *d = &D[i];
   Stream st; memset(&st, 0, sizeof st); snprintf(st.url, sizeof st.url, "file://%s", d->file); snprintf(st.name, sizeof st.name, "%s", T("Downloaded")); snprintf(st.title, sizeof st.title, "%s", d->ep[0] ? d->ep : d->name);
   app_play(&st, d->type, d->id, d->vid, 0); }
+/* Play on TV: a finished download, served from the phone to the TV (phone/cast.c, phone/lanfile.c); no TV connected:
+   the TVs first, then there once one is */
+int ph_dl_cast(int i) { load(); if (i < 0 || i >= nd || D[i].state != DL_DONE || !D[i].file[0]) return 0; struct stat sb; if (stat(D[i].file, &sb) != 0) return 0; Dl *d = &D[i];
+  Stream st; memset(&st, 0, sizeof st); snprintf(st.url, sizeof st.url, "file://%s", d->file); snprintf(st.name, sizeof st.name, "%s", T("Downloaded")); snprintf(st.title, sizeof st.title, "%s", d->ep[0] ? d->ep : d->name);
+  fprintf(stderr, "[dl] %s%s%s: to the TV\n", d->name, d->ep[0] ? " " : "", d->ep); return cast_play(&st, d->type, d->id, d->vid, -1); }
 /* download as Play would play: the best fit at once when that is on, else the streams to choose from. Several
    episodes at once: each one's best fit in turn (a queue of choices, one at a time) */
 /* Several at once (or one with the best fit on): each goes to Downloads at once, "finding a stream", the poster

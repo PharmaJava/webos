@@ -71,6 +71,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #endif
 #include "core/castlink.h"
 #include "core/applog.h"
+#include "core/crashrep.h"
 #include "core/live.h"
 #include "platform/plat.h"
 #ifdef SB_PHONE
@@ -126,6 +127,12 @@ static void screenshot(const char *path, int w, int h) {
 __attribute__((weak)) int plat_display_hz(void) { return 0; } /* (the screen's rate as the platform composes at, 0 unknown: then timed) */
 static int playFromDone; static Stream pfBest; static double pfScore = -1e30;
 static void pf_part(StreamGroup *g, int gi, void *ud) { (void)gi; (void)ud;
+  if (!strncmp(getenv("SB_PLAY_FROM"), "*match:", 7)) { const char *want = getenv("SB_PLAY_FROM") + 7; /* (development: the smallest direct stream whose name or title holds every word of it, as "DV 1080p" or "DTS") */
+    for (int i = 0; i < g->n; i++) { const Stream *s = &g->items[i]; if (s->p2p || strncmp(s->url, "http", 4) || s->size <= 0) continue; char t[1200]; snprintf(t, sizeof t, "%s %s %s", s->name, s->title, s->filename); int all = 1; char w[64]; const char *q = want;
+      while (*q && all) { int n = 0; while (*q == ' ') q++; while (*q && *q != ' ' && n < 63) w[n++] = *q++; w[n] = 0; if (n && !strcasestr(t, w)) all = 0; }
+      if (strcasestr(t, "NEEDS TO DOWNLOAD") || strcasestr(t, "uncached") || strstr(t, "\xe2\x8f\xb3")) all = 0; /* (not ready on the debrid service: its placeholder video) */
+      if (all && -s->size > pfScore) { pfScore = -s->size; pfBest = *s; } }
+    free(g->items); return; }
   if (getenv("SB_PLAY_FROM")[0] == '*') { int big = !strcmp(getenv("SB_PLAY_FROM"), "*big"); /* (development: "*big" the biggest debrid stream of all addons, "*mid" the one nearest 8 GB) */
     for (int i = 0; i < g->n; i++) { const Stream *s = &g->items[i]; if (s->p2p || strncmp(s->url, "http", 4) || s->size <= 0) continue; double sc = big ? s->size : -fabs(s->size - 8e9); if (big && s->size > 70e9) continue; if (sc > pfScore) { pfScore = sc; pfBest = *s; } }
     free(g->items); return; }
@@ -134,7 +141,7 @@ static void pf_part(StreamGroup *g, int gi, void *ud) { (void)gi; (void)ud;
     const char *ty = getenv("SB_PLAY_TYPE") ? getenv("SB_PLAY_TYPE") : "movie", *id = getenv("SB_PLAY_ID") ? getenv("SB_PLAY_ID") : "tt0111161"; app_play(&s, ty, id, getenv("SB_PLAY_VID") ? getenv("SB_PLAY_VID") : id, 0); }
   free(g->items); }
 static void pf_done(int total, void *ud) { (void)ud;
-  if (getenv("SB_PLAY_FROM")[0] == '*' && pfScore > -1e18 && pfBest.url[0]) { playFromDone = 1; const char *ty = getenv("SB_PLAY_TYPE") ? getenv("SB_PLAY_TYPE") : "movie", *id = getenv("SB_PLAY_ID") ? getenv("SB_PLAY_ID") : "tt0111161"; fprintf(stderr, "[dev] playing %.1f GB from %s: %.80s\n", pfBest.size / 1e9, pfBest.addon, pfBest.title); app_play(&pfBest, ty, id, getenv("SB_PLAY_VID") ? getenv("SB_PLAY_VID") : id, 0); return; }
+  if (getenv("SB_PLAY_FROM")[0] == '*' && pfScore > -1e30 && pfBest.url[0]) { playFromDone = 1; const char *ty = getenv("SB_PLAY_TYPE") ? getenv("SB_PLAY_TYPE") : "movie", *id = getenv("SB_PLAY_ID") ? getenv("SB_PLAY_ID") : "tt0111161"; fprintf(stderr, "[dev] playing %.1f GB from %s: %.80s\n", pfBest.size / 1e9, pfBest.addon, pfBest.title); app_play(&pfBest, ty, id, getenv("SB_PLAY_VID") ? getenv("SB_PLAY_VID") : id, 0); return; }
   if (!playFromDone) fprintf(stderr, "[dev] no stream from %s (%d in all)\n", getenv("SB_PLAY_FROM"), total); }
 static void play_from_addon(void) { const char *id = getenv("SB_PLAY_ID") ? getenv("SB_PLAY_ID") : "tt0111161"; sb_streams(getenv("SB_PLAY_TYPE") ? getenv("SB_PLAY_TYPE") : "movie", getenv("SB_PLAY_VID") ? getenv("SB_PLAY_VID") : id, pf_part, pf_done, NULL); }
 /* SB_SCRIPT="40:right,60:down,80:ok" presses keys at those frames (for screenshots of deeper screens) */
@@ -168,7 +175,7 @@ static void run_script(const char *script, int frame) {
       script_finger(frame + steps + 1, SDL_FINGERUP, x1, y1); continue; }
 #endif
     if (f == frame && !strcmp(c + 1, "hub")) { extern void hub_open(int, const char *); hub_open(0, NULL); continue; } /* "200:hub": All channels opened as from Home */
-    if (f == frame) { int k = script_key(c + 1); if (k) { app_key(k, 1, 0); app_key(k, 0, 0); } }
+    if (f == frame) { if (!strcmp(c + 1, "okdown")) app_key(K_OK, 1, 0); else if (!strcmp(c + 1, "okup")) app_key(K_OK, 0, 0); else { int k = script_key(c + 1); if (k) { app_key(k, 1, 0); app_key(k, 0, 0); } } } /* (okdown/okup: a held OK, for the holds) */
     else if (f + 40 == frame && !strncmp(c + 1, "hold", 4)) { app_key(K_OK, 0, 0); }
     else if (f == frame + 0 && 0) {}
     if (f == frame && !strncmp(c + 1, "hold", 4)) app_key(K_OK, 1, 0); }
@@ -228,6 +235,16 @@ static void mem_guard(void) {
         { extern void sp_mem_level(int); sp_mem_level(lvl); } /* the seek previews' decoders rest while the TV is nearly out */
         if (lvl != gLvl) { fprintf(stderr, "[mem] guard %d -> %d: app %d MB, TV free %d MB of %d%s\n", gLvl, lvl, rss, fr, tot, film ? " (a film plays)" : ""); gLvl = lvl; } } }
 }
+static int SDLCALL bg_watch(void *ud, SDL_Event *e) { (void)ud; if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) applog_heartbeat(0);
+#if defined(SB_PHONE) || defined(SB_ANDROIDTV)
+  /* a phone (and an Android TV: Home, another app, the box asleep) says when it goes behind and comes back ([life], as webOS does): a session the system ends later, out of
+     sight (Home, swiped away, the film's small window closed, reclaimed), is then never taken for a kill while playing
+     (crashrep.c's light_report). Straight into the log: libVLC may hold stderr at that moment */
+  { static int behind; extern void applog_line(const char *);
+    if (e->type == SDL_APP_WILLENTERBACKGROUND && !behind) { behind = 1; applog_line("[life] behind (out of sight)"); }
+    else if (e->type == SDL_APP_DIDENTERFOREGROUND && behind) { behind = 0; applog_line("[life] back in front"); } }
+#endif
+  return 0; } /* (Android: the loop then stops inside SDL_PollEvent) */
 int main(int argc, char **argv) {
   (void)argc; (void)argv;
   /* webOS hands a native app its launch parameters as JSON in its first argument: a phone opening it to play something
@@ -260,6 +277,10 @@ int main(int argc, char **argv) {
 #endif
   gl_config(getenv("SB_GLCFG") ? atoi(getenv("SB_GLCFG")) : 0); /* 0 RGBA8, 1 RGB8 (no alpha), 2 RGB565: which surface the compositor takes without a copy */
   store_init(plat_data_dir()); /* before the window: the drawing size is a setting */
+  if (getenv("SB_SP_SELFTEST")) { extern int sp_selftest(void); exit(sp_selftest() ? 0 : 3); } /* development: the seek previews' file rules (core/seekprev.c) */
+  { extern void profiles_account_enter(const char *); extern const char *sb_user_id(void); sb_profiles_init(); { extern void p2p_server_init(void); p2p_server_init(); } profiles_account_enter(sb_user_id());
+    { const char *pa = getenv("SB_PROF_ADD"); extern int profiles_add(const char *, unsigned, int, char *, size_t); char pid[12]; if (pa && *pa && sb_user_id() && profiles_add(pa, 0x7f3a9c21u, 3, pid, sizeof pid)) fprintf(stderr, "[profiles] development: a profile added (%s)\n", pid); } } /* (SB_PROF_ADD=Name: a test profile, for the account carrier's test) */ /* the person last in use (with one profile: nothing at all) */
+  { extern void crashrep_start(void); crashrep_start(); } /* (a refused report dropped; one from a crash at start sent now, before the window) */
   { extern void supportcard_start(int autoReload); supportcard_start(argc > 1 && argv[1] && strstr(argv[1], "autoReload") != NULL); } /* (a real start counted for the support card; the TV relaunching it on its own is not one) */
   int memMb = plat_mem_total_mb();
   int w, h; Uint32 flags; plat_window_size(&w, &h, &flags);
@@ -273,6 +294,7 @@ int main(int argc, char **argv) {
     if (light) { w = 1280; h = 720; flags &= ~SDL_WINDOW_ALLOW_HIGHDPI; } /* the preview shows the real 1280x720 drawing */
 #endif
     fprintf(stderr, "[start] %d MB of RAM, drawing size %s%s\n", memMb, light ? "720p light" : "full", ""); }
+  crashrep_stage("window"); /* (where a start that never comes up stopped: the next start reports it) */
   SDL_Window *win = SDL_CreateWindow("Stremio Origin", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
   SDL_GLContext ctx = win ? SDL_GL_CreateContext(win) : NULL;
   /* a TV that refuses the surface asked for gets plainer ones (8-bit colour with alpha, then 16-bit), as apps known to
@@ -305,7 +327,7 @@ int main(int argc, char **argv) {
 #ifdef SB_PHONE
   phone_layout(dw, dh); /* SB_W follows the screen's shape before the renderer reads it */
 #endif
-  if (!gfx_init(dw, dh)) return 1;
+  crashrep_stage("gpu"); if (!gfx_init(dw, dh)) return 1;
   video_set_surface(dw, dh); /* the TV reads the video plane's rectangle in the drawable's pixels (720p light: 1280x720) */
 #ifdef SB_MAC
   if (SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) { /* a hidden window has no screen to draw to: draw into a picture the size the window would have */
@@ -313,7 +335,7 @@ int main(int argc, char **argv) {
     static GfxTarget screen; if (gfx_target_create(&screen, dw, dh)) gfx_set_screen_fbo(screen.fbo); else fprintf(stderr, "[start] no offscreen picture: the window stays hidden and blank\n"); }
 #endif
   /* data + the services */
-  char p[1100]; snprintf(p, sizeof p, "%s/cacert.pem", plat_asset_dir()); net_init(p);
+  crashrep_stage("network"); char p[1100]; snprintf(p, sizeof p, "%s/cacert.pem", plat_asset_dir()); net_init(p);
 #ifdef SB_WEBOS
   cache_prune_start(40); /* the app partition is small and shared with every app's install */
 #else
@@ -322,10 +344,17 @@ int main(int argc, char **argv) {
   snprintf(p, sizeof p, "%s/cache", store_data_dir()); img_init(p); img_set_draw_scale(gfx_scale());
   if (memMb > 0) img_set_budget_mb(memMb < 1200 ? 40 : memMb < 3000 ? 128 : 192); /* pictures under the RAM the TV has (the shared atlas, backdrop and text add ~20 MB) */
   i18n_init(plat_asset_dir(), getenv("SB_LANG") ? getenv("SB_LANG") : store_get("uiLang", "auto")); /* SB_LANG=ar: development */
-  if (!text_init(plat_asset_dir(), gfx_scale())) return 1;
+  crashrep_stage("fonts"); if (!text_init(plat_asset_dir(), gfx_scale())) return 1;
+  if (getenv("SB_WHOS_FIT")) { extern int whos_fit_check(const char *assetDir); int bad = whos_fit_check(plat_asset_dir()); return bad ? 2 : 0; } /* (development / test: the words of the profiles pages in every language) */
+  if (getenv("SB_CRASHCARD_FIT")) { extern int crashcard_fit_check(const char *assetDir); int bad = crashcard_fit_check(plat_asset_dir()); return bad ? 2 : 0; } /* (development / test: the crash card's words in every language) */
+#ifndef SB_PHONE
+  if (getenv("SB_STUDIO_FIT")) { extern int studio_fit_check(const char *assetDir); int bad = studio_fit_check(plat_asset_dir()); return bad ? 2 : 0; } /* (development / test: the Appearance studio's words in every language against their boxes) */
+#endif
+  if (getenv("SB_PSTUDIO_FIT")) { extern int pstudio_fit_check(const char *assetDir); int bad = pstudio_fit_check(plat_asset_dir()); return bad ? 2 : 0; } /* (development / test: the Player studio's words in every language) */
+  if (getenv("SB_TASTE_FIT")) { extern int taste_fit_check(const char *assetDir); return taste_fit_check(plat_asset_dir()) ? 2 : 0; } /* (development / test: Taste's words in every language against their places) */
   if (getenv("SB_SUPCARD_FIT")) { extern int supportcard_fit_check(const char *assetDir); int bad = supportcard_fit_check(plat_asset_dir()); return bad ? 2 : 0; } /* (development / test: the support card's words in every language against the card) */
-  text_set_rtl(i18n_rtl()); icon_init(plat_asset_dir()); sb_init();
-  app_init(); player_init();
+  text_set_rtl(i18n_rtl()); icon_init(plat_asset_dir()); sb_init(); { extern void taste_init(void); taste_init(); } /* (Taste: after the store and the profiles) */
+  crashrep_stage("account"); app_init(); player_init(); crashrep_stage("frame");
 #ifdef SB_PHONE
   phone_register(); /* the phone's own screens in the TV screens' places */
 #else
@@ -344,6 +373,7 @@ int main(int argc, char **argv) {
   if (stress_on()) pace_init();
 #endif
   static int inBg; /* the app out of sight: no drawing, a few looks a second at what downloads */
+  SDL_AddEventWatch(bg_watch, NULL); /* (going behind: the watchdog told at once, before a system that stops the loop does) */
   while (!app_quitting()) {
 #if defined(__ANDROID__)
     { extern volatile unsigned applog_beat; extern volatile int applog_away; applog_beat++; applog_away = inBg; } /* (the freeze watchdog's: the loop turns) */
@@ -370,7 +400,14 @@ int main(int argc, char **argv) {
 #endif
       else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) { int k = plat_map_key(&e.key);
         if (k == K_BACK && e.key.keysym.sym == SDLK_ESCAPE && e.type == SDL_KEYDOWN && SCR == SCR_LOGIN) app_quit();
-        if (k) app_key(k, e.type == SDL_KEYDOWN, e.key.repeat); }
+        if (!k && e.type == SDL_KEYDOWN && SDL_IsTextInputActive() && (e.key.keysym.sym == SDLK_BACKSPACE || e.key.keysym.sym == SDLK_DELETE || e.key.keysym.scancode == SDL_SCANCODE_BACKSPACE)) { app_text("\b"); continue; } /* (#113: the TV's on-screen keyboard's delete, typing: a character off, as the remote's Back does) */
+        if (k) app_key(k, e.type == SDL_KEYDOWN, e.key.repeat);
+        /* the remote's number keys: digits typed into whatever takes text (a sign-in field, Search, a profile's name,
+           the lock's code); with a real keyboard's text input on, its own text event brings them instead */
+        else if (e.type == SDL_KEYDOWN && !SDL_IsTextInputActive()) { SDL_Scancode sc = e.key.keysym.scancode; SDL_Keycode sy = e.key.keysym.sym; int d = -1;
+          if (sy >= SDLK_0 && sy <= SDLK_9) d = (int)(sy - SDLK_0); else if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) d = 1 + (int)(sc - SDL_SCANCODE_1); else if (sc == SDL_SCANCODE_0) d = 0;
+          else if (sc >= SDL_SCANCODE_KP_1 && sc <= SDL_SCANCODE_KP_9) d = 1 + (int)(sc - SDL_SCANCODE_KP_1); else if (sc == SDL_SCANCODE_KP_0) d = 0;
+          if (d >= 0) { char t[2] = { (char)('0' + d), 0 }; app_text(t); } } }
       else if (e.type == SDL_TEXTINPUT) app_text(e.text.text);
       else if (script && (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEWHEEL)) {} /* a scripted run: the real mouse stays out */
 #if defined(SB_PHONE) && !defined(__ANDROID__)
@@ -392,7 +429,7 @@ int main(int argc, char **argv) {
       else if (e.type == SDL_MOUSEWHEEL) app_pointer_wheel((float)e.wheel.x, (float)e.wheel.y);
 #ifdef SB_PHONE
       else if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) phone_finger(&e, w, h);
-      else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) { SDL_GetWindowSize(win, &w, &h); SDL_GL_GetDrawableSize(win, &dw, &dh); phone_layout(dw, dh); gfx_resize(dw, dh); video_set_surface(dw, dh); }
+      else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) { SDL_GetWindowSize(win, &w, &h); SDL_GL_GetDrawableSize(win, &dw, &dh); { static int lw, lh; if (w != lw || h != lh) { lw = w; lh = h; fprintf(stderr, "[ui] window %dx%d (%dx%d px)\n", w, h, dw, dh); } } /* (a fold, split screen or a turn: once per new size) */ phone_layout(dw, dh); gfx_resize(dw, dh); video_set_surface(dw, dh); }
 #else
       else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) { SDL_GL_GetDrawableSize(win, &dw, &dh); gfx_resize(dw, dh); }
 #endif
@@ -404,25 +441,36 @@ int main(int argc, char **argv) {
          the last frame, to the microsecond (never snapped to a 60 Hz period: at 120 a frame of 9 ms counted as 16.7
          and every animation ran up to twice as fast, a slide becoming a jump); a stalled one moves 50 ms at most */
       static Uint64 pc0; Uint64 pc = SDL_GetPerformanceCounter(); if (pc0) dt = (float)((double)(pc - pc0) / (double)SDL_GetPerformanceFrequency()); pc0 = pc;
-      if (dt > 0.05f) dt = 0.05f; if (dt < 0) dt = 0; }
+      if (dt > 0.05f) dt = 0.05f; if (dt < 0) dt = 0;
+      /* but each step a whole number of the screen's frames: the time is read wherever the frame happened to wait (in the
+         swap one frame, inside a GL call the next), so on time frames measured 2 ms then 12 ms and a motion jerked
+         (the bar's face growing in, 2026-11-20). The rate learned from the frames (120, 90, 60 or 30 a second); the
+         difference from the real time carried to the next frames, so nothing drifts and a late frame still catches up */
+      { static float avg = 1 / 60.0f, rest; avg += (dt - avg) * 0.05f; static const float P[4] = { 1 / 120.0f, 1 / 90.0f, 1 / 60.0f, 1 / 30.0f }; float p = P[0];
+        for (int i = 1; i < 4; i++) if (fabsf(avg - P[i]) < fabsf(avg - p)) p = P[i];
+        float r = rest + dt; int n = (int)(r / p + 0.25f); if (n < 1) n = 1; if (n > 6) n = 6; float out = n * p; rest = r - out; if (rest > 2 * p) rest = 2 * p; if (rest < -2 * p) rest = -2 * p;
+        static int raw = -1; if (raw < 0) raw = getenv("SB_RAWDT") != NULL; /* (read once) */
+        if (!raw) dt = out; } }
 #else
     { float pp = (float)pace_period() / 1000.0f; if (pp <= 0) pp = 1 / 60.0f; /* motion on the 60 Hz clock: an on-time frame is one period (no millisecond jitter); a slow one moves it 3 periods at most (no jump) */
       if (dt > pp * 0.5f && dt < pp * 1.5f) dt = pp; else if (dt > pp * 3) dt = pp * 3; }
 #endif
     static int profSlow = -1; if (profSlow < 0) profSlow = getenv("SB_PROF") && !strcmp(getenv("SB_PROF"), "slow"); int profMark = profN; /* SB_PROF=slow: only frames over 30 ms keep their samples */
     Uint32 tEv = SDL_GetTicks() - tEv0;
-    Uint32 tP0 = SDL_GetTicks(); net_pump(); Uint32 tNet = SDL_GetTicks() - tP0; store_pump(); { extern void coll_pump(void); coll_pump(); } p2p_pump();
+    applog_heartbeat(app_focused() && !app_behind() && crashrep_power_on()); /* (the freeze watchdog: a pass of the loop; watched only in front, with the focus, the TV on) */
+    Uint32 tP0 = SDL_GetTicks(); net_pump(); sb_meta_tick(); Uint32 tNet = SDL_GetTicks() - tP0; store_pump(); { extern void coll_pump(void); coll_pump(); } p2p_pump();
     if (app_behind()) { app_tick_behind(dtReal < 0.25f ? dtReal : 0.25f); mem_guard(); if (app_behind()) SDL_WaitEventTimeout(NULL, 100); continue; } /* behind another app (#69): nothing drawn, no pictures, no pace; a key or the focus wakes it at once (and back in front: drawn at once) */
     img_frame(); Uint32 tI0 = SDL_GetTicks(); img_pump(); Uint32 tImg = SDL_GetTicks() - tI0; static double accPre; double accPreFrame = SDL_GetTicks() - tP0 + tEv; accPre += accPreFrame;
     run_script(script, frame); stress_tick();
 #ifdef SB_PHONE
     phone_tick(dt);
 #endif
+    { static int hangAt = -2; if (hangAt == -2) hangAt = getenv("SB_HANG_AT") ? atoi(getenv("SB_HANG_AT")) : -1; if (frame == hangAt) { fprintf(stderr, "[dev] a 20 s freeze, to test its report\n"); SDL_Delay(20000); } } /* development: the main loop stuck at that frame */
     { static int crashAt = -2; if (crashAt == -2) crashAt = getenv("SB_CRASH_AT") ? atoi(getenv("SB_CRASH_AT")) : -1; /* development: a crash at that frame, to test its report */
       if (crashAt >= 0 && frame == crashAt) crash_deep(3);
       static int bundleAt = -2; if (bundleAt == -2) bundleAt = getenv("SB_BUNDLE_OUT") ? 400 : -1; /* development: what Share logs would send, written to a file */
       { static int shareAt = -2, said; if (shareAt == -2) shareAt = getenv("SB_SHARE_AT") ? atoi(getenv("SB_SHARE_AT")) : -1; /* development: Share logs at that frame, its code in the log */
-        if (shareAt >= 0 && frame == shareAt) applog_share_start();
+        if (shareAt >= 0 && frame == shareAt) { if (getenv("SB_SHARE_NOTE")) applog_share_note(getenv("SB_SHARE_NOTE")); applog_share_start(); } /* (SB_SHARE_NOTE: the optional line, for testing) */
         if (shareAt >= 0 && frame > shareAt && !said) { char o[64]; int st = applog_share_state(o, sizeof o); if (st != 0) { said = 1; fprintf(stderr, "[dev] share %s: %s\n", st > 0 ? "code" : "failed", o); } } }
       if (frame == bundleAt) { extern char *applog_bundle(void); char *bb = applog_bundle(); FILE *bf = fopen(getenv("SB_BUNDLE_OUT"), "w"); if (bf && bb) fputs(bb, bf); if (bf) fclose(bf); free(bb); } }
     p2p_test_tick(frame); /* development: SB_P2PTEST / SB_P2PCYCLES */
@@ -444,18 +492,23 @@ int main(int argc, char **argv) {
       else if (!strncmp(o, "coll:", 5)) { snprintf(dp.it.type, sizeof dp.it.type, "collection"); snprintf(dp.it.id, sizeof dp.it.id, "%s", o); app_go(SCR_SIM, &dp, 0); }
       else if (!strcmp(o, "lib")) app_go(SCR_LIB, NULL, 0);
 #ifndef SB_PHONE /* (the TV's own Settings and Search pages: a phone has its own) */
+      else if (!strcmp(o, "logs")) { extern void logcard_show(void); logcard_show(); } /* (the Share logs card) */
       else if (!strncmp(o, "settings:", 9)) { extern void settings_dev_open(const char *spec); app_go(SCR_SET, NULL, 0); settings_dev_open(o + 9); }
       else if (!strncmp(o, "search:", 7)) { extern void search_dev_query(const char *q); app_go(SCR_SEARCH, NULL, 0); search_dev_query(o + 7); }
 #else
+      else if (!strcmp(o, "rows")) { extern void ph_settings_open_rows(void); ph_settings_open_rows(); } /* (development: Arrange rows) */
       else if (!strncmp(o, "about", 5)) { extern void ph_settings_dev(const char *a); ph_settings_dev(o + 5); } /* (development: "about", "about:logs" shares the logs, "about:check" checks for updates) */
 #endif
       fprintf(stderr, "[dev] opened %s\n", o); }
     { static const char *sl = (const char *)1; if (sl == (const char *)1) sl = getenv("SB_SHOTS"); /* development: SB_SHOTS="600:/tmp/a.png,900:/tmp/b.png" */
       for (const char *q = sl; q && *q;) { int fr = atoi(q); const char *c = strchr(q, ':'), *e = strchr(q, ','); if (!c) break; if (fr == (int)frame) { char pth[512]; size_t n = e ? (size_t)(e - c - 1) : strlen(c + 1); if (n >= sizeof pth) n = sizeof pth - 1; memcpy(pth, c + 1, n); pth[n] = 0; screenshot(pth, dw, dh); } q = e ? e + 1 : NULL; } }
+    if (frame >= 90 && app_dev_play[0]) { Stream st; memset(&st, 0, sizeof st); snprintf(st.url, sizeof st.url, "%s", app_dev_play); snprintf(st.name, sizeof st.name, "Dev\n1080p"); snprintf(st.title, sizeof st.title, "%s", app_dev_title[0] ? app_dev_title : "Development stream"); snprintf(st.addon, sizeof st.addon, "Torrentio"); app_dev_play[0] = 0; app_play(&st, "movie", "tt0000009", "", 0); } /* development builds: launch params devPlay (on screen, through the TV's launcher) */
     if (frame == 90 && getenv("SB_PLAY_FROM")) play_from_addon(); /* development: the first stream an addon gives, as its row would play it */
-    if (frame == 90 && getenv("SB_PLAY")) { Stream st; memset(&st, 0, sizeof st); snprintf(st.url, sizeof st.url, "%s", getenv("SB_PLAY")); snprintf(st.name, sizeof st.name, "Dev\n1080p"); snprintf(st.title, sizeof st.title, "%s", getenv("SB_PLAY_TITLE") ? getenv("SB_PLAY_TITLE") : "Development stream HDR10 DDP 5.1"); snprintf(st.addon, sizeof st.addon, "Torrentio"); if (getenv("SB_PLAY_HDRS")) { snprintf(st.hdrs, sizeof st.hdrs, "%s", getenv("SB_PLAY_HDRS")); for (char *c = st.hdrs; *c; c++) if (*c == '|') *c = '\n'; } /* SB_PLAY_HDRS="Name: v|Name2: v": the stream's own headers */ app_play(&st, getenv("SB_PLAY_TYPE") ? getenv("SB_PLAY_TYPE") : "movie", getenv("SB_PLAY_ID") ? getenv("SB_PLAY_ID") : "tt27369017", getenv("SB_PLAY_VID") ? getenv("SB_PLAY_VID") : "", 0); } /* development: play a stream straight away */
+    if (frame == (getenv("SB_PLAY_AT") ? atoi(getenv("SB_PLAY_AT")) : 90) && getenv("SB_PLAY")) { Stream st; memset(&st, 0, sizeof st); snprintf(st.url, sizeof st.url, "%s", getenv("SB_PLAY")); snprintf(st.name, sizeof st.name, "Dev\n1080p"); snprintf(st.title, sizeof st.title, "%s", getenv("SB_PLAY_TITLE") ? getenv("SB_PLAY_TITLE") : "Development stream HDR10 DDP 5.1"); snprintf(st.addon, sizeof st.addon, "Torrentio"); if (getenv("SB_PLAY_HDRS")) { snprintf(st.hdrs, sizeof st.hdrs, "%s", getenv("SB_PLAY_HDRS")); for (char *c = st.hdrs; *c; c++) if (*c == '|') *c = '\n'; } /* SB_PLAY_HDRS="Name: v|Name2: v": the stream's own headers */ app_play(&st, getenv("SB_PLAY_TYPE") ? getenv("SB_PLAY_TYPE") : "movie", getenv("SB_PLAY_ID") ? getenv("SB_PLAY_ID") : "tt27369017", getenv("SB_PLAY_VID") ? getenv("SB_PLAY_VID") : "", 0); } /* development: play a stream straight away */
     Uint32 tCpu0 = SDL_GetTicks();
     text_frame_begin();
+    video_ss_tick(); /* (the TV's screen-saver request from the first menu: a few flag checks a frame) */
+    { extern void crashrep_tick(void); crashrep_tick(); } /* (a waiting crash report, once the app has run a few seconds) */
     app_tick(dt); splash_tick(dt);
     Uint32 tA = SDL_GetTicks();
     { extern uint32_t hub_frame_clear(uint32_t page, int live); int lv = player_live(); gfx_begin(hub_frame_clear(lv ? RGBA(0, 0, 0, 0) : PAGE, lv)); } /* the video plane shows through the transparent window; All channels covering it all: cleared to its own colour (its base then costs nothing) */
@@ -539,21 +592,27 @@ int main(int argc, char **argv) {
 #else
     { int pm = profN; if (!vsyncOn) pace_wait((double)(tSwap - tCpu0) + accPreFrame); else pace_observe(); if (profSlow) profN = pm; } /* the wait is not the frame's */
 #endif
-    frames++; frame++; if (frame == 1 || frame == 10 || frame % 300 == 0) { { int q, w; img_queue_stats(&q, &w); fprintf(stderr, "[frame] pictures: %d queued, %d to upload\n", q, w); } fprintf(stderr, "[frame] %d drawn, %d fps, %d MB of pictures, cpu %.1f ms (pumps %.1f tick %.1f draw %.1f flush %.1f evict %.1f), swap %.1f ms, %d calls %d quads\n", frame, fps, img_used_mb(), accN ? accCpu / accN : 0, accN ? accPre / accN : 0, accN ? accTick / accN : 0, accN ? accDraw / accN : 0, accN ? accEnd / accN : 0, accN ? accPump / accN : 0, accN ? accSwap / accN : 0, gfx_draw_calls(), gfx_quads()); { char pr[256]; pace_report(pr, sizeof pr); fprintf(stderr, "[frame] %s\n", pr); } if (getenv("SB_MIDLOG")) { extern int gfx_mid_switches(void); fprintf(stderr, "[mid] %d mid-frame target switches since the last line\n", gfx_mid_switches()); } if (getenv("SB_FILL")) { char fr[300]; gfx_fill_report(fr, sizeof fr); fprintf(stderr, "[fill] %s %s\n", stress_screen(), fr); } { double lm, wm; int r, sh, lk; text_stats(&lm, &wm, &r, &sh, &lk); fprintf(stderr, "[frame] gl flushes %.1f ms per frame; text: lines %.1f ms, widths %.1f ms, %d rasterised, %d shaped, %d lookups (per frame over %d)\n", accN ? gfx_flush_ms(1) / accN : 0, accN ? lm / accN : 0, accN ? wm / accN : 0, r, sh, lk, accN); } accCpu = accSwap = accPre = accTick = accDraw = accEnd = accPump = 0; accN = 0;
+    frames++; frame++; if (frame == 10) crashrep_stage(NULL); /* (up: no start to report) */ if (frame == 1 || frame == 10 || frame % 300 == 0) { { int q, w; img_queue_stats(&q, &w); fprintf(stderr, "[frame] pictures: %d queued, %d to upload\n", q, w); } fprintf(stderr, "[frame] %d drawn, %d fps, %d MB of pictures, cpu %.1f ms (pumps %.1f tick %.1f draw %.1f flush %.1f evict %.1f), swap %.1f ms, %d calls %d quads\n", frame, fps, img_used_mb(), accN ? accCpu / accN : 0, accN ? accPre / accN : 0, accN ? accTick / accN : 0, accN ? accDraw / accN : 0, accN ? accEnd / accN : 0, accN ? accPump / accN : 0, accN ? accSwap / accN : 0, gfx_draw_calls(), gfx_quads()); { char pr[256]; pace_report(pr, sizeof pr); fprintf(stderr, "[frame] %s\n", pr); } if (getenv("SB_MIDLOG")) { extern int gfx_mid_switches(void); fprintf(stderr, "[mid] %d mid-frame target switches since the last line\n", gfx_mid_switches()); } if (getenv("SB_FILL")) { char fr[300]; gfx_fill_report(fr, sizeof fr); fprintf(stderr, "[fill] %s %s\n", stress_screen(), fr); } { double lm, wm; int r, sh, lk; text_stats(&lm, &wm, &r, &sh, &lk); fprintf(stderr, "[frame] gl flushes %.1f ms per frame; text: lines %.1f ms, widths %.1f ms, %d rasterised, %d shaped, %d lookups (per frame over %d)\n", accN ? gfx_flush_ms(1) / accN : 0, accN ? lm / accN : 0, accN ? wm / accN : 0, r, sh, lk, accN); } accCpu = accSwap = accPre = accTick = accDraw = accEnd = accPump = 0; accN = 0;
 #if !defined(SB_MAC) && !defined(SB_PHONE)
       if (getenv("SB_PROF")) prof_report();
 #endif
     }
-    if (SDL_GetTicks() - fpsT >= 1000) { fps = frames; frames = 0; fpsT = SDL_GetTicks(); }
+    if (SDL_GetTicks() - fpsT >= 1000) { fps = frames; frames = 0; fpsT = SDL_GetTicks();
+      { extern const char *app_share_screen(void); static int fakeFps = -1; if (fakeFps < 0) fakeFps = getenv("SB_PERF_FAKE_FPS") ? atoi(getenv("SB_PERF_FAKE_FPS")) : 0; /* (development: a slow TV's frame rate) */ int dipFps = 0; { const char *d = getenv("SB_PERF_FAKE_DIP"); double at, len; int f; if (d && sscanf(d, "%lf:%lf:%d", &at, &len, &f) == 3) { double t = SDL_GetTicks() / 1000.0; if (t >= at && t < at + len) dipFps = f; } } /* (development: "at:seconds:fps", a short hiccup) */
+      crashrep_perf_second(dipFps ? dipFps : fakeFps ? fakeFps : fps, pace_target_fps(), player_open() && !player_page_under(), app_share_screen()); } } /* (the reports' perf line: a few counters, once a second) */
     mem_guard();
     { /* every 30 s a line of where the memory is (the TV ends an app that takes too much: the shared log then says what grew) */
-      static Uint32 memAt; if (SDL_GetTicks() - memAt >= 30000 || !memAt) { memAt = SDL_GetTicks(); int rss, swp; plat_mem_self(&rss, &swp); long tb, pb; int tn; gfx_mem(&tb, &tn, &pb);
+      static Uint32 memAt; if (SDL_GetTicks() - memAt >= 30000 || !memAt) { memAt = SDL_GetTicks(); int rss, swp; plat_mem_self(&rss, &swp); long tb, pb; int tn; gfx_mem(&tb, &tn, &pb); crashrep_perf_mem(rss, plat_mem_free_mb(), plat_mem_total_mb());
         static const char *SN[] = { "sign-in", "home", "discover", "library", "title", "similar", "search", "settings" };
         fprintf(stderr, "[mem] app %d MB (swap %d) · TV free %d MB · pictures %d of %d MB · textures %ld MB in %d (kept for reuse %ld MB) · %s%s%s\n", rss, swp, plat_mem_free_mb(), img_used_mb(), img_budget_mb(),
           tb >> 20, tn, pb >> 20, (unsigned)SCR < 8 ? SN[SCR] : "?", player_open() ? " · player" : "", asssubs_on() ? " · styled subtitles" : ""); img_log_stats(); } }
     if (shot && frame == shotAt) { screenshot(shot, dw, dh); if (getenv("SB_SHOT_EXIT")) app_quit(); }
-    if (frame % 60 == 0) { struct stat sst; if (!stat("/tmp/sb_shot_now", &sst)) { remove("/tmp/sb_shot_now"); screenshot("/tmp/sb_shot.png", dw, dh); } } /* development: a screenshot when that file appears (the TV has no capture of its own here) */
+    if (frame % 60 == 0) { struct stat sst; if (!stat("/tmp/sb_shot_now", &sst) && !remove("/tmp/sb_shot_now")) { screenshot("/tmp/sb_shot.png", dw, dh); } }
+    if (frame % 60 == 45) { struct stat sst; char vp[1200]; snprintf(vp, sizeof vp, "%s/sb_saver_now", plat_data_dir()); if (!stat(vp, &sst) && !remove(vp)) { extern void saver_preview(void); saver_preview(); } } /* development: the screensaver now, on a running TV app */
+    if (frame % 60 == 15) { struct stat sst; char sp2[1200], so[1200]; snprintf(sp2, sizeof sp2, "%s/sb_shot_now", plat_data_dir()); if (!stat(sp2, &sst) && !remove(sp2)) { snprintf(so, sizeof so, "%s/sb_shot.png", plat_data_dir()); screenshot(so, dw, dh); } } /* development: a screenshot of a running TV app, into its data folder (its /tmp is its own) */
+    if (frame % 60 == 30) { struct stat sst; char hp[1200]; snprintf(hp, sizeof hp, "%s/sb_hang_now", plat_data_dir()); if (!stat(hp, &sst) && !remove(hp)) { fprintf(stderr, "[dev] a 20 s freeze, to test its report (sb_hang_now)\n"); SDL_Delay(20000); } } /* development: a freeze on a running TV app (the file made over ssh in its data folder: the app is given no env there, and its /tmp is its own) */ /* development: a screenshot when that file appears (the TV has no capture of its own here) */
   }
+  applog_heartbeat(0); /* (the watchdog stops watching: a long exit is no freeze) */
   fprintf(stderr, "[exit] after %d frames\n", frame);
   p2p_shutdown(); /* the engine's threads end and its buffer files go */
   store_flush();

@@ -4,7 +4,7 @@
 #   tools/gopeed/build.sh android-arm64  -> build/phone-arm64-v8a/libsbdl.so
 #   tools/gopeed/build.sh android-armv7  -> build/phone-armeabi-v7a/libsbdl.so
 #   tools/gopeed/build.sh all
-# Gopeed's source lives in ~/stremiobrew-build/gopeed/src, pinned to GOPEED_COMMIT. sbdl.go uses Gopeed's internal
+# Gopeed's source lives in ~/origin-build/gopeed/src, pinned to GOPEED_COMMIT. sbdl.go uses Gopeed's internal
 # packages, so it is built as a package of that tree (through a build overlay, see below).
 set -eu
 GOPEED_COMMIT=e0951de270dee2703bb5bea0e81832c7e701aeef
@@ -12,10 +12,10 @@ GOPEED_REPO=https://github.com/GopeedLab/gopeed.git
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-WORK="${SB_GOPEED_DIR:-$HOME/stremiobrew-build/gopeed}"
+WORK="${SB_GOPEED_DIR:-$HOME/origin-build/gopeed}"
 SRC="$WORK/src"
 GO="${GO:-/opt/homebrew/bin/go}"
-NDK="${NDK:-$HOME/stremiobrew-build/android/sdk/ndk/27.2.12479018}"
+NDK="${NDK:-$HOME/origin-build/android/sdk/ndk/27.2.12479018}"
 API=24
 
 if [ ! -d "$SRC/.git" ]; then

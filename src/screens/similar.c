@@ -21,9 +21,10 @@
 #include "core/hit.h"
 #include "core/net.h"
 #include "core/coll.h"
+#include "core/taste.h"
 
 #define COLS 6
-static struct { DetailParams p; ItemList items; int idx; char title[300], sub[200]; int loading, empty, person, coll, pendTmdb; double pendAt; unsigned collVer; char from[16], ckey[24]; double loadT0; struct { float x, y; int shown; Timer1 pop; } ring; Tween gridY; Timer1 fade; Nudge nudge; unsigned gen; } G;
+static struct { DetailParams p; ItemList items; int idx; char title[300], sub[200]; int loading, empty, person, coll, pendTmdb, pendSeen; double pendAt, pendSeenAt; unsigned collVer; char from[16], ckey[24]; double loadT0; struct { float x, y; int shown; Timer1 pop; } ring; Tween gridY; Timer1 fade; Nudge nudge; unsigned gen; } G;
 #define MAXPT 48
 typedef struct { char id[16], type[8], name[128]; } PT;
 typedef struct { char who[16]; int n; PT t[MAXPT]; } PersonMem;
@@ -55,15 +56,30 @@ static void person_load(void) {
   for (const char *s = q; *s && o + 4 < sizeof u; s++) { unsigned char c = *s; if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '!' || c == '~' || c == '*' || c == '\'' || c == '(' || c == ')') u[o++] = c; else o += snprintf(u + o, sizeof u - o, "%%%02X", c); }
   u[o] = 0; net_get(u, on_person, (void *)(uintptr_t)G.gen);
 }
+/* More like this (core/taste.h): the film's collection first, then the titles the graph reaches from this one by
+   several paths, then the same-genre list to fill it up; the genre list shows first if it comes first, the graph's
+   answer takes its place (a quiet fade, the focus on the first card) */
+static ItemList simG, simC; static int simGot, catGot; static double catAt;
+static void sim_merge(void) {
+  if (!catGot && !simGot) return; int had = G.items.n; char focusId[SB_ID] = ""; if (G.idx < G.items.n) snprintf(focusId, sizeof focusId, "%s", G.items.items[G.idx].id);
+  itemlist_clear(&G.items); G.items.items = calloc(40, sizeof(Item)); G.items.n = 0;
+  #define ADD(ITM) do { const Item *x_ = (ITM); int dup_ = !strcmp(x_->id, G.p.it.id) || taste_hidden(x_->id); for (int q_ = 0; q_ < G.items.n && !dup_; q_++) dup_ = !strcmp(G.items.items[q_].id, x_->id); if (!dup_ && G.items.n < 40) G.items.items[G.items.n++] = *x_; } while (0)
+  { char key[24]; const char *cn = NULL; if (!strcmp(G.p.it.type, "movie") && coll_of(G.p.it.type, G.p.it.id, key, sizeof key, &cn) == 1) { const Coll *c = coll_get(key); /* (its own films, in order, that have their IMDb id) */
+      for (int k = 0; c && k < c->n; k++) { if (!c->part[k].id[0]) continue; Item it; memset(&it, 0, sizeof it); snprintf(it.id, sizeof it.id, "%s", c->part[k].id); snprintf(it.type, sizeof it.type, "%s", c->part[k].type[0] ? c->part[k].type : "movie"); snprintf(it.name, sizeof it.name, "%s", c->part[k].name); snprintf(it.poster, sizeof it.poster, "%s", c->part[k].poster); ADD(&it); } } }
+  for (int i = 0; i < simG.n; i++) ADD(&simG.items[i]);
+  for (int i = 0; i < simC.n && G.items.n < (simG.n ? 30 : 40); i++) ADD(&simC.items[i]);
+  #undef ADD
+  G.loading = 0; G.empty = G.items.n == 0; if (!had) { timer_start(&G.fade, 0.3f); G.idx = 0; } else { G.idx = 0; for (int i = 0; i < G.items.n; i++) if (!strcmp(G.items.items[i].id, focusId)) G.idx = i; } G.ring.shown = 0; }
+static void on_sim(ItemList *l, void *ud) { if ((unsigned)(uintptr_t)ud != G.gen || SCR != SCR_SIM) { if (l) itemlist_free(l); return; } itemlist_clear(&simG); if (l) { simG = *l; free(l); } simGot = 1; sim_merge(); }
 static void on_cat(ItemList *l, int cached, void *ud) {
   (void)cached; if ((unsigned)(uintptr_t)ud != G.gen || SCR != SCR_SIM) { itemlist_free(l); return; }
-  itemlist_clear(&G.items); G.items.items = calloc(30, sizeof(Item)); G.items.n = 0;
-  for (int i = 0; i < l->n && G.items.n < 30; i++) { if (!strcmp(l->items[i].id, G.p.it.id)) continue; G.items.items[G.items.n++] = l->items[i]; }
-  itemlist_free(l); G.loading = 0; G.empty = G.items.n == 0; timer_start(&G.fade, 0.3f); G.idx = 0; G.ring.shown = 0;
+  itemlist_clear(&simC); simC = *l; free(l); taste_hide_list(&simC); catGot = 1;
+  if (simGot || !SB_TASTE_MORE || !sb_is_imdb(G.p.it.id)) { sim_merge(); return; }
+  catAt = app_now(); /* (the graph's answer waited for a moment, so the grid does not change under the focus) */
 }
 static void on_meta(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != G.gen || SCR != SCR_SIM) return;
-  const char *nm = js_str(m, "name", G.p.it.name); if (*nm) snprintf(G.title, sizeof G.title, "%s", T1("Similar to {name}", "name", nm));
+  const char *nm = js_str(m, "name", G.p.it.name); if (*nm) snprintf(G.title, sizeof G.title, "%s", T1(SB_TASTE_MORE ? "More like {name}" : "Similar to {name}", "name", nm));
   const cJSON *gs = js_arr(m, "_genresEn"); if (!gs || !cJSON_GetArraySize(gs)) gs = js_arr(m, "genres"); /* Cinemeta's English genre, also when the page shows it translated */
   const char *g = gs && cJSON_GetArraySize(gs) && cJSON_IsString(cJSON_GetArrayItem(gs, 0)) ? cJSON_GetArrayItem(gs, 0)->valuestring : "";
   for (const char *q = g; *q; q++) if ((unsigned char)*q >= 0x80) { g = ""; break; } /* a translated name: the top titles instead */
@@ -71,6 +87,7 @@ static void on_meta(cJSON *m, void *ud) {
   if (ge[0]) snprintf(u, sizeof u, CINEMETA "/catalog/%s/top/genre=%s.json", G.p.it.type, ge); else snprintf(u, sizeof u, CINEMETA "/catalog/%s/top.json", G.p.it.type);
   sb_catalog_url(u, G.p.it.type, 31, on_cat, (void *)(uintptr_t)G.gen);
 }
+static void sim_start(void) { itemlist_clear(&simG); itemlist_clear(&simC); simGot = catGot = 0; if (SB_TASTE_MORE && sb_is_imdb(G.p.it.id)) { if (!strcmp(G.p.it.type, "movie")) { char key[24]; const char *cn; coll_of(G.p.it.type, G.p.it.id, key, sizeof key, &cn); } taste_similar(G.p.it.type, G.p.it.id, on_sim, (void *)(uintptr_t)G.gen); } }
 /* a collection (from a film's page or the Library's Collections): its films in the order they came out, the one it
    was opened from marked, the focus on the first not watched yet, over the collection's own backdrop */
 static void coll_show(void) {
@@ -95,10 +112,11 @@ static void enter(const void *pp) {
   if (G.coll) { snprintf(G.ckey, sizeof G.ckey, "%s", G.p.it.id + 5); G.loadT0 = app_now(); G.collVer = 0; snprintf(G.from, sizeof G.from, "%s", G.p.it.videoId); snprintf(G.title, sizeof G.title, "%s", G.p.it.name[0] ? G.p.it.name : T("Collection")); coll_show(); return; }
 
   if (G.person) { snprintf(G.title, sizeof G.title, "%s", G.p.it.name); person_load(); return; }
-  snprintf(G.title, sizeof G.title, "%s", T("Similar"));
-  sb_meta(G.p.it.type, G.p.it.id, on_meta, (void *)(uintptr_t)G.gen);
+  snprintf(G.title, sizeof G.title, "%s", T(SB_TASTE_MORE ? "More like this" : "Similar"));
+  sim_start(); sb_meta(G.p.it.type, G.p.it.id, on_meta, (void *)(uintptr_t)G.gen);
 }
 static const Item *focused(void) { return G.idx < G.items.n ? &G.items.items[G.idx] : NULL; }
+static int seen_resolve(int tmdb, Item *out); static void seen_toggle(const Item *it); static int seen_item(int i, Item *out);
 static void open_it(const Item *it) { if (!strncmp(it->id, "tmdb:", 5)) { G.pendTmdb = atoi(it->id + 5); G.pendAt = app_now(); return; } /* (its IMDb id on its way: opened when it comes, see tick) */
   DetailParams p; memset(&p, 0, sizeof p); p.it = *it; app_go(SCR_DETAIL, &p, 0); }
 static int key(int k) {
@@ -118,7 +136,10 @@ static void logos_ahead(void) { static double at0; double now = app_now(); if (n
   for (int i = G.idx - COLS; i <= G.idx + COLS; i++) { if (i < 0 || i >= G.items.n) continue; char lu[512]; sb_logo_of(&G.items.items[i], lu, sizeof lu); if (lu[0]) img_prefetch_pri(lu, 520, 175); } }
 static void tick(float dt) {
   coll_show(); logos_ahead();
+  if (!G.person && !G.coll && catGot && !simGot && catAt > 0 && app_now() - catAt > 2.5) { catAt = 0; sim_merge(); } /* (the graph slow: the genre list now; its answer replaces it when it comes) */
   if (G.pendTmdb) { if (app_now() - G.pendAt > 15) G.pendTmdb = 0; else for (int i = 0; i < G.items.n; i++) { const Coll *c = coll_get(G.ckey); if (!c) break; for (int k = 0; k < c->n; k++) if (c->part[k].tmdb == G.pendTmdb && c->part[k].id[0]) { Item it = G.items.items[i]; for (int q = 0; q < G.items.n; q++) if (!strcmp(G.items.items[q].id, c->part[k].id)) it = G.items.items[q]; G.pendTmdb = 0; open_it(&it); return; } break; } } /* (a film picked before its id came) */
+  if (G.pendSeen) { Item it; memset(&it, 0, sizeof it); snprintf(it.type, sizeof it.type, "movie"); for (int i = 0; i < G.items.n; i++) if (!strncmp(G.items.items[i].id, "tmdb:", 5) && atoi(G.items.items[i].id + 5) == G.pendSeen) it = G.items.items[i];
+    if (seen_resolve(G.pendSeen, &it) || coll_get(G.ckey)) { G.pendSeen = 0; seen_toggle(&it); } else if (app_now() - G.pendSeenAt > 15) { G.pendSeen = 0; toast(T("Could not mark it now"), 1800, NULL); } } /* (a check tapped before its IMDb id came: marked once it does) */
   timer_tick(&G.ring.pop, dt); tween_tick(&G.gridY, dt); timer_tick(&G.fade, dt); nudge_tick(&G.nudge, dt);
   int row = G.idx / COLS; float y = row > 1 ? (row - 1) * ROWH : 0; tween_to(&G.gridY, -y, 0.3f, EASE_OUT);
   /* the ring jumps to the card and lands with a small pop (never glides across the others) */
@@ -173,12 +194,19 @@ static void c_play(int i, int b) { (void)b; if (i < 0 || i >= G.items.n) return;
   extern int best_on(void); CwInfo ci; memset(&ci, 0, sizeof ci); int part = lib_cw_info(&it, &ci) && ci.pct > 0.01f && ci.pct < 0.97f; Stream st;
   if (part && sb_resume_stream(it.id, it.id, &st)) { app_play(&st, it.type, it.id, it.id, 0); return; }
   if (best_on()) { player_choose_best(it.type, it.id, it.id); return; } ph_streams_show(&it, it.id, NULL); }
-static void c_seen(int i, int b) { (void)b; if (i < 0 || i >= G.items.n || !strncmp(G.items.items[i].id, "tmdb:", 5)) return; const Item *it = &G.items.items[i]; const cJSON *m = sb_meta_cached(it->type, it->id);
-  lib_toggle_watched(it, js_arr(m, "videos")); pplat_haptic_k(HK_TICK, 0.6f); toast(lib_item_watched(it) ? T("Marked as watched") : T("Marked as unwatched"), 1400, NULL); } /* (a tap on its check: watched or not, at a glance) */
+static void seen_toggle(const Item *it) { const cJSON *m = sb_meta_cached(it->type, it->id); lib_toggle_watched(it, js_arr(m, "videos")); pplat_haptic_k(HK_TICK, 0.6f); toast(lib_item_watched(it) ? T("Marked as watched") : T("Marked as unwatched"), 1400, NULL); }
+/* a collection's title known only by its TMDB id: its IMDb id from the collection once it has come (then marked at once), else the mark waits for it (see tick): it did nothing at all */
+static int seen_resolve(int tmdb, Item *out) { const Coll *c = coll_get(G.ckey); if (!c) return 0; for (int k = 0; k < c->n; k++) if (c->part[k].tmdb == tmdb && c->part[k].id[0]) { snprintf(out->id, sizeof out->id, "%s", c->part[k].id); if (c->part[k].type[0]) snprintf(out->type, sizeof out->type, "%s", c->part[k].type); return 1; } return 0; }
+/* the id a collection's title is marked under: its IMDb id once the collection names it, else (the collection come,
+   none for it) its TMDB one; 0: the collection still on its way. The check, its tick and the whole collection's all read it */
+static int seen_item(int i, Item *out) { *out = G.items.items[i]; if (strncmp(out->id, "tmdb:", 5)) return 1; if (seen_resolve(atoi(out->id + 5), out)) return 1; return coll_get(G.ckey) != NULL; }
+static void c_seen(int i, int b) { (void)b; if (i < 0 || i >= G.items.n) return; Item it;
+  if (!seen_item(i, &it)) { G.pendSeen = atoi(G.items.items[i].id + 5); G.pendSeenAt = app_now(); pplat_haptic_k(HK_TICK, 0.4f); return; } /* (tapped before the collection came: marked once it does) */
+  seen_toggle(&it); } /* (a tap on its check: watched or not, at a glance) */
 static void c_all_lib(int a, int b) { (void)a; (void)b; int all = 1; for (int i = 0; i < G.items.n; i++) if (strncmp(G.items.items[i].id, "tmdb:", 5) && !lib_has(G.items.items[i].id)) all = 0;
   for (int i = 0; i < G.items.n; i++) { const Item *it = &G.items.items[i]; if (strncmp(it->id, "tmdb:", 5) && lib_has(it->id) == all) lib_toggle(it); } toast(all ? T("Removed from Library") : T("Added to Library"), 1400, NULL); pplat_haptic_k(HK_TICK, 0.6f); }
-static void c_all_seen(int a, int b) { (void)a; (void)b; int all = 1; for (int i = 0; i < G.items.n; i++) if (strncmp(G.items.items[i].id, "tmdb:", 5) && !lib_item_watched(&G.items.items[i])) all = 0;
-  for (int i = 0; i < G.items.n; i++) { const Item *it = &G.items.items[i]; if (strncmp(it->id, "tmdb:", 5) || 1) { if (!strncmp(it->id, "tmdb:", 5)) continue; if (lib_item_watched(it) == all) { const cJSON *m = sb_meta_cached(it->type, it->id); lib_toggle_watched(it, js_arr(m, "videos")); } } }
+static void c_all_seen(int a, int b) { (void)a; (void)b; int all = 1; Item it; for (int i = 0; i < G.items.n; i++) if (seen_item(i, &it) && !lib_item_watched(&it)) all = 0; /* (every title, those known only by TMDB too) */
+  for (int i = 0; i < G.items.n; i++) if (seen_item(i, &it) && lib_item_watched(&it) == all) { const cJSON *m = sb_meta_cached(it.type, it.id); lib_toggle_watched(&it, js_arr(m, "videos")); }
   toast(all ? T("Marked as unwatched") : T("Marked as watched"), 1400, NULL); pplat_haptic_k(HK_TICK, 0.6f); }
 static void c_more(int a, int b) { (void)a; (void)b; cOver = !cOver; }
 /* downloads: a film of it, or all its films not kept yet; in Downloads they show as one, as a season does */
@@ -210,7 +238,7 @@ static void p_coll(void) {
     for (int i = 0; i < G.items.n && st < 0; i++) { CwInfo ci; memset(&ci, 0, sizeof ci); if (lib_cw_info(&G.items.items[i], &ci) && ci.pct > 0.01f && ci.pct < 0.97f) { st = i; resume = 1; rp = ci.pct; } }
     if (st < 0) st = first < 0 ? 0 : first; snprintf(pn, sizeof pn, "%d", st + 1);
     if (resume) snprintf(lb, sizeof lb, "%s  \xc2\xb7  %s", T("Resume"), T1("Part {n}", "n", pn)); else snprintf(lb, sizeof lb, "%s", seen && first >= 0 ? T1("Continue \xc2\xb7 Part {n}", "n", pn) : st ? T1("Play \xc2\xb7 Part {n}", "n", pn) : T("Start"));
-    int allLib = 1, allSeen = 1, allDl = 1, anyF = 0; for (int i = 0; i < G.items.n; i++) { const Item *it = &G.items.items[i]; if (!strncmp(it->id, "tmdb:", 5)) continue; if (!lib_has(it->id)) allLib = 0; if (!lib_item_watched(it)) allSeen = 0; if (c_film(it)) { int ds = ph_dl_state(it->id, it->id, NULL); anyF = 1; if (ds < 0 || ds == DL_FAILED || ds == DL_NOSTREAM) allDl = 0; } } if (!anyF) allDl = 0; /* (every film downloaded or on its way: the download pill lit) */
+    int allLib = 1, allSeen = 1, allDl = 1, anyF = 0; for (int i = 0; i < G.items.n; i++) { Item si; if (seen_item(i, &si) && !lib_item_watched(&si)) allSeen = 0; const Item *it = &G.items.items[i]; if (!strncmp(it->id, "tmdb:", 5)) continue; if (!lib_has(it->id)) allLib = 0; if (c_film(it)) { int ds = ph_dl_state(it->id, it->id, NULL); anyF = 1; if (ds < 0 || ds == DL_FAILED || ds == DL_NOSTREAM) allDl = 0; } } if (!anyF) allDl = 0; /* (every film downloaded or on its way: the download pill lit) */
     static Tween onT[3]; static const void *og; if (og != c) { og = c; tween_set(&onT[0], allLib); tween_set(&onT[1], allSeen); tween_set(&onT[2], allDl); } /* (opened: as they are) */
     float h = 76, gap = 12, x = PAD;
     for (int q = 0; q < 4; q++) { int main = q == 0; float w = main ? text_width(lb, F_SMALL + 1, 800, 0) + 40 + 14 + 48 : h; if (main && w > SB_W - 2 * PAD - 3 * (h + gap)) w = SB_W - 2 * PAD - 3 * (h + gap);
@@ -232,7 +260,7 @@ static void p_coll(void) {
   if (!G.items.n) { for (int i = 0; i < 4; i++) { ph_box(PAD, y, 96, 144, 12); y += 144 + 18; } }
   gfx_opacity_push(in);
   for (int i = 0; i < G.items.n; i++) { const Item *it = &G.items.items[i]; float rh = 144, rw = SB_W - 2 * PAD; if (y > SB_H || y + rh < 0) { y += rh + 18; continue; }
-    int here = G.from[0] && !strcmp(G.from, it->id), done = lib_item_watched(it), pr = ph_pressed(PAD - 10, y - 8, rw + 20, rh + 16);
+    Item seenIt; int here = G.from[0] && !strcmp(G.from, it->id), done = seen_item(i, &seenIt) && lib_item_watched(&seenIt), pr = ph_pressed(PAD - 10, y - 8, rw + 20, rh + 16);
     float hold = pfi == i && (pr || app_hold_progress() > 0) ? app_hold_progress() : 0, pk2 = press_k(PAD - 10, y - 8, rw + 20 - 70, rh + 16), hs = 1 - 0.03f * pk2 + 0.03f * hold * hold * (3 - 2 * hold); /* held: it swells and the outline comes round it, as a card's */
     gfx_scale_push(hs, hs, PAD + rw / 2, y + rh / 2);
     if (here || pr || hold > 0) gfx_rrect(PAD - 10, y - 8, rw + 20, rh + 16, 20, here ? col_alpha(ACC, pr ? 0.24f : 0.16f) : WHITE_A(18));
@@ -256,7 +284,12 @@ static void p_coll(void) {
       else icon_draw("ph_down", bx - 14, by - 14, 28, WHITE_A(200));
       gfx_scale_pop(); if (ds < 0 || ds == DL_FAILED || ds == DL_NOSTREAM) hit_act(bx - 34, by - 34, 68, 68, c_dl, i, 0); }
     { float cx = PAD + rw - 26, cy = y + rh / 2, pk = press_k(cx - 30, cy - 30, 60, 60); gfx_scale_push(1 - 0.08f * pk, 1 - 0.08f * pk, cx, cy); /* watched or not: a check to tap, at a glance */
-      if (done) { gfx_circle(cx, cy, 22, ACC | 0xff000000u); icon_draw("ph_check", cx - 13, cy - 13, 26, ACC_FG); } else { gfx_ring(cx - 22, cy - 22, 44, 44, 22, 2, WHITE_A(90)); icon_draw("ph_check", cx - 12, cy - 12, 24, WHITE_A(70)); }
+      { static Tween sk[96]; static char skId[96][SB_ID]; Tween *t = i < 96 ? &sk[i] : NULL; /* the check's own motion: the disc grows in with a little spring, the tick draws itself left to right (it only switched) */
+        if (t && strcmp(skId[i], G.items.items[i].id)) { snprintf(skId[i], SB_ID, "%s", G.items.items[i].id); tween_set(t, done); }
+        if (t && (t->to > 0.5f) != done) tween_to(t, done, done ? 0.42f : 0.22f, done ? EASE_OUT_BACK : EASE_OUT); if (t) tween_tick(t, phDt); float k = t ? t->v : (float)done, kc = clampf(k, 0, 1);
+        gfx_ring(cx - 22, cy - 22, 44, 44, 22, 2, WHITE_A((int)(90 * (1 - kc)))); if (kc < 0.99f) icon_draw("ph_check", cx - 12, cy - 12, 24, WHITE_A((int)(70 * (1 - kc))));
+        if (k > 0.01f) { float r = 22 * fmaxf(k, 0); gfx_circle(cx, cy, r, ACC | 0xff000000u); float rev = clampf((k - 0.25f) / 0.75f, 0, 1); /* (the tick after the disc, drawn in from its left) */
+          if (rev > 0.01f) { gfx_clip_push(cx - 13, cy - 14, 26 * rev, 28); icon_draw("ph_check", cx - 13, cy - 13, 26, ACC_FG); gfx_clip_pop(); } } }
       gfx_scale_pop(); hit_act(cx - 36, y - 8, 36 + 26 + 10, rh + 16, c_seen, i, 0); } /* (its whole height at the row's end: a tap a little off still marks it, never opens the film) */
     y += rh + 18; }
   gfx_opacity_pop();
@@ -270,6 +303,7 @@ static void p_draw(void) {
   else if (G.empty) { text_draw_wrapped(G.person ? T("No films found for this person") : T("None found"), PAD, y + 20, SB_W - 2 * PAD, 3, F_BODY, 500, TXT2, 0, ALIGN_START, 34); y += 120; }
   else { gfx_opacity_push(in); gfx_offset_push(0, 30 * (1 - in)); y += poster_grid(&G.items, y, p_focus, 0, pfi); gfx_offset_pop(); gfx_opacity_pop(); }
   pv.max = y + pv.pos - (SB_H - INS_B - BAR_H) + 30;
+  { extern void ph_title_face(const char *url); if (G.person && G.p.it.poster[0]) ph_title_face(G.p.it.poster); } /* (a person: their face first in the pill, then their name) */
   top_bar(G.title, 1, pv.pos + 100);
 }
 static int p_key(int k) { if (k == K_OK && pfi >= 0 && pfi < G.items.n) { open_it(&G.items.items[pfi]); return 1; } if (k == K_CH_UP) { pv.pos = 0; pv.vel = 0; return 1; } return 0; }

@@ -2,7 +2,7 @@
 
 Download one file and open it. About two minutes.
 
-**You need:** an Android phone or tablet (Android 7.0 or later) and the APK from this repository's Releases page: `stremio-origin-phone-1.1.0-arm64-v8a.apk` for nearly every phone from 2017 on, or `armeabi-v7a` for older 32-bit ones.
+**You need:** an Android phone or tablet (Android 7.0 or later) and the APK from this repository's Releases page: `stremio-origin-phone-1.2.0-arm64-v8a.apk` for nearly every phone from 2017 on, or `armeabi-v7a` for older 32-bit ones.
 
 ## Steps
 1. **Download the APK** from Releases in the phone's browser.

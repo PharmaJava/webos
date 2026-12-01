@@ -12,19 +12,31 @@
 #include "ui/widgets.h"
 
 static void back_act(int a, int b) { (void)a; (void)b; app_back(); }
-void top_bar(const char *title, int back, float scrolled) {
+static char titleFace[600]; /* the next title bar's face (a person's page): a round photo first in its pill, then the name */
+void ph_title_face(const char *url) { snprintf(titleFace, sizeof titleFace, "%s", url ? url : ""); }
+void top_bar(const char *title, int back, float scrolled) { char face[600]; snprintf(face, sizeof face, "%s", titleFace); titleFace[0] = 0;
   float h = INS_T + 88, k = scrolled <= 0 ? 0 : scrolled > 120 ? 1 : scrolled / 120; k = k * k * (3 - 2 * k); /* eased: it comes in softly with the scroll */
-  phone_top_glass(h, k);
+  (void)h; phone_top_glass(INS_T, k); /* (as Home: the status bar's soft edge; a title on its own pill) */
   float x = PAD;
   (void)back; if (0) { float bx = 10, by = INS_T + 10; /* (no back arrow: a page goes back by a swipe from its left edge, or the bar's Back) */ float pk = press_k(0, INS_T, 90, 88); if (pk > 0) gfx_circle(bx + 36, by + 34, 32, WHITE_A((int)(30 * pk)));
     icon_draw("ph_back", bx + 16, by + 14, 40, WHITE_A(255)); hit_act(0, INS_T, 90, 88, back_act, 0, 0); x = 92; }
   if (title && *title) { float ta = title[0] == 1 ? k : 1; const char *t = title[0] == 1 ? title + 1 : title; /* a leading \001: the title comes in with the glass */
-    if (ta > 0.01f) { gfx_opacity_push(ta); text_draw(t, x, INS_T + 44 - text_line_height(F_H2) / 2.0f + 8 * (1 - ta), F_H2, 800, TXT, -0.3f, SB_W - x - PAD - 80, ALIGN_START); gfx_opacity_pop(); } }
+    if (ta > 0.01f) { gfx_opacity_push(ta);
+      /* the whole name fits: the pill as wide as the row allows (room for the Library's order button only there), the
+         name a little smaller when long (never below 12 under its size), "..." only past that */
+      float th = text_line_height(TITLE_SMALL), fd = face[0] ? th + 2 * TITLE_PY - 14 : 0, fx = fd > 0 ? fd + 12 - TITLE_PX + 7 : 0;
+      float avail = SB_W - PAD - (SCR == SCR_LIB ? 96 : 0) - x - 2 * TITLE_PX - fx; int fs = TITLE_SMALL; float tw = text_width(t, fs, 800, -0.3f);
+      while (tw > avail && fs > TITLE_SMALL - 12) { fs--; tw = text_width(t, fs, 800, -0.3f); }
+      int two = tw > avail; float lh2 = text_line_height(TITLE_SMALL - 8); if (two) { fs = TITLE_SMALL - 8; tw = avail; } /* (still too long: two lines, the pill taller, its ends as a one-line pill's) */
+      float ph = two ? 2 * lh2 + 2 : th, ty0 = INS_T + 44 - th / 2.0f + 8 * (1 - ta); { extern void ph_title_rmax(float); if (two) ph_title_rmax(th / 2.0f + TITLE_PY); } ph_title_pill(x + TITLE_PX, ty0, tw + fx, ph, k);
+      if (fd > 0) { float cx = x + 7 + fd / 2, cy = ty0 + ph / 2.0f; GLuint ft = img_get_shaped(face, (int)fd, (int)fd, fd / 2, 2); /* (framed on the face, as the cast row) */ if (!ft || !ph_picture(ft, cx - fd / 2, cy - fd / 2, fd, fd, fd / 2, WHITE_A(255))) gfx_circle(cx, cy, fd / 2, WHITE_A(30)); x += fx; } /* (the face round at the pill's start, the name after it) */
+      if (two) text_draw_wrapped(t, x + TITLE_PX, ty0, avail + 1, 2, fs, 800, TXT, -0.3f, ALIGN_START, lh2 + 2);
+      else text_draw(t, x + TITLE_PX, ty0 + (th - text_line_height(fs)) / 2.0f, fs, 800, TXT, -0.3f, avail + 1, ALIGN_START); gfx_opacity_pop(); } }
 }
 
 /* a card going away (removed from the Library, or off Continue Watching once watched): it shrinks and fades while
    the ones after it slide into its place; the removal itself is done once it has gone (no jump) */
-static struct { char id[64]; double at; int scope; Item it; int act; } LV[8]; /* scope 1: the Library's grid, 2: Continue Watching; act: what to do once gone */
+static struct { char id[SB_ID]; double at; int scope; Item it; int act; } LV[8]; /* scope 1: the Library's grid, 2: Continue Watching; act: what to do once gone */
 #define LEAVE_S 0.34
 void ph_leave(const Item *it, int scope, int act) { int f = 0; for (int i = 0; i < 8; i++) if (!LV[i].id[0] || app_now() - LV[i].at > 2) { f = i; break; } snprintf(LV[f].id, sizeof LV[f].id, "%s", it->id); LV[f].at = app_now(); LV[f].scope = scope; LV[f].it = *it; LV[f].act = act; }
 static float leave_k(const Item *it, int scope) { for (int i = 0; i < 8; i++) if (LV[i].id[0] && LV[i].scope == scope && !strcmp(LV[i].id, it->id)) { float k = (float)((app_now() - LV[i].at) / LEAVE_S); k = k < 0 ? 0 : k > 1 ? 1 : k; return k * k * (3 - 2 * k); } return 0; }
@@ -49,11 +61,22 @@ float row_draw_k(const char *title, const ItemList *l, int wide, float y, Scroll
   if (!n) return full * e; /* (gone: only its room, closing) */
   if (e >= 0.999f) return row_draw(title, l, wide, y, s, rowIdx, focus, focusedIdx);
   gfx_clip_push(0, y, SB_W, full * e); gfx_opacity_push(e); row_draw(title, l, wide, y - (1 - e) * 30, s, rowIdx, focus, focusedIdx); gfx_opacity_pop(); gfx_clip_pop(); return full * e; }
+/* a Home row's name: held (a thumb's wobble allowed) it grows a little, then Arrange rows opens, arranging, at that row */
+void ph_row_name(const char *title, float y, int fpx, float top) {
+  float hk = 0, tw = fminf(text_width(title, fpx, 800, -0.3f), SB_W - 2 * PAD); static double firedFor, firedAt = -10; static char firedT[96];
+  if (SCR == SCR_HOME && !ph_sheet_on()) { float fx, fy, x0, y0; int held, down = ph_finger(&fx, &fy, &x0, &y0, &held);
+    if (down && !ph_over_bar(y0) && (held || hypotf(fx - x0, fy - y0) < 26) && x0 >= PAD - 20 && x0 <= PAD + tw + 30 && y0 >= y - 6 && y0 <= y + top - 4) { float t = (float)(app_now() - ph_last_press()); hk = clampf((t - 0.1f) / 0.38f, 0, 1);
+      if (t > 0.48f && firedFor != ph_last_press()) { firedFor = ph_last_press(); firedAt = app_now(); snprintf(firedT, sizeof firedT, "%s", title); extern void ph_settings_arrange_from_home(const char *t); ph_settings_arrange_from_home(title); } } }
+  float e = hk * hk * (3 - 2 * hk), pop = 0; { float u = (float)(app_now() - firedAt); if (u < 0.25f && !strcmp(firedT, title)) pop = sinf(u / 0.25f * 3.14159f); } /* (eased in; a small pop as it is taken) */
+  float js = 1 + 0.03f * e + 0.025f * pop, cy = y + 6 + text_line_height(fpx) / 2; gfx_scale_push(js, js, PAD, cy);
+  text_draw(title, PAD, y + 6, fpx, 800, TXT, -0.3f, SB_W - 2 * PAD, ALIGN_START);
+  if (e > 0.01f) { float ly = y + 6 + text_line_height(fpx) + 4; gfx_rrect(PAD, ly, tw, 4, 2, WHITE_A((int)(30 * e))); gfx_rrect(PAD, ly, tw * e, 4, 2, col_alpha(ACC, 0.9f * e)); } /* (a thin line fills under it as the hold goes) */
+  gfx_scale_pop(); }
 float row_draw(const char *title, const ItemList *l, int wide, float y, Scroll *s, int rowIdx, HitFn focus, int focusedIdx) {
   float cw = wide ? WIDE_CW : POSTER_W, ch = wide ? WIDE_CH : POSTER_H, gap = 14, top = 52;
   if (!l || l->n <= 0) return 0;
   if (y + top + ch < -10 || y > SB_H + 10) { scroll_tick(s); return top + ch + 36; }
-  text_draw(title, PAD, y + 6, F_H2 - 2, 800, TXT, -0.3f, SB_W - 2 * PAD, ALIGN_START);
+  ph_row_name(title, y, F_H2 - 2, top);
   s->max = l->n * (cw + gap) - gap + 2 * PAD - SB_W; scroll_tick(s); ph_drag(0, y + top, SB_W, ch + 8, s, 0);
   int rtl = app_rtl();
   float acc = 0; for (int i = 0; i < l->n; i++) { float lk = l->items[i].cw || l->items[i].airAt > 0 ? leave_k(&l->items[i], 2) : 0, x = PAD + acc - s->pos; acc += (cw + gap) * (1 - lk); if (rtl) x = SB_W - x - cw; if (x > SB_W || x + cw < 0) continue;
@@ -146,8 +169,18 @@ static void ted_menu_act(int slot, int m) { TEd *e = teds[slot]; if (!e) return;
   else if (m == TM_PASTE) { char *c = SDL_GetClipboardText(); if (c) { for (char *p = c; *p; p++) if (*p == '\n' || *p == '\r' || *p == '\t') *p = ' '; ted_insert(e, c); SDL_free(c); } }
   else if (m == TM_ALL) { e->anc = 0; e->cur = e->len; pplat_haptic_k(HK_TICK, 0.5f); if (e->len) { e->menu = 1; return; } }
   e->menu = 0; e->movedAt = app_now(); }
+static int nfDrawn, nfUp; /* a native field drawn this frame; one up now */
+void ph_native_field_frame(void) { if (nfUp && !nfDrawn) { pplat_field_hide(); nfUp = 0; } nfDrawn = 0; }
+extern float ph_px_per_unit(void);
 int ted_field(TEd *e, float x, float y, float w, float h, int px, int weight, uint32_t col, const char *hint, uint32_t hintCol, int focused, int secret) {
   int slot = ted_slot(e); e->px = px; e->weight = weight; e->secret = secret; e->lx = x; e->lw = w;
+  if (focused && pplat_field_native()) { /* the system's own field over this one: the phone's typing, as every app's */
+    float sx = x, sy = y, ex = x + w, ey = y + h; gfx_to_screen(&sx, &sy); gfx_to_screen(&ex, &ey); float k = ph_px_per_unit();
+    int kind = e->kind ? e->kind : secret ? TED_PASS : e->lower ? TED_EMAIL : TED_TEXT;
+    pplat_field_show(e, sx * k, sy * k, (ex - sx) * k, (ey - sy) * k, px * (ey - sy) / (h > 0 ? h : 1) * k, weight >= 700, col, e->s, kind, e->maxCh); nfDrawn = 1; nfUp = 1;
+    { char nb[1024]; if (pplat_field_take(nb, sizeof nb)) { if (e->lower) for (char *q = nb; *q; q++) if (*q >= 'A' && *q <= 'Z') *q = (char)(*q + 32); /* (an email: small letters, as typed before) */ snprintf(e->s, (size_t)e->cap, "%s", nb); ted_reset(e); e->focused = 1; if (e->changed) e->changed(); } }
+    if (!e->s[0] && hint && *hint) { float lh = text_line_height(px); text_draw(hint, x, y + h / 2 - lh / 2.0f, px, weight, hintCol, 0, w - 6, ALIGN_LEFT); } /* (its hint in the app's words, the system's field over it empty) */
+    e->focused = 1; return 0; }
   { int l = (int)strlen(e->s); if (l != e->len) ted_reset(e); } if (e->cur > e->len) e->cur = e->len; if (e->anc > e->len) e->anc = e->len;
   if (!focused) { e->menu = 0; e->hold = 0; } e->focused = focused;
   char d[600]; ted_disp(e, d, sizeof d); float lh = text_line_height(px), ty = y + h / 2 - lh / 2.0f, total = text_width(d, px, weight, 0), room = w - 6;

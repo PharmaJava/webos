@@ -40,5 +40,6 @@
  "st_sync": "<svg viewBox=\"0 0 24 24\" stroke-width=\"1.8\"><path d=\"M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6M18 3v4h-4M6 21v-4h4\"/></svg>",
  "st_link": "<svg viewBox=\"0 0 24 24\" stroke-width=\"1.8\"><path d=\"M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7L11.5 6.8M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5\"/></svg>",
  "ph_sliders": "<svg viewBox=\"0 0 24 24\" stroke-width=\"2\"><path d=\"M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 3.8v4.4M9 9.8v4.4M17 15.8v4.4\"/></svg>",
- "ph_trash": "<svg viewBox=\"0 0 24 24\" stroke-width=\"2\"><path d=\"M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6\"/></svg>"
+ "ph_trash": "<svg viewBox=\"0 0 24 24\" stroke-width=\"2\"><path d=\"M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6\"/></svg>",
+ "ph_link": "<svg viewBox=\"0 0 24 24\" stroke-width=\"2\"><path d=\"M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7L11.5 6.8M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5\"/></svg>"
 }

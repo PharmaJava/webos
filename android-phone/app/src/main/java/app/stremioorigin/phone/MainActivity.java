@@ -40,7 +40,7 @@ public class MainActivity extends SDLActivity {
            (adb shell am start -n app.stremioorigin.phone/.MainActivity --es env "SB_UPD_GH=http://127.0.0.1:8765/r.json") */
         String env = getIntent() != null && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 ? getIntent().getStringExtra("env") : null; /* (debug builds only: another app could start a release build with these) */
         if (env != null) for (String kv : env.split(";")) { int q = kv.indexOf('='); if (q > 0) try { android.system.Os.setenv(kv.substring(0, q).trim(), kv.substring(q + 1), true); } catch (Throwable e) { } }
-        crashHook(this); exitInfo(this);
+        crashHook(this); exitInfo(this); netWatch(this); audioWatch(this);
         copyAssets();
         writeVersion();
         super.onCreate(savedInstanceState);
@@ -157,6 +157,7 @@ public class MainActivity extends SDLActivity {
     static android.view.View startCover;
     public static void firstFrame() { final MainActivity a = self; if (a == null) return; a.runOnUiThread(() -> { if (startCover != null) { android.view.ViewParent pr = startCover.getParent(); if (pr instanceof android.view.ViewGroup) ((android.view.ViewGroup) pr).removeView(startCover); startCover = null; } }); } /* the app's own start screen is up: the cover goes */
     /* downloads' notification (DownloadService), and asking for notifications once (Android 13+) */
+    public static void castLink(boolean on) { CastService.link(on); }
     public static void castNotify(String t, String s, String art, boolean playing, long pos, long dur) { CastService.update(t, s, art, playing, pos, dur); }
     public static long[] castTake() { return CastService.take(); }
     public static void dlNotify(String t, String x, int p, String sub, String lines, String art) { DownloadService.update(t, x, p, sub, lines, art); }
@@ -175,13 +176,55 @@ public class MainActivity extends SDLActivity {
         Thread.setDefaultUncaughtExceptionHandler((t, ex) -> {
             try (FileOutputStream o = new FileOutputStream(new File(c.getFilesDir(), "java_crash.txt"), true)) {
                 java.io.StringWriter w = new java.io.StringWriter(); ex.printStackTrace(new java.io.PrintWriter(w));
-                StringBuilder b = new StringBuilder("[crash] java " + new java.util.Date() + " thread \"" + t.getName() + "\" version " + version(c) + "\n");
-                int n = 0; for (String l : w.toString().split("\n")) { if (n++ > 120) break; b.append("[crash] java ").append(l.replace("\t", "  ")).append('\n'); }
-                b.append("[crash] java end\n"); o.write(b.toString().getBytes("UTF-8"));
+                /* the record as the crash reports read it (core/crashrep.c): one "[crash] java <class>: <message>" line, then
+                   the rest under other "[crash]" tags (only the first line starts a record) */
+                String first = String.valueOf(ex).split("\n", 2)[0]; if (first.length() > 300) first = first.substring(0, 300);
+                StringBuilder b = new StringBuilder("[crash] java " + first + "\n[crash] thread \"" + t.getName() + "\" version " + version(c) + " at " + new java.util.Date() + "\n");
+                int n = 0; for (String l : w.toString().split("\n")) { if (n++ > 120) break; b.append("[crash] trace ").append(l.replace("\t", "  ")).append('\n'); }
+                b.append("[crash] end\n"); o.write(b.toString().getBytes("UTF-8"));
             } catch (Throwable e) { }
             if (prev != null) prev.uncaughtException(t, ex);
         });
     }
+    /* the network as the crash reports' context says it ("[ctx] net wifi, online"): logged at each change; netLine() asked at the start */
+    static volatile String netNow = "none, no internet";
+    public static String netLine() { return netNow; }
+    /* the sound's route for the device and playback map ([ctx] audio): the device it most likely plays on, by its kind
+       only (speaker, wired, USB, Bluetooth, HDMI), never its name; said when it changes */
+    static String audioNow = "";
+    private static void audioWatch(Context c) {
+        try { if (Build.VERSION.SDK_INT < 23) return; final android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(Context.AUDIO_SERVICE); if (am == null) return;
+            am.registerAudioDeviceCallback(new android.media.AudioDeviceCallback() {
+                @Override public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] d) { audioSay(am); }
+                @Override public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] d) { audioSay(am); } }, null);
+        } catch (Throwable t) { } }
+    private static void audioSay(android.media.AudioManager am) {
+        try { String nm = "speaker", raw = "TYPE_BUILTIN_SPEAKER"; int best = 0;
+            for (android.media.AudioDeviceInfo d : am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) { int t = d.getType(), r; String n, w;
+                switch (t) { case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: r = 5; n = "Bluetooth"; w = "TYPE_BLUETOOTH_A2DP"; break;
+                    case android.media.AudioDeviceInfo.TYPE_HDMI: r = 4; n = "HDMI"; w = "TYPE_HDMI"; break;
+                    case android.media.AudioDeviceInfo.TYPE_USB_HEADSET: case android.media.AudioDeviceInfo.TYPE_USB_DEVICE: r = 3; n = "USB"; w = t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ? "TYPE_USB_HEADSET" : "TYPE_USB_DEVICE"; break;
+                    case android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES: case android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET: r = 2; n = "wired"; w = t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ? "TYPE_WIRED_HEADSET" : "TYPE_WIRED_HEADPHONES"; break;
+                    default: r = 0; n = null; w = null; }
+                if (r > best) { best = r; nm = n; raw = w; } } /* (Android plays on the last connected: a headset or Bluetooth over the speaker) */
+            String line = nm + "|" + raw; if (!line.equals(audioNow)) { audioNow = line; nativeLog("[ctx] audio " + line); }
+        } catch (Throwable t) { } }
+    private static void netWatch(Context c) {
+        try {
+            final android.net.ConnectivityManager cm = (android.net.ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE); if (cm == null || Build.VERSION.SDK_INT < 24) return;
+            netNow = netOf(cm, cm.getActiveNetwork());
+            cm.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback() {
+                void tell(String s) { if (!s.equals(netNow)) { netNow = s; logLine("[ctx] net " + s); } }
+                @Override public void onCapabilitiesChanged(android.net.Network n, android.net.NetworkCapabilities nc) { tell(netOf(nc)); }
+                @Override public void onLost(android.net.Network n) { tell("none, no internet"); } });
+        } catch (Throwable e) { }
+    }
+    static String netOf(android.net.ConnectivityManager cm, android.net.Network n) { try { return netOf(n == null ? null : cm.getNetworkCapabilities(n)); } catch (Throwable e) { return "none, no internet"; } }
+    static String netOf(android.net.NetworkCapabilities nc) {
+        if (nc == null) return "none, no internet";
+        String kind = nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) ? "ethernet" : nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ? "wifi" : nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ? "mobile" : "other";
+        if (nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) kind += " (vpn)";
+        return kind + ", " + (nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? "online" : "no internet"); }
     static String version(Context c) { try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Throwable e) { return "?"; } }
     private static void exitInfo(Context c) {
         if (Build.VERSION.SDK_INT < 30) return;
@@ -354,6 +397,52 @@ public class MainActivity extends SDLActivity {
         if (set >= 0) am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(set * max), 0);
         return max > 0 ? am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) max : 0.5f;
     }
+
+    /* ---- the system's own text field over the app's (phone.h pplat_field_*): its caret, selection, copy and paste,
+       corrections, autofill and the keyboard for its kind; the app draws the field's ground and its hint, this the
+       words. Shown and moved from the native side only when something about it changed; what is typed waits in
+       fieldNew for the native thread (fieldTake) ---- */
+    static android.widget.EditText field; static volatile String fieldNew; static int fieldKind = -1;
+    public static void fieldShow(final int x, final int y, final int w, final int h, final float fontPx, final boolean bold, final int argb, final String text, final boolean setText, final int kind, final int maxCh, final boolean fresh) {
+        final MainActivity a = self; if (a == null) return;
+        a.runOnUiThread(() -> { try {
+            if (mLayout == null) return;
+            if (field == null) {
+                field = new android.widget.EditText(a); field.setBackground(null); field.setPadding(0, 0, 0, 0); field.setIncludeFontPadding(false);
+                field.setSingleLine(true); field.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
+                field.addTextChangedListener(new android.text.TextWatcher() {
+                    public void beforeTextChanged(CharSequence c, int st, int n, int af) {}
+                    public void onTextChanged(CharSequence c, int st, int b, int n) {}
+                    public void afterTextChanged(android.text.Editable e) { if (field != null && field.getTag() == null) fieldNew = e.toString(); } });
+                field.setOnEditorActionListener((v, act, ev) -> { nativeLog("[field] keyboard action " + act + (ev != null ? " key " + ev.getAction() : "")); if (ev != null && ev.getAction() != android.view.KeyEvent.ACTION_DOWN) return true;
+                    SDLActivity.onNativeKeyDown(android.view.KeyEvent.KEYCODE_ENTER); SDLActivity.onNativeKeyUp(android.view.KeyEvent.KEYCODE_ENTER); return true; }); /* (Search, Next, Done, Enter: the app's own Return, as iOS) */
+            }
+            if (fresh || kind != fieldKind) { fieldKind = kind; int t;
+                if (kind == 1) t = android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+                else if (kind == 2) t = android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD;
+                else if (kind == 4) t = android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS | android.text.InputType.TYPE_TEXT_VARIATION_PERSON_NAME;
+                else if (kind == 3) t = android.text.InputType.TYPE_CLASS_TEXT;
+                else t = android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+                field.setInputType(t); if (kind == 2) field.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance()); else field.setTransformationMethod(null);
+                int ime = kind == 3 ? android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH : kind == 1 ? android.view.inputmethod.EditorInfo.IME_ACTION_NEXT : android.view.inputmethod.EditorInfo.IME_ACTION_DONE;
+                field.setImeOptions(ime | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN); /* (sideways: the keyboard under the app's page, never a full-screen editor) */
+                if (Build.VERSION.SDK_INT >= 26) { field.setImportantForAutofill(kind == 1 || kind == 2 ? View.IMPORTANT_FOR_AUTOFILL_YES : View.IMPORTANT_FOR_AUTOFILL_NO);
+                    if (kind == 1) field.setAutofillHints(View.AUTOFILL_HINT_EMAIL_ADDRESS, View.AUTOFILL_HINT_USERNAME); else if (kind == 2) field.setAutofillHints(View.AUTOFILL_HINT_PASSWORD); }
+                field.setFilters(maxCh > 0 ? new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(maxCh) } : new android.text.InputFilter[0]); }
+            if (fresh || setText) { field.setTag(1); field.setText(text); field.setSelection(field.getText().length()); field.setTag(null); }
+            field.setTextColor(0xff000000 | (argb & 0xffffff)); field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, fontPx);
+            field.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, bold ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL));
+            int ox = mSurface != null ? mSurface.getLeft() : 0, oy = mSurface != null ? mSurface.getTop() : 0;
+            android.widget.RelativeLayout.LayoutParams lp = new android.widget.RelativeLayout.LayoutParams(Math.max(1, w), Math.max(1, h)); lp.leftMargin = ox + x; lp.topMargin = oy + y;
+            if (field.getParent() == null) mLayout.addView(field, lp); else field.setLayoutParams(lp);
+            if (fresh || !field.hasFocus()) { field.requestFocus(); android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE); if (im != null) im.showSoftInput(field, 0); }
+        } catch (Throwable t) { nativeLog("[field] show failed: " + t); } });
+    }
+    public static String fieldTake() { String s = fieldNew; fieldNew = null; return s; } /* (null: nothing typed since) */
+    public static void fieldHide() { final MainActivity a = self; fieldNew = null; if (a == null) return;
+        a.runOnUiThread(() -> { try { if (field == null || field.getParent() == null) return; android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (im != null) im.hideSoftInputFromWindow(field.getWindowToken(), 0); field.clearFocus(); ((android.view.ViewGroup) field.getParent()).removeView(field); if (mSurface != null) mSurface.requestFocus(); fieldNew = null;
+        } catch (Throwable t) { nativeLog("[field] hide failed: " + t); } }); }
 
     /* the video plane, for the native player (found through this class: the native thread sees the app's classes from here) */
     public static void vLoad(String url, String headers, long startMs) { VideoPlane.load(url, headers, startMs); }

@@ -7,8 +7,8 @@
 #   tools/phone/build-prev.sh [arm64-v8a|armeabi-v7a]...   (both by default)
 # LGPL-2.1+ as the rest of FFmpeg here (no --enable-gpl, no nonfree).
 set -e
-ROOT=${0:A:h:h:h}; W=$HOME/stremiobrew-build/ffmpeg; VERSION=7.1.1; SRC="$W/ffmpeg-$VERSION"
-NDK=$HOME/stremiobrew-build/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/darwin-x86_64/bin
+ROOT=${0:A:h:h:h}; W=$HOME/origin-build/ffmpeg; VERSION=7.1.1; SRC="$W/ffmpeg-$VERSION"
+NDK=$HOME/origin-build/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/darwin-x86_64/bin
 [ -f "$SRC/configure" ] || { echo "no FFmpeg source at $SRC"; exit 1; }
 ABIS=("$@"); [ ${#ABIS} -eq 0 ] && ABIS=(arm64-v8a armeabi-v7a)
 for ABI in $ABIS; do

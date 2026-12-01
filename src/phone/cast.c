@@ -21,6 +21,8 @@
 #include <net/if.h>
 #include <curl/curl.h>
 #include "phone/phone.h"
+#include "core/seekprev.h"
+__attribute__((weak)) const char *pplat_hello_name(void) { return "Phone"; } /* what the TV calls this device in its notes ("iPhone switched to …"): the kind of device, never its owner's name for it */
 #include "ui/orbs.h"
 #include <math.h>
 #include "ui/gfx.h"
@@ -40,6 +42,11 @@
 #include "ui/img.h"
 #include "core/live.h"
 #include "ui/subfonts.h"
+#include "core/profiles.h"
+#include "core/profsync.h"
+#include "screens/whos.h"
+#include "phone/lanfile.h"
+#include <sys/stat.h>
 
 static double now_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec / 1e9; }
 #define TV_APP_LG "tv.stremioorigin.app"
@@ -91,8 +98,8 @@ static void parse_desc(Tv *t) {
 }
 /* ---- Android TV and Google TV, our app open or not: Google's TV remote service announces itself over mDNS
    (_androidtvremote2._tcp, the older one _androidtvremote._tcp); the box's name is its service's name ---- */
-static int mdns_query(unsigned char *q) { static const char *svc[2] = { "_androidtvremote2", "_androidtvremote" }; int n = 12; memset(q, 0, 12); q[5] = 2; /* (id 0, a standard query, two questions) */
-  for (int i = 0; i < 2; i++) { const char *lab[3] = { svc[i], "_tcp", "local" }; for (int k = 0; k < 3; k++) { int l = (int)strlen(lab[k]); q[n++] = (unsigned char)l; memcpy(q + n, lab[k], l); n += l; } q[n++] = 0; q[n++] = 0; q[n++] = 12; q[n++] = 0x80; q[n++] = 1; } /* PTR, IN, answered to this socket (unicast) */
+static int mdns_query(unsigned char *q, int qu) { static const char *svc[2] = { "_androidtvremote2", "_androidtvremote" }; int n = 12; memset(q, 0, 12); q[5] = 2; /* (id 0, a standard query, two questions) */
+  for (int i = 0; i < 2; i++) { const char *lab[3] = { svc[i], "_tcp", "local" }; for (int k = 0; k < 3; k++) { int l = (int)strlen(lab[k]); q[n++] = (unsigned char)l; memcpy(q + n, lab[k], l); n += l; } q[n++] = 0; q[n++] = 0; q[n++] = 12; q[n++] = qu ? 0x80 : 0; q[n++] = 1; } /* PTR, IN, answered to this socket (unicast) or, asked from 5353, to the group (multicast) */
   return n; }
 static int dns_name(const unsigned char *m, int len, int at, char *out, int cap, int firstOnly) { int o = 0, jumped = 0, end = -1, hops = 0; if (cap) out[0] = 0;
   while (at < len && hops < 32) { int l = m[at]; if (!l) { if (end < 0) end = at + 1; break; }
@@ -101,7 +108,7 @@ static int dns_name(const unsigned char *m, int len, int at, char *out, int cap,
   (void)jumped; return end; }
 /* an answer naming an Android TV remote service: 1 and its name (the PTR's instance, its first label) */
 static int mdns_atv(const unsigned char *m, int len, char *name, int cap) {
-  if (len < 12) return 0; int qd = m[4] << 8 | m[5], an = (m[6] << 8 | m[7]) + (m[8] << 8 | m[9]) + (m[10] << 8 | m[11]), at = 12; char nm[256];
+  if (len < 12 || !(m[2] & 0x80)) return 0; /* (answers only: on 5353 another phone's question comes in too, its known answers naming a TV that is not it) */ int qd = m[4] << 8 | m[5], an = (m[6] << 8 | m[7]) + (m[8] << 8 | m[9]) + (m[10] << 8 | m[11]), at = 12; char nm[256];
   for (int i = 0; i < qd && at > 0; i++) { at = dns_name(m, len, at, nm, sizeof nm, 0); if (at < 0) return 0; at += 4; }
   for (int i = 0; i < an && at > 0 && at + 10 <= len; i++) { at = dns_name(m, len, at, nm, sizeof nm, 0); if (at < 0 || at + 10 > len) return 0;
     int ty = m[at] << 8 | m[at + 1], rl = m[at + 8] << 8 | m[at + 9], rd = at + 10; if (rd + rl > len) return 0;
@@ -110,9 +117,16 @@ static int mdns_atv(const unsigned char *m, int len, char *name, int cap) {
   return 0; }
 static void *scan_thread(void *a) { (void)a;
   pplat_multicast(1);
-  int fd = socket(AF_INET, SOCK_DGRAM, 0), rf = socket(AF_INET, SOCK_DGRAM, 0), md = socket(AF_INET, SOCK_DGRAM, 0); unsigned char mq[128]; int mql = mdns_query(mq), ttl0 = 255;
+  int fd = socket(AF_INET, SOCK_DGRAM, 0), rf = socket(AF_INET, SOCK_DGRAM, 0), md = socket(AF_INET, SOCK_DGRAM, 0); unsigned char mq[128]; int mql = mdns_query(mq, 1), ttl0 = 255;
   struct sockaddr_in mto; memset(&mto, 0, sizeof mto); mto.sin_family = AF_INET; mto.sin_port = htons(5353); inet_pton(AF_INET, "224.0.0.251", &mto.sin_addr); if (md >= 0) setsockopt(md, IPPROTO_IP, IP_MULTICAST_TTL, &ttl0, sizeof ttl0); if (fd < 0 || rf < 0) { if (fd >= 0) close(fd); if (rf >= 0) close(rf); pthread_mutex_lock(&mu); scanning = 0; pthread_mutex_unlock(&mu); pplat_multicast(0); return NULL; }
   int ttl = 2, on = 1; setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl); setsockopt(rf, SOL_SOCKET, SO_BROADCAST, &on, sizeof on);
+  /* the same question asked from mDNS's own port too (5353, shared with the phone's own responder), its answer to the group: Android 14's
+     responder (a Google TV) answers no question from another port (RFC 6762's "legacy unicast", md's), older boxes answer both */
+  int m5 = socket(AF_INET, SOCK_DGRAM, 0); unsigned char mq5[128]; int mq5l = mdns_query(mq5, 0); if (m5 >= 0) { struct sockaddr_in b5; memset(&b5, 0, sizeof b5); b5.sin_family = AF_INET; b5.sin_port = htons(5353); setsockopt(m5, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+#ifdef SO_REUSEPORT
+    setsockopt(m5, SOL_SOCKET, SO_REUSEPORT, &on, sizeof on);
+#endif
+    if (bind(m5, (struct sockaddr *)&b5, sizeof b5) < 0) { fprintf(stderr, "[cast] mDNS: port 5353 not shared (%d): the other port's question only\n", errno); close(m5); m5 = -1; } else setsockopt(m5, IPPROTO_IP, IP_MULTICAST_TTL, &ttl0, sizeof ttl0); }
   struct sockaddr_in to; memset(&to, 0, sizeof to); to.sin_family = AF_INET; to.sin_port = htons(1900); inet_pton(AF_INET, "239.255.255.250", &to.sin_addr);
   struct sockaddr_in bc; memset(&bc, 0, sizeof bc); bc.sin_family = AF_INET; bc.sin_port = htons(RX_PORT); inet_pton(AF_INET, "255.255.255.255", &bc.sin_addr);
   static const char *ST[3] = { "urn:lge-com:service:webos-second-screen:1", "urn:samsung.com:device:RemoteControlReceiver:1", "urn:dial-multiscreen-org:service:dial:1" };
@@ -123,24 +137,27 @@ static void *scan_thread(void *a) { (void)a;
   { struct ifaddrs *ifs = NULL; if (!getifaddrs(&ifs)) { for (struct ifaddrs *f = ifs; f; f = f->ifa_next) { if (!f->ifa_addr || f->ifa_addr->sa_family != AF_INET || !f->ifa_netmask || (f->ifa_flags & IFF_LOOPBACK)) continue;
       unsigned ip = ntohl(((struct sockaddr_in *)f->ifa_addr)->sin_addr.s_addr), mask = ntohl(((struct sockaddr_in *)f->ifa_netmask)->sin_addr.s_addr); if (!mask || ~mask > 1022 || ~mask < 3) continue; /* (a /22 at most; never a one-address tunnel: a VPN's) */
       if (!((ip >> 24) == 10 || (ip >> 20) == (172u << 4 | 1) || (ip >> 16) == (192u << 8 | 168))) continue; /* (a home network only) */
+      if (m5 >= 0) { struct ip_mreq mr; memset(&mr, 0, sizeof mr); mr.imr_multiaddr = mto.sin_addr; mr.imr_interface.s_addr = htonl(ip); setsockopt(m5, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mr, sizeof mr); setsockopt(m5, IPPROTO_IP, IP_MULTICAST_IF, &mr.imr_interface, sizeof mr.imr_interface); sendto(m5, mq5, mq5l, 0, (struct sockaddr *)&mto, sizeof mto); } /* (the group on this network's interface: never the mobile one's) */
       unsigned net = ip & mask, last = net | ~mask; int blocked = 0; static const char SSDP_LG[] = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:lge-com:service:webos-second-screen:1\r\n\r\n";
       for (unsigned h = net + 1; h < last; h++) { if (h == ip) continue; struct sockaddr_in d; memset(&d, 0, sizeof d); d.sin_family = AF_INET; d.sin_addr.s_addr = htonl(h);
         d.sin_port = htons(RX_PORT); if (sendto(rf, "SBORIGIN?", 9, 0, (struct sockaddr *)&d, sizeof d) < 0 && errno == EPERM) blocked = 1; d.sin_port = htons(1900); sendto(fd, SSDP_LG, sizeof SSDP_LG - 1, 0, (struct sockaddr *)&d, sizeof d); if (md >= 0) { d.sin_port = htons(5353); sendto(md, mq, mql, 0, (struct sockaddr *)&d, sizeof d); } } /* (an mDNS question to each too: a responder answers one sent to it) */
+      if (m5 >= 0) sendto(m5, mq5, mq5l, 0, (struct sockaddr *)&mto, sizeof mto); /* (once more: a lost packet) */
       lanBlocked = blocked; if (blocked) fprintf(stderr, "[cast] this phone may not talk to its own network (a VPN app blocks it)\n"); break; } freeifaddrs(ifs); } }
   /* the remembered TVs, asked directly too (a broadcast may not cross every router) */
   { const cJSON *kn = store_node("castTvs"), *e; if (cJSON_IsArray(kn)) cJSON_ArrayForEach(e, kn) { struct sockaddr_in d; memset(&d, 0, sizeof d); d.sin_family = AF_INET; d.sin_port = htons(RX_PORT); if (inet_pton(AF_INET, js_str(e, "ip", ""), &d.sin_addr) == 1) sendto(rf, "SBORIGIN?", 9, 0, (struct sockaddr *)&d, sizeof d); } }
   double end = now_s() + 3.5, again = now_s() + 1.2; Tv found[16]; int nf = 0;
-  while (now_s() < end) { struct pollfd p[3] = { { fd, POLLIN, 0 }, { rf, POLLIN, 0 }, { md, md >= 0 ? POLLIN : 0, 0 } }; if (now_s() > again) { again = end + 1; sendto(rf, "SBORIGIN?", 9, 0, (struct sockaddr *)&bc, sizeof bc); } if (poll(p, md >= 0 ? 3 : 2, 200) <= 0) continue;
-    for (int s = 0; s < 3; s++) { if (!(p[s].revents & POLLIN)) continue; char buf[2048]; struct sockaddr_in from; socklen_t fl = sizeof from; int n = recvfrom(p[s].fd, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &fl); if (n <= 0) continue; buf[n] = 0;
-      char atvName[96] = ""; if (s == 2 && !mdns_atv((const unsigned char *)buf, n, atvName, sizeof atvName)) continue; /* (mDNS: only an Android TV's remote service) */
+  while (now_s() < end) { struct pollfd p[4] = { { fd, POLLIN, 0 }, { rf, POLLIN, 0 }, { md, md >= 0 ? POLLIN : 0, 0 }, { m5, m5 >= 0 ? POLLIN : 0, 0 } }; if (now_s() > again) { again = end + 1; sendto(rf, "SBORIGIN?", 9, 0, (struct sockaddr *)&bc, sizeof bc); } if (poll(p, 4, 200) <= 0) continue; /* (a closed one, -1: skipped) */
+    for (int s = 0; s < 4; s++) { if (!(p[s].revents & POLLIN)) continue; char buf[2048]; struct sockaddr_in from; socklen_t fl = sizeof from; int n = recvfrom(p[s].fd, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &fl); if (n <= 0) continue; buf[n] = 0;
+      char atvName[96] = ""; if (s >= 2 && !mdns_atv((const unsigned char *)buf, n, atvName, sizeof atvName)) continue; /* (mDNS: only an Android TV's remote service) */
       char ip[48]; inet_ntop(AF_INET, &from.sin_addr, ip, sizeof ip); int k; for (k = 0; k < nf; k++) if (!strcmp(found[k].ip, ip)) break;
       if (k == nf && nf < 16) { memset(&found[nf], 0, sizeof found[nf]); snprintf(found[nf].ip, sizeof found[nf].ip, "%s", ip); nf++; } if (k >= nf) continue; Tv *t = &found[k];
-      if (s == 2) { t->kind = K_ANDROID; if (!t->name[0] && atvName[0]) snprintf(t->name, sizeof t->name, "%s", atvName); continue; } /* an Android TV or Google TV, our app open on it or not */
+      if (s >= 2) { t->kind = K_ANDROID; if (!t->name[0] && atvName[0]) snprintf(t->name, sizeof t->name, "%s", atvName); continue; } /* an Android TV or Google TV, our app open on it or not */
       if (s == 1) { Rx r; rx_parse(buf, ip, &r); if (!r.ok) continue; t->origin = 1; t->port = r.port; snprintf(t->id, sizeof t->id, "%s", r.id); if (r.name[0]) snprintf(t->name, sizeof t->name, "%s", r.name); if (r.mac[0]) snprintf(t->mac, sizeof t->mac, "%s", r.mac); if (!t->kind || t->kind == K_OTHER) t->kind = strstr(buf, "\"plat\":\"tizen\"") ? K_SAMSUNG : strstr(buf, "\"plat\":\"webos\"") ? K_LG : strstr(buf, "androidtv") ? K_ANDROID : K_OTHER; /* (what our app says it runs on: webOS, Tizen, Android TV; a computer's preview: none of them) */ continue; }
       char *loc = strcasestr(buf, "\nLOCATION:"); char *st = strcasestr(buf, "\nST:");
       if (st && strstr(st, "lge-com")) t->kind = K_LG; else if (st && strstr(st, "samsung.com") && (!t->kind || t->kind == K_OTHER)) t->kind = K_SAMSUNG;
+      char *sv = strcasestr(buf, "\nSERVER:"); if (sv && (!t->kind || t->kind == K_OTHER)) { char ln[160]; snprintf(ln, sizeof ln, "%.*s", (int)strcspn(sv + 1, "\r\n"), sv + 1); if (strcasestr(ln, "android") && strcasestr(ln, "chromecast")) t->kind = K_ANDROID; } /* (DIAL from an Android kernel with Google's cast built in, "Linux/5.15-android14 ... Chromecast/1.6": a Google TV whose description names only its maker. Never "Chromecast" alone (a dongle with no remote service), never "android" alone (a Fire TV or another Android player that is no Android TV). From pit181's #10) */
       if (loc && (!t->loc[0] || (st && strstr(st, "lge-com")))) { loc += 10; while (*loc == ' ') loc++; size_t l = strcspn(loc, "\r\n"); if (l > 255) l = 255; memcpy(t->loc, loc, l); t->loc[l] = 0; } } }
-  close(fd); close(rf); if (md >= 0) close(md); pplat_multicast(0);
+  close(fd); close(rf); if (md >= 0) close(md); if (m5 >= 0) close(m5); pplat_multicast(0);
   for (int k = 0; k < nf; k++) { char nm[96]; snprintf(nm, sizeof nm, "%s", found[k].name); found[k].name[0] = 0; if (found[k].loc[0]) parse_desc(&found[k]); /* the TV's own name first (what its owner sees), our app's next */
     if (!found[k].name[0]) snprintf(found[k].name, sizeof found[k].name, "%s", nm[0] ? nm : found[k].ip);
     if (!strncmp(found[k].name, "[LG] ", 5) || !strncmp(found[k].name, "[TV] ", 5)) memmove(found[k].name, found[k].name + 5, strlen(found[k].name + 5) + 1); }
@@ -153,7 +170,11 @@ static void *scan_thread(void *a) { (void)a;
   fprintf(stderr, "[cast] %d TV(s) answered, %d listed\n", nf, ntv); for (int k = 0; k < ntv; k++) fprintf(stderr, "[cast]  TV %d: %s%s, state %d\n", k + 1, tvs[k].kind == K_LG ? "LG" : tvs[k].kind == K_ANDROID ? "Android TV" : tvs[k].kind == K_SAMSUNG ? "Samsung" : "other", tvs[k].origin ? ", our app answering" : "", tvs[k].state);
   scanning = 0; pthread_mutex_unlock(&mu); return NULL;
 }
-static void scan(void) { pthread_mutex_lock(&mu); int go = !scanning; scanning = 1; pthread_mutex_unlock(&mu); if (!go) return; pthread_t th; if (pthread_create(&th, NULL, scan_thread, NULL) == 0) pthread_detach(th); else scanning = 0; }
+static void scan(void) {
+#ifdef SB_MAC
+  if (getenv("SB_CASTFILE")) return; /* (tests/lanfile/e2e.sh: its own TV only, nothing else on the network asked) */
+#endif
+  pthread_mutex_lock(&mu); int go = !scanning; scanning = 1; pthread_mutex_unlock(&mu); if (!go) return; pthread_t th; if (pthread_create(&th, NULL, scan_thread, NULL) == 0) pthread_detach(th); else scanning = 0; }
 
 /* ---- WebSockets (curl's, found at run time: older curls have none) ---- */
 typedef CURLcode (*WsSend)(CURL *, const void *, size_t, size_t *, curl_off_t, unsigned int);
@@ -179,13 +200,20 @@ enum { CX_OFF = 0, CX_CONNECTING, CX_PAIR, CX_READY };
 static struct { int st, stop, codeSet, tokBad, wrong, locked; char ip[48], id[64], name[96], tok[80], tokNew[80], code[8], err[160]; int port, tvIdx;
   char *q[24]; int qn; /* what to send */
   char ts[16], title[200]; double pos, dur, stAt, posAt;
-  int pw, pwT; struct { char id[64], label[96], lang[16], from[64]; } subs[200], auds[16]; /* (every subtitle the TV lists: its file's, OpenSubtitles' (often dozens), then each addon's, which came last and were cut at 48) */ int nsub, naud, delay, scope, pics, subAr; char sub[64], aud[64]; int tvBest; char ptype[16], pid[96], pvid[96], pinfo[96]; struct { char t[100], i[16]; int b, sep; } chip[8]; int nchip; char p2p[160], syncSt[120]; int canSync, syncing; unsigned pgen; } CX; /* chip: the TV player's own info line */ /* ptype/pid/pvid: what the TV says it plays (pgen moves when it changes) */ /* tvBest: the TV finds the best stream itself (its "ready" says it can) */ /* the film's subtitles and sound tracks on the TV (its own and the addons'), and which are on */
+  int pw, pwT; struct { char id[64], label[96], lang[16], from[64]; } subs[200], auds[16]; /* (every subtitle the TV lists: its file's, OpenSubtitles' (often dozens), then each addon's, which came last and were cut at 48) */ int nsub, naud, delay, scope, pics, subAr; char sub[64], aud[64]; int tvBest, tvProf; char ptype[16], pid[SB_ID], pvid[SB_VID], pinfo[96]; struct { char t[100], i[16]; int b, sep; } chip[8]; int nchip; char p2p[160], syncSt[120]; int canSync, syncing; unsigned pgen; } CX; /* chip: the TV player's own info line */ /* ptype/pid/pvid: what the TV says it plays (pgen moves when it changes) */ /* tvBest: the TV finds the best stream itself (its "ready" says it can) */ /* the film's subtitles and sound tracks on the TV (its own and the addons'), and which are on */
 static char chErr[200]; /* (the TV's words for a channel it could not play: a toast on the main thread) */ static double wantAt; static char wantTs[16]; static volatile int notifyNow; /* the play/pause just asked for, when (shown at once, held until the TV says so) */
-static void cx_send(const char *s) { pthread_mutex_lock(&mu); if (CX.qn < 24) CX.q[CX.qn++] = strdup(s); pthread_mutex_unlock(&mu); }
+static void cx_send(const char *s) {
+#ifdef SB_MAC
+  if (getenv("SB_REMOTE_DEMO") && !strstr(s, "\"account\"")) fprintf(stderr, "[cast] sent %s\n", s); /* (the Mac preview: what would go to the TV) */
+#endif
+  pthread_mutex_lock(&mu); if (CX.qn < 24) CX.q[CX.qn++] = strdup(s); pthread_mutex_unlock(&mu); }
+static char *pinQ[64]; static int pinN; /* the TV's profile messages, waiting for the main thread */
+__attribute__((weak)) void pplat_cast_link(int on) { (void)on; } /* (a platform that keeps its app going out of sight by itself: nothing to do) */
+static volatile int cxLost; static double cxLostAt; static int cxTries, cxLastI = -1; static Rx cxLast;
 static void *cx_thread(void *a) { (void)a; char url[96]; pthread_mutex_lock(&mu); snprintf(url, sizeof url, "ws://%s:%d", CX.ip, CX.port ? CX.port : 8765); char tok[80]; snprintf(tok, sizeof tok, "%s", CX.tok); pthread_mutex_unlock(&mu);
   CURL *c = ws_open(url, 4000); if (!c) { pthread_mutex_lock(&mu); CX.st = CX_OFF; snprintf(CX.err, sizeof CX.err, "%s", T("Could not connect to the TV")); pthread_mutex_unlock(&mu); return NULL; }
   static char m[65536]; /* (the TV's tracks: dozens of subtitles from the addons, well past 4 KB) */
-  if (tok[0]) { snprintf(m, sizeof m, "{\"t\":\"hello\",\"token\":\"%s\"}", tok); ws_text(c, m); } else { ws_text(c, "{\"t\":\"pair\"}"); pthread_mutex_lock(&mu); CX.st = CX_PAIR; pthread_mutex_unlock(&mu); }
+  if (tok[0]) { snprintf(m, sizeof m, "{\"t\":\"hello\",\"token\":\"%s\",\"name\":\"%s\"}", tok, pplat_hello_name()); ws_text(c, m); } else { ws_text(c, "{\"t\":\"pair\"}"); pthread_mutex_lock(&mu); CX.st = CX_PAIR; pthread_mutex_unlock(&mu); }
   while (1) { pthread_mutex_lock(&mu); int stop = CX.stop; char *out[24]; int no = CX.qn; memcpy(out, CX.q, sizeof out); CX.qn = 0; int cs = CX.codeSet; char code[8]; snprintf(code, sizeof code, "%s", CX.code); CX.codeSet = 0; pthread_mutex_unlock(&mu);
     if (stop) { for (int i = 0; i < no; i++) free(out[i]); break; }
     for (int i = 0; i < no; i++) { ws_text(c, out[i]); free(out[i]); }
@@ -193,9 +221,10 @@ static void *cx_thread(void *a) { (void)a; char url[96]; pthread_mutex_lock(&mu)
     { static double pingAt; if (now_s() - pingAt > 10) { pingAt = now_s(); size_t sent; wsSend(c, "", 0, &sent, 0, CURLWS_PING); } } /* (a ping now and then: routers and the phone keep a quiet connection open) */
     int dead = 0; char *r = ws_next(c, 120, m, sizeof m, &dead); if (dead) break; if (!r) continue;
     cJSON *j = cJSON_Parse(r); if (!j) continue; const char *t = js_str(j, "t", "");
+    if (!strcmp(t, "profiles") || !strcmp(t, "plib") || !strcmp(t, "plibitems") || !strcmp(t, "pset") || !strcmp(t, "psetitems")) { pthread_mutex_lock(&mu); if (pinN < 64) pinQ[pinN++] = strdup(r); pthread_mutex_unlock(&mu); cJSON_Delete(j); continue; } /* (profiles: taken on the main thread, the store is its) */
     pthread_mutex_lock(&mu);
-    if (!strcmp(t, "paired")) { snprintf(CX.tokNew, sizeof CX.tokNew, "%s", js_str(j, "token", "")); char h[160]; snprintf(h, sizeof h, "{\"t\":\"hello\",\"token\":\"%s\"}", CX.tokNew); pthread_mutex_unlock(&mu); ws_text(c, h); pthread_mutex_lock(&mu); }
-    else if (!strcmp(t, "ready")) { CX.st = CX_READY; CX.tvBest = 0; { const cJSON *cp, *ca = cJSON_GetObjectItemCaseSensitive(j, "caps"); cJSON_ArrayForEach(cp, ca) if (cJSON_IsString(cp) && !strcmp(cp->valuestring, "best")) CX.tvBest = 1; } if (!CX.name[0]) { const char *nm = js_str(j, "name", ""); if (*nm) snprintf(CX.name, sizeof CX.name, "%s", nm); } }
+    if (!strcmp(t, "paired")) { snprintf(CX.tokNew, sizeof CX.tokNew, "%s", js_str(j, "token", "")); char h[160]; snprintf(h, sizeof h, "{\"t\":\"hello\",\"token\":\"%s\",\"name\":\"%s\"}", CX.tokNew, pplat_hello_name()); pthread_mutex_unlock(&mu); ws_text(c, h); pthread_mutex_lock(&mu); }
+    else if (!strcmp(t, "ready")) { CX.st = CX_READY; cxLost = 0; cxTries = 0; CX.tvBest = CX.tvProf = 0; { const cJSON *cp, *ca = cJSON_GetObjectItemCaseSensitive(j, "caps"); cJSON_ArrayForEach(cp, ca) if (cJSON_IsString(cp)) { if (!strcmp(cp->valuestring, "best")) CX.tvBest = 1; if (!strcmp(cp->valuestring, "profiles")) CX.tvProf = 1; } } if (!CX.name[0]) { const char *nm = js_str(j, "name", ""); if (*nm) snprintf(CX.name, sizeof CX.name, "%s", nm); } }
     else if (!strcmp(t, "denied")) { if (CX.st != CX_PAIR) CX.tokBad = 1; snprintf(CX.err, sizeof CX.err, "%s", T("The TV did not accept this phone")); }
     else if (!strcmp(t, "state")) { { const char *ns = js_str(j, "s", ""); int stale = wantAt > 0 && now_s() - wantAt < 2.5 && wantTs[0] && strcmp(ns, wantTs) && (!strcmp(ns, "playing") || !strcmp(ns, "paused")); if (!stale) { snprintf(CX.ts, sizeof CX.ts, "%s", ns); if (!strcmp(ns, wantTs)) wantAt = 0; } } /* (a pause or play just pressed: an older state on its way never flips it back) */ CX.pos = js_num(j, "pos", 0); CX.dur = js_num(j, "dur", 0); CX.posAt = now_s(); const char *ti = js_str(j, "title", ""); if (*ti) snprintf(CX.title, sizeof CX.title, "%s", ti);
       { const cJSON *pv = cJSON_GetObjectItemCaseSensitive(j, "previews"); CX.pw = cJSON_IsObject(pv) ? (int)js_num(pv, "pct", 0) : -1; CX.pwT = cJSON_IsObject(pv) ? (int)js_num(pv, "target", 80) : 0; } /* (the TV waiting for the film's seek previews: how far of the share it waits for; -1 not waiting) */ snprintf(CX.pinfo, sizeof CX.pinfo, "%s", js_str(j, "info", "")); snprintf(CX.p2p, sizeof CX.p2p, "%s", js_str(j, "p2p", "")); if (cJSON_GetObjectItemCaseSensitive(j, "syncing")) { CX.syncing = (int)js_num(j, "syncing", 0); snprintf(CX.syncSt, sizeof CX.syncSt, "%s", js_str(j, "syncSt", "")); } { const cJSON *ca = js_arr(j, "chips"), *e; CX.nchip = 0; if (ca) cJSON_ArrayForEach(e, ca) { if (CX.nchip >= 8) break; snprintf(CX.chip[CX.nchip].t, 100, "%s", js_str(e, "t", "")); snprintf(CX.chip[CX.nchip].i, 16, "%s", js_str(e, "i", "")); CX.chip[CX.nchip].b = (int)js_num(e, "b", 0); CX.chip[CX.nchip].sep = (int)js_num(e, "sep", 0); CX.nchip++; } } /* (the stream in a few words: the remote's chips) */
@@ -208,9 +237,11 @@ static void *cx_thread(void *a) { (void)a; char url[96]; pthread_mutex_lock(&mu)
     else if (!strcmp(t, "error")) { const char *em = js_str(j, "msg", ""); snprintf(CX.err, sizeof CX.err, "%s", em); if (CX.st == CX_PAIR) { if (strstr(em, "lock")) CX.locked = 1; else CX.wrong++; } }
     pthread_mutex_unlock(&mu); cJSON_Delete(j);
     if (!strcmp(t, "denied")) break; }
-  curl_easy_cleanup(c); pthread_mutex_lock(&mu); int was = CX.st; CX.st = CX_OFF; for (int i = 0; i < CX.qn; i++) free(CX.q[i]); CX.qn = 0; if (was == CX_READY && !CX.stop) snprintf(CX.err, sizeof CX.err, "%s", T("The TV went away")); pthread_mutex_unlock(&mu); return NULL; }
+  curl_easy_cleanup(c); pthread_mutex_lock(&mu); int was = CX.st; CX.st = CX_OFF; for (int i = 0; i < CX.qn; i++) free(CX.q[i]); CX.qn = 0; if (was == CX_READY && !CX.stop) { snprintf(CX.err, sizeof CX.err, "%s", T("The TV went away")); cxLost = 1; cxLostAt = now_s(); } pthread_mutex_unlock(&mu); return NULL; }
 /* start talking to the app on a TV (main thread: the token comes from the store) */
-static void cx_start(int i, const Rx *r) { pthread_mutex_lock(&mu); CX.stop = 1; pthread_mutex_unlock(&mu); usleep(150000);
+/* a link to the TV lost on its own (the phone asleep or the app in the background: iOS ends its connections there)
+   is made again, quietly, once the app runs again: the film plays on the TV all along */
+static void cx_start(int i, const Rx *r) { cxLast = *r; cxLastI = i; pthread_mutex_lock(&mu); CX.stop = 1; pthread_mutex_unlock(&mu); usleep(150000);
   pthread_mutex_lock(&mu); CX.stop = 0; CX.st = CX_CONNECTING; CX.pw = -1; CX.codeSet = 0; CX.tokBad = 0; CX.wrong = 0; CX.locked = 0; CX.code[0] = 0; CX.err[0] = 0; CX.ts[0] = 0; CX.title[0] = 0; CX.pos = CX.dur = 0; CX.tvIdx = i; CX.nsub = CX.naud = 0; CX.sub[0] = CX.aud[0] = 0; CX.delay = 0;
   snprintf(CX.ip, sizeof CX.ip, "%s", r->ip); snprintf(CX.id, sizeof CX.id, "%s", r->id); CX.port = r->port; snprintf(CX.name, sizeof CX.name, "%s", i >= 0 && i < ntv && tvs[i].name[0] ? tvs[i].name : r->name[0] ? r->name : r->ip); pthread_mutex_unlock(&mu);
   char k[96]; snprintf(k, sizeof k, "casttok_%s", r->id); snprintf(CX.tok, sizeof CX.tok, "%s", store_get(k, ""));
@@ -353,15 +384,43 @@ static void connect_tv(int i) {
   { char kn[80]; snprintf(kn, sizeof kn, j->kind == K_SAMSUNG ? "samtok_%s" : "lgkey_%s", j->ip); snprintf(j->key, sizeof j->key, "%s", store_get(kn, "")); }
   chosen = i; pthread_t th; if (pthread_create(&th, NULL, flow_thread, j) == 0) pthread_detach(th); else { free(j); flowBusy = 0; } }
 
+/* ---- profiles over the link (core/profsync.c; the TV's half is core/castlink.c on_prof) ----
+   Connected to a TV that says "profiles": the list and every profile's preferences both ways (no answer when a side
+   learns nothing), each profile's dismissals and per-show choices (main's too), each extra profile's library; a play
+   carries who it is for. An extra profile never casts to a TV without profiles: it would record into the account's
+   own library (main's). */
+static int tv_prof(void) { pthread_mutex_lock(&mu); int on = CX.st == CX_READY && CX.tvProf; pthread_mutex_unlock(&mu); return on; }
+static void send_json(cJSON *m) { if (!m) return; char *s = cJSON_PrintUnformatted(m); cJSON_Delete(m); if (s) { cx_send(s); free(s); } }
+/* the phone switched who is watching: a TV that says "profiles" switches too, its own way (the face, the chime), so
+   phone and TV stay one person; only on a switch, never on connecting (connecting never changes the TV by itself) */
+void cast_profile_switched(const char *id) { if (!id || !*id || !tv_prof()) return; cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "t", "pswitch"); cJSON_AddStringToObject(o, "id", id); send_json(o); fprintf(stderr, "[cast] the TV told: who is watching is now %s\n", id); }
+static void prof_all(int list) { if (!tv_prof() || !profiles_on()) return; if (list) send_json(profsync_message());
+  for (int i = 0; i < profiles_count(); i++) { const Profile *p = profiles_at(i); send_json(profsync_set_meta(p->id)); if (strcmp(p->id, PROF_MAIN)) send_json(profsync_plib_meta(p->id)); } }
+static void prof_inbox(void) { char *q[64]; int n; pthread_mutex_lock(&mu); n = pinN; memcpy(q, pinQ, sizeof(char *) * (size_t)n); pinN = 0; pthread_mutex_unlock(&mu);
+  for (int i = 0; i < n; i++) { cJSON *j = cJSON_Parse(q[i]); free(q[i]); if (!j) continue; const char *t = js_str(j, "t", ""), *id = js_str(j, "id", "");
+    if (!strcmp(t, "profiles")) { int rep = 0; int ch = profsync_take(j, &rep); if (ch > 0) { fprintf(stderr, "[cast] profiles from the TV: %d changed\n", ch); whos_person_refresh(); } if (rep) send_json(profsync_message()); }
+    else if (!strcmp(t, "plib") && profsync_lib_ok(id)) send_json(profsync_plib_items(id, cJSON_GetObjectItemCaseSensitive(j, "meta")));
+    else if (!strcmp(t, "plibitems") && profsync_lib_ok(id)) { const cJSON *it = cJSON_GetObjectItemCaseSensitive(j, "items"); int ch = profsync_plib_take(id, it); if (ch > 0) app_refresh_boards(); if (cJSON_GetArraySize(it) >= 50) send_json(profsync_plib_meta(id)); } /* (a full step: the next one asked for) */
+    else if (!strcmp(t, "pset") && profiles_get(id)) send_json(profsync_set_items(id, cJSON_GetObjectItemCaseSensitive(j, "meta")));
+    else if (!strcmp(t, "psetitems") && profiles_get(id)) { const cJSON *it = cJSON_GetObjectItemCaseSensitive(j, "items"); int ch = profsync_set_take(id, it); if (ch > 0) app_refresh_boards(); if (cJSON_GetArraySize(it) >= 200) send_json(profsync_set_meta(id)); }
+    cJSON_Delete(j); } }
+static void prof_tick(void) { static unsigned seen; static double at; if (!tv_prof()) { seen = profsync_serial(); return; } /* (connecting: prof_all sends it all) */
+  if (profsync_serial() != seen) { seen = profsync_serial(); at = now_s() + 2; } if (at > 0 && now_s() > at) { at = 0; prof_all(1); } } /* (a change here, 2 s of quiet: told) */
+/* a play for the TV: who it is for added; NULL: refused (an extra profile and a TV without profiles) */
+static char *with_profile(char *js) { if (!js || !profiles_on()) return js;
+  if (!tv_prof()) { if (profiles_is_main()) return js; free(js); toast(T("Update the app on the TV"), 2600, NULL); fprintf(stderr, "[cast] not sent: an extra profile, and the TV has no profiles\n"); return NULL; }
+  cJSON *o = cJSON_Parse(js); free(js); if (!o) return NULL; cJSON_AddStringToObject(o, "profile", profiles_active()); char *s = cJSON_PrintUnformatted(o); cJSON_Delete(o); return s; }
+
 /* ---- playing on the TV ---- */
-static char *pendingPlay; /* a stream chosen before the TV was connected: sent once it is */
-static char castType[16], castId[96], castVid[96]; /* what was last sent to the TV (its artwork on the remote) */
+static char *pendingPlay; /* a stream chosen before the TV was connected: sent once it is */ static void lf_end(const char *why);
+static char castType[16], castId[SB_ID], castVid[SB_VID]; /* what was last sent to the TV (its artwork on the remote) */
 static void play_json(const Stream *s, const char *type, const char *id, const char *vid, double startSec, char **out) {
   const cJSON *mt = sb_meta_cached(type, id); int se = 0, ep = 0; const char *c = vid ? strchr(vid, ':') : NULL; if (c) sscanf(c, ":%d:%d", &se, &ep);
-  char title[300]; if (se || ep) snprintf(title, sizeof title, "%s  S%d E%d", js_str(mt, "name", ""), se, ep); else snprintf(title, sizeof title, "%s", js_str(mt, "name", ""));
+  extern const Dl *ph_dl_find(const char *id, const char *vid); const char *nm = js_str(mt, "name", ""); const Dl *dl = *nm ? NULL : ph_dl_find(id, vid && *vid ? vid : id); if (dl) nm = dl->name; /* (a download, its title's details not here: its own name and pictures) */
+  char title[300]; if (se || ep) snprintf(title, sizeof title, "%s  S%d E%d", nm, se, ep); else snprintf(title, sizeof title, "%s", nm);
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "t", "play"); cJSON_AddStringToObject(o, "url", s->url); cJSON_AddStringToObject(o, "title", title); cJSON_AddNumberToObject(o, "pos", startSec > 0 ? startSec : 0);
   cJSON_AddItemToObject(o, "subs", cJSON_CreateArray());
-  cJSON *m = cJSON_AddObjectToObject(o, "meta"); cJSON_AddStringToObject(m, "type", !strcmp(type, "series") ? "series" : live_type(type) ? type : "movie"); cJSON_AddStringToObject(m, "id", id); { const char *k3[3] = { "poster", "background", "logo" }; for (int q = 0; q < 3; q++) { const char *u = js_str(mt, k3[q], ""); if (*u) cJSON_AddStringToObject(m, k3[q], u); } } /* (its artwork: the TV shows it while it loads) */ if (se || ep) { cJSON_AddNumberToObject(m, "season", se); cJSON_AddNumberToObject(m, "episode", ep); }
+  cJSON *m = cJSON_AddObjectToObject(o, "meta"); cJSON_AddStringToObject(m, "type", !strcmp(type, "series") ? "series" : live_type(type) ? type : "movie"); cJSON_AddStringToObject(m, "id", id); { const char *k3[3] = { "poster", "background", "logo" }; for (int q = 0; q < 3; q++) { const char *u = js_str(mt, k3[q], ""); if (!*u && dl && q < 2) u = q ? dl->bg : dl->poster; if (!strncmp(u, "http", 4)) cJSON_AddStringToObject(m, k3[q], u); } } /* (its artwork: the TV shows it while it loads) */ if (se || ep) { cJSON_AddNumberToObject(m, "season", se); cJSON_AddNumberToObject(m, "episode", ep); } /* (an episode: which one, as playbest says it; without it the TV took the show alone) */
   *out = cJSON_PrintUnformatted(o); cJSON_Delete(o); }
 static void rm_open(void);
 /* a channel started on the phone while casting: handed to the TV as a channel (it finds its stream, its channel player) */
@@ -369,15 +428,56 @@ static void rm_open(void);
 static void cast_live(const Item *it) {
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "t", "play"); cJSON_AddStringToObject(o, "url", ""); cJSON_AddStringToObject(o, "title", it->name); cJSON_AddNumberToObject(o, "pos", 0); cJSON_AddItemToObject(o, "subs", cJSON_CreateArray());
   cJSON *m = cJSON_AddObjectToObject(o, "meta"); cJSON_AddStringToObject(m, "type", it->type[0] ? it->type : "tv"); cJSON_AddStringToObject(m, "id", it->id); if (it->poster[0]) cJSON_AddStringToObject(m, "poster", it->poster); if (it->logo[0]) cJSON_AddStringToObject(m, "logo", it->logo);
-  char *js = cJSON_PrintUnformatted(o); cJSON_Delete(o); if (!js) return;
+  char *js = cJSON_PrintUnformatted(o); cJSON_Delete(o); if (!js) return; if (cast_connected()) lf_end("a channel sent");
   snprintf(castType, sizeof castType, "%s", it->type[0] ? it->type : "tv"); snprintf(castId, sizeof castId, "%s", it->id); snprintf(castVid, sizeof castVid, "%s", it->id);
-  if (cast_connected()) { cx_send(js); free(js); pthread_mutex_lock(&mu); snprintf(CX.ts, sizeof CX.ts, "loading"); snprintf(CX.title, sizeof CX.title, "%s", it->name); pthread_mutex_unlock(&mu); rm_open(); } else free(js); }
+  if (cast_connected()) { js = with_profile(js); if (!js) return; cx_send(js); free(js); pthread_mutex_lock(&mu); snprintf(CX.ts, sizeof CX.ts, "loading"); snprintf(CX.title, sizeof CX.title, "%s", it->name); pthread_mutex_unlock(&mu); rm_open(); } else free(js); }
+/* where the library left it (from the start when nearly done or another episode) */
+static double lib_start(const char *id, const char *vid) { const cJSON *st = js_obj(lib_get(id), "state"); double to = js_num(st, "timeOffset", 0) / 1000.0, d = js_num(st, "duration", 0) / 1000.0; const char *v = js_str(st, "video_id", "");
+  return (to >= 30 && !(d > 0 && to > d * 0.96) && (!*v || !vid || !strcmp(v, vid))) ? to : 0; }
+/* ---- a download played on the TV: the TV fetches the file from the phone (phone/lanfile.c, on the Wi-Fi, behind a
+   random token) for as long as it plays there. Stopped or ended on the TV, another title sent, or the TV no longer
+   reading it, the phone stops serving it. While it serves, the TV's notification stays (iOS: the app kept going out of
+   sight, ios_bg.m's "a TV"; Android: CastService, its Wi-Fi and wake locks), the link to the TV lost or not ---- */
+static struct { int on, armed, tries, pvK; char type[16], id[SB_ID], vid[SB_VID], lang[10][16]; double sentAt, idleAt, checkAt, tickAt, pos; } LF; /* pvK: the file that is its seek previews (0 none) */
+static struct { int on; char path[600], type[16], id[SB_ID], vid[SB_VID]; double pos; } LFP; /* chosen before a TV was connected: sent once one is */
+static void lf_end(const char *why) { if (!LF.on && !lanfile_on()) return; LF.on = 0; lanfile_stop(); fprintf(stderr, "[cast] the download is no longer served to the TV (%s)\n", why); }
+static int lf_send(double startSec) { char url[700]; if (!lanfile_url(0, url, sizeof url)) return 0; Stream s; memset(&s, 0, sizeof s); snprintf(s.url, sizeof s.url, "%s", url);
+  char *js = NULL; play_json(&s, LF.type, LF.id, LF.vid, startSec, &js); cJSON *o = js ? cJSON_Parse(js) : NULL; free(js); if (!o) return 0;
+  { char pu[700]; if (LF.pvK > 0 && lanfile_url(LF.pvK, pu, sizeof pu)) cJSON_AddStringToObject(o, "pv", pu); } /* (its seek previews, made on the phone: the TV takes them, never reading the film over the Wi-Fi to make its own) */
+  cJSON *sa = cJSON_CreateArray(); for (int k = 1; k < lanfile_count(); k++) { char su[700]; if (k == LF.pvK || !lanfile_url(k, su, sizeof su)) continue; cJSON *e = cJSON_CreateObject(); cJSON_AddStringToObject(e, "url", su); cJSON_AddStringToObject(e, "lang", LF.lang[k]); cJSON_AddItemToArray(sa, e); } cJSON_ReplaceItemInObject(o, "subs", sa); /* (its subtitle files, served the same way) */
+  js = with_profile(cJSON_PrintUnformatted(o)); cJSON_Delete(o); if (!js) return 0; cx_send(js); free(js);
+  pthread_mutex_lock(&mu); snprintf(CX.ts, sizeof CX.ts, "loading"); pthread_mutex_unlock(&mu); LF.sentAt = now_s(); LF.idleAt = 0; return 1; }
+/* 1 sent (or waiting for a TV); 0 not (said why: the TV on another network) */
+static int cast_file(const char *path, const char *type, const char *id, const char *vid, double startSec, const char *const *subs, const char *const *langs, int nsub) {
+  struct stat sb; if (stat(path, &sb) || sb.st_size <= 0) { fprintf(stderr, "[cast] the download's file is gone: %s\n", path); return 0; } if (startSec < 0) startSec = lib_start(id, vid);
+  if (!cast_connected()) { LFP.on = 1; snprintf(LFP.path, sizeof LFP.path, "%s", path); snprintf(LFP.type, sizeof LFP.type, "%s", type); snprintf(LFP.id, sizeof LFP.id, "%s", id); snprintf(LFP.vid, sizeof LFP.vid, "%s", vid ? vid : id); LFP.pos = startSec; free(pendingPlay); pendingPlay = NULL; cast_open(); return 1; }
+  char tv[48], ip[48]; pthread_mutex_lock(&mu); snprintf(tv, sizeof tv, "%s", CX.ip); pthread_mutex_unlock(&mu);
+  if (!lanfile_lan_ip(tv, ip, sizeof ip)) { fprintf(stderr, "[cast] this phone has no address on the TV's network (%s): the download not sent\n", tv); toast(T("The TV must be on the same Wi-Fi"), 2800, NULL); return 0; } /* (never a link the TV could not open) */
+  lf_end("another download"); char url[700]; if (!lanfile_start(ip, path, url, sizeof url)) { toast(T("Could not connect to the TV"), 2400, NULL); return 0; }
+  memset(&LF, 0, sizeof LF); for (int k = 0; k < nsub && k < 8; k++) { char su[700]; if (subs[k] && lanfile_add(subs[k], su, sizeof su)) snprintf(LF.lang[lanfile_count() - 1], 16, "%s", langs && langs[k] ? langs[k] : ""); }
+  snprintf(LF.type, sizeof LF.type, "%s", type); snprintf(LF.id, sizeof LF.id, "%s", id); snprintf(LF.vid, sizeof LF.vid, "%s", vid ? vid : id); LF.pos = startSec;
+  { char key[200], spf[1200], pu[700]; snprintf(key, sizeof key, "%s|%s", LF.id, LF.vid); if (sp_cache_find(key, spf, sizeof spf) && lanfile_add(spf, pu, sizeof pu)) { LF.pvK = lanfile_count() - 1; fprintf(stderr, "[cast] its seek previews go with it\n"); } } /* (made when it was downloaded) */
+  if (!lf_send(startSec)) { lanfile_stop(); return 0; } LF.on = 1; snprintf(castType, sizeof castType, "%s", type); snprintf(castId, sizeof castId, "%s", id); snprintf(castVid, sizeof castVid, "%s", LF.vid);
+  fprintf(stderr, "[cast] a download sent to the TV, served from this phone on %s (from %.0f s)\n", ip, startSec); rm_open(); return 1; }
+/* each frame: what the TV says decides how long it is served; a socket the system took back is made again (the TV told
+   its new address when it changed); an error on the TV after it played (the phone was asleep a moment): sent again
+   where it was, twice at most */
+static void lf_tick(void) { if (!LF.on) return; if (!lanfile_on()) { LF.on = 0; return; } if (now_s() - LF.tickAt < 1) return; LF.tickAt = now_s();
+  pthread_mutex_lock(&mu); int st = CX.st; char ts[16], pid[SB_ID], tv[48]; snprintf(ts, sizeof ts, "%s", CX.ts); snprintf(pid, sizeof pid, "%s", CX.pid); snprintf(tv, sizeof tv, "%s", CX.ip); double pos = CX.pos; pthread_mutex_unlock(&mu);
+  if (st == CX_READY) { int on = !strcmp(ts, "playing") || !strcmp(ts, "paused"), act = on || !strcmp(ts, "loading"); if (on) LF.armed = 1; if (act) { LF.idleAt = 0; if (on && pos > 1) LF.pos = pos; }
+    if (LF.armed && pid[0] && strcmp(pid, LF.id)) { lf_end("the TV plays another title"); return; }
+    if (LF.armed && !strcmp(ts, "playing") && lanfile_idle() > 300) { lf_end("the TV no longer reads it"); return; } /* (it went on to something of its own) */
+    if (!act) { if (!LF.idleAt) LF.idleAt = now_s(); double q = now_s() - LF.idleAt; int err = !strcmp(ts, "error");
+      if (err && LF.armed && LF.tries < 2 && q > 1.5) { LF.tries++; fprintf(stderr, "[cast] the TV stopped on an error while the phone served it: sent again from %.0f s (try %d)\n", LF.pos, LF.tries); lf_send(LF.pos); return; }
+      if (LF.armed || err ? q > 6 : now_s() - LF.sentAt > 90) { lf_end(LF.armed ? "ended or stopped on the TV" : "the TV did not start it"); return; } } }
+  else if (lanfile_idle() > 180) { lf_end("not connected, and the TV no longer reads it"); return; } /* (the link lost or let go: the film plays on while the TV reads) */
+  if (now_s() - LF.checkAt > 4) { LF.checkAt = now_s(); char ip[48]; if (lanfile_lan_ip(tv, ip, sizeof ip) && lanfile_check(ip) == 2 && st == CX_READY) { fprintf(stderr, "[cast] the phone's address for the TV changed: sent again from %.0f s\n", LF.pos); lf_send(LF.pos); } } }
 int cast_play(const Stream *s, const char *type, const char *id, const char *vid, double startSec) {
-  if (startSec < 0) { const cJSON *st = js_obj(lib_get(id), "state"); double to = js_num(st, "timeOffset", 0) / 1000.0, d = js_num(st, "duration", 0) / 1000.0; const char *v = js_str(st, "video_id", "");
-    startSec = (to >= 30 && !(d > 0 && to > d * 0.96) && (!*v || !strcmp(v, vid))) ? to : 0; }
+  if (!strncmp(s->url, "file://", 7)) return cast_file(s->url + 7, type, id, vid, startSec, NULL, NULL, 0); /* (a download: served from the phone) */
+  if (startSec < 0) startSec = lib_start(id, vid);
   char *js = NULL; play_json(s, type, id, vid, startSec, &js); if (!js) return 0; snprintf(castType, sizeof castType, "%s", type); snprintf(castId, sizeof castId, "%s", id); snprintf(castVid, sizeof castVid, "%s", vid ? vid : id);
-  if (cast_connected()) { cx_send(js); free(js); pthread_mutex_lock(&mu); CX.ts[0] = 0; snprintf(CX.ts, sizeof CX.ts, "loading"); pthread_mutex_unlock(&mu); rm_open(); return 1; }
-  free(pendingPlay); pendingPlay = js; cast_open(); return 1; }
+  if (cast_connected()) { js = with_profile(js); if (!js) return 0; lf_end("another stream sent"); cx_send(js); free(js); pthread_mutex_lock(&mu); CX.ts[0] = 0; snprintf(CX.ts, sizeof CX.ts, "loading"); pthread_mutex_unlock(&mu); rm_open(); return 1; }
+  free(pendingPlay); pendingPlay = js; LFP.on = 0; cast_open(); return 1; }
 int cast_connected(void) { pthread_mutex_lock(&mu); int on = CX.st == CX_READY; pthread_mutex_unlock(&mu); return on; }
 const char *cast_tv_name(void) { static char n[96]; pthread_mutex_lock(&mu); snprintf(n, sizeof n, "%s", CX.name); pthread_mutex_unlock(&mu); return n; }
 /* the cast button: 0 no TV seen (dim), 1 a TV seen or remembered, 2 connecting (it pulses), 3 connected (it glows) */
@@ -394,7 +494,7 @@ static char *follow_json(int which) { cJSON *o = cJSON_CreateObject();
   else { cJSON_AddStringToObject(o, "t", "settings"); cJSON *p = cJSON_AddObjectToObject(o, "prefs"); for (size_t i = 0; i < sizeof PREFS / sizeof *PREFS; i++) { const char *v = store_get(PREFS[i], NULL); if (v) cJSON_AddStringToObject(p, PREFS[i], v); } }
   char *s = cJSON_PrintUnformatted(o); cJSON_Delete(o); return s; }
 static void follow_tick(int justReady) { static unsigned lastA, lastS; static double at; if (!cast_connected()) { lastA = lastS = 0; return; } if (!justReady && now_s() - at < 2) return; at = now_s();
-  for (int w = 0; w < 2; w++) { char *s = follow_json(w); if (!s) continue; unsigned h = 2166136261u; for (const char *c = s; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u; unsigned *last = w ? &lastS : &lastA; if (h != *last) { *last = h; cx_send(s); } free(s); } }
+  for (int w = 0; w < 2; w++) { if (w == 1 && profiles_on() && !profiles_is_main()) continue; /* (another profile in use here: its preferences are not the TV's main's; they travel in its own bundle) */ char *s = follow_json(w); if (!s) continue; unsigned h = 2166136261u; for (const char *c = s; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u; unsigned *last = w ? &lastS : &lastA; if (h != *last) { *last = h; cx_send(s); } free(s); } }
 /* best stream on: found by the TV itself, for what it can play (its codecs, HDR, its addons as it has them); a TV that
    cannot yet: chosen on the phone and sent (its remote shows it being found either way) */
 static unsigned cbTok;
@@ -402,20 +502,42 @@ static void cb_done(const Stream *st, const BestRate *r, void *ud) { (void)r; if
   if (!st) { pthread_mutex_lock(&mu); snprintf(CX.ts, sizeof CX.ts, "error"); pthread_mutex_unlock(&mu); toast(T("No stream suits this title. Pick one from the list"), 2600, NULL); return; }
   Stream s2 = *st; cast_play(&s2, castType, castId, castVid, -1); }
 static void cb_status(const char *t, void *ud) { (void)t; (void)ud; }
-void cast_choose_best(const char *type, const char *id, const char *vid) {
+static double cbAt = -1; /* the player's cast: where the film is now (the TV starts there); -1: where the library left it */
+void cast_choose_best(const char *type, const char *id, const char *vid) { double atNow = cbAt; cbAt = -1; lf_end("another title chosen");
   snprintf(castType, sizeof castType, "%s", type); snprintf(castId, sizeof castId, "%s", id); snprintf(castVid, sizeof castVid, "%s", vid ? vid : id);
   pthread_mutex_lock(&mu); snprintf(CX.ts, sizeof CX.ts, "choosing"); CX.title[0] = 0; CX.pos = CX.dur = 0; pthread_mutex_unlock(&mu);
   pthread_mutex_lock(&mu); int tvBest = CX.st == CX_READY && CX.tvBest; pthread_mutex_unlock(&mu);
   if (tvBest) { const cJSON *mt = sb_meta_cached(type, id); int se = 0, ep = 0; const char *c = strchr(castVid, ':'); if (c) sscanf(c, ":%d:%d", &se, &ep);
-    const cJSON *st = js_obj(lib_get(id), "state"); double to = js_num(st, "timeOffset", 0) / 1000.0, d = js_num(st, "duration", 0) / 1000.0; const char *v = js_str(st, "video_id", ""); double at = (to >= 30 && !(d > 0 && to > d * 0.96) && (!*v || !strcmp(v, castVid))) ? to : 0;
+    const cJSON *st = js_obj(lib_get(id), "state"); double to = js_num(st, "timeOffset", 0) / 1000.0, d = js_num(st, "duration", 0) / 1000.0; const char *v = js_str(st, "video_id", ""); double at = atNow >= 0 ? atNow : (to >= 30 && !(d > 0 && to > d * 0.96) && (!*v || !strcmp(v, castVid))) ? to : 0;
     char title[300]; if (se || ep) snprintf(title, sizeof title, "%s  S%d E%d", js_str(mt, "name", ""), se, ep); else snprintf(title, sizeof title, "%s", js_str(mt, "name", ""));
     cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "t", "playbest"); cJSON_AddStringToObject(o, "title", title); cJSON_AddNumberToObject(o, "pos", at);
     cJSON *m = cJSON_AddObjectToObject(o, "meta"); cJSON_AddStringToObject(m, "type", !strcmp(type, "series") ? "series" : "movie"); cJSON_AddStringToObject(m, "id", id); cJSON_AddStringToObject(m, "vid", castVid);
     { const char *k3[3] = { "poster", "background", "logo" }; for (int q = 0; q < 3; q++) { const char *u = js_str(mt, k3[q], ""); if (*u) cJSON_AddStringToObject(m, k3[q], u); } } if (se || ep) { cJSON_AddNumberToObject(m, "season", se); cJSON_AddNumberToObject(m, "episode", ep); }
-    char *js = cJSON_PrintUnformatted(o); cJSON_Delete(o); if (js) { cx_send(js); free(js); } rm_open(); return; }
+    char *js = with_profile(cJSON_PrintUnformatted(o)); cJSON_Delete(o); if (!js) { pthread_mutex_lock(&mu); CX.ts[0] = 0; pthread_mutex_unlock(&mu); return; } cx_send(js); free(js); rm_open(); return; }
   int dur = strcmp(type, "series") ? 100 : 45; best_choose(type, castVid, dur, cb_status, cb_done, (void *)(uintptr_t)++cbTok); rm_open(); }
+/* the player's cast button: the TV finds its own stream for it (as from Home: a torrent, a stream behind headers or the
+   phone's own address it could not open from a bare link) and starts where the phone is; a TV that cannot: the stream sent */
+int cast_from_player(const Stream *s, const char *type, const char *id, const char *vid, double pos) {
+  pthread_mutex_lock(&mu); int tvBest = CX.st == CX_READY && CX.tvBest; pthread_mutex_unlock(&mu);
+  if (!strncmp(s->url, "file://", 7)) { fprintf(stderr, "[cast] from the player at %.0f s: the download, served from this phone\n", pos); return cast_file(s->url + 7, type, id, vid, pos > 0 ? pos : 0, NULL, NULL, 0) ? 1 : -1; } /* (-1: not sent, said why: the player stays) */
+  fprintf(stderr, "[cast] from the player at %.0f s (%s)\n", pos, tvBest ? "the TV finds the stream" : "its stream sent");
+  if (tvBest && !live_type(type)) { cbAt = pos > 0 ? pos : 0; cast_choose_best(type, id, vid); return 1; }
+  if (!strncmp(s->url, "file:", 5) || !strncmp(s->url, "http://127.0.0.1", 16)) return 0; /* (the phone's own address: nothing the TV could open) */
+  return cast_play(s, type, id, vid, pos); }
 
 void cast_pump(void) {
+  prof_inbox(); prof_tick(); lf_tick();
+#ifdef SB_MAC
+  { static int cf; const char *e = getenv("SB_CASTFILE"); if (e && !cf) { cf = 1; /* tests/lanfile/e2e.sh: "ip|port|file|type|id|vid|pos", a download cast to its stand-in TV once connected */
+      char f[7][600]; memset(f, 0, sizeof f); const char *p = e; for (int k = 0; k < 7 && p; k++) { const char *q = strchr(p, '|'); snprintf(f[k], sizeof f[k], "%.*s", q ? (int)(q - p) : (int)strlen(p), p); p = q ? q + 1 : NULL; }
+      LFP.on = 1; snprintf(LFP.path, sizeof LFP.path, "%s", f[2]); snprintf(LFP.type, sizeof LFP.type, "%s", f[3]); snprintf(LFP.id, sizeof LFP.id, "%s", f[4]); snprintf(LFP.vid, sizeof LFP.vid, "%s", f[5]); LFP.pos = atof(f[6]);
+      Rx r; memset(&r, 0, sizeof r); snprintf(r.ip, sizeof r.ip, "%s", f[0]); snprintf(r.id, sizeof r.id, "e2e-test-tv"); r.port = atoi(f[1]); fprintf(stderr, "[cast] test: %s to %s:%d once connected\n", f[2], r.ip, r.port); cx_start(-1, &r); } }
+#endif
+  if (cxLost && cxTries < 5 && now_s() - cxLostAt > 1.0) { pthread_mutex_lock(&mu); int off = CX.st == CX_OFF && !CX.stop; pthread_mutex_unlock(&mu);
+    if (off) { cxTries++; cxLostAt = now_s(); fprintf(stderr, "[cast] the link to the TV was lost: connecting again (try %d)\n", cxTries); cx_start(cxLastI, &cxLast); } else if (CX.stop) cxLost = 0; }
+#ifdef SB_MAC
+  { static int late; static double t0; if (!t0) t0 = now_s(); if (!late && getenv("SB_REMOTE_LATE") && getenv("SB_REMOTE_DEMO") && now_s() - t0 > 8) { late = 1; pthread_mutex_lock(&mu); CX.st = CX_READY; pthread_mutex_unlock(&mu); } }
+#endif
   { char e[200] = ""; pthread_mutex_lock(&mu); if (chErr[0]) { snprintf(e, sizeof e, "%s", chErr); chErr[0] = 0; } pthread_mutex_unlock(&mu); if (e[0]) toast(e, 2800, LIVE_TOAST); }
   { static unsigned seen; pthread_mutex_lock(&mu); if (CX.pgen != seen) { seen = CX.pgen; snprintf(castType, sizeof castType, "%s", CX.ptype); snprintf(castId, sizeof castId, "%s", CX.pid); snprintf(castVid, sizeof castVid, "%s", CX.pvid[0] ? CX.pvid : CX.pid); } pthread_mutex_unlock(&mu); } /* (what the TV plays now: the remote's picture and the notification follow it) */
   static int lastSt = -1; static double scannedAt;
@@ -439,13 +561,22 @@ void cast_pump(void) {
       if (k >= 1 && k <= 7) fprintf(stderr, "[cast] from the notification or lock screen: %d\n", k); /* (which press sent it: a pause no one asked for shows where it came from) */ if (k == 1) play_want(!pl); else if (k == 5) play_want(1); else if (k == 6) play_want(0); else if (k == 4) cmd("{\"t\":\"stop\"}");
       else if (k == 2 || k == 3) rm_jump(k == 2 ? -10 : 10, 0); else if (k == 7) { char m2[80]; snprintf(m2, sizeof m2, "{\"t\":\"seek\",\"pos\":%.1f}", v); cmd(m2); } }
     static double nAt; static int nOn; pthread_mutex_lock(&mu); char ts2[16], ti2[200], nm2[96]; snprintf(ts2, sizeof ts2, "%s", CX.ts); snprintf(ti2, sizeof ti2, "%s", CX.title); snprintf(nm2, sizeof nm2, "%s", CX.name); double ps = CX.pos, du = CX.dur; pthread_mutex_unlock(&mu);
-    int act = !strcmp(ts2, "playing") || !strcmp(ts2, "paused") || !strcmp(ts2, "loading") || !strcmp(ts2, "choosing"), show = st == CX_READY && act; /* only while something plays on the TV (what plays, its controls); connected with nothing playing: no notification */
+    int act = !strcmp(ts2, "playing") || !strcmp(ts2, "paused") || !strcmp(ts2, "loading") || !strcmp(ts2, "choosing"), show = (st == CX_READY && act) || (LF.on && nOn); /* (a download served to the TV: kept, the link lost or not) */ /* only while something plays on the TV (what plays, its controls); connected with nothing playing: no notification */
     if (show && (now_s() - nAt > 1 || !nOn || notifyNow)) { notifyNow = 0; nAt = now_s(); nOn = 1; const cJSON *mt = act && castId[0] ? sb_meta_cached(castType, castId) : NULL; const char *art = js_str(mt, "background", js_str(mt, "poster", ""));
       if (act) pplat_cast_notify(ti2[0] ? ti2 : js_str(mt, "name", nm2), nm2, art, !strcmp(ts2, "playing"), ps, du); else pplat_cast_notify(nm2, "", "", 0, 0, 0); }
-    else if (!show && nOn) { nOn = 0; pplat_cast_notify(NULL, NULL, NULL, 0, 0, 0); } }
+    else if (!show && nOn) { nOn = 0; pplat_cast_notify(NULL, NULL, NULL, 0, 0, 0); }
+    /* the link to the TV kept for as long as it is open, not only while a film plays (the film over or the player
+       left, the phone out of sight let go a few seconds later and the TV said the phone had gone); 20 min with
+       nothing playing: let go (connected again quietly when the app is back) */
+    { extern void pplat_cast_link(int on); static int kOn; static double idleAt; int linked = st == CX_READY;
+      if (!linked || act) idleAt = 0; else if (!idleAt) idleAt = now_s();
+      int want = linked && (act || now_s() - idleAt < 20 * 60);
+      if (want != kOn) { kOn = want; pplat_cast_link(want); fprintf(stderr, "[cast] the link kept out of sight: %s\n", want ? "on" : linked ? "off (20 min with nothing playing)" : "off"); } } }
   if (st != lastSt) {
     if (st == CX_READY) { pthread_mutex_lock(&mu); Tv keep; int ok = ti >= 0 && ti < ntv; if (ok) keep = tvs[ti]; pthread_mutex_unlock(&mu); if (ok) { snprintf(keep.name, sizeof keep.name, "%s", name); remember(&keep); }
-      if (pendingPlay) { cx_send(pendingPlay); free(pendingPlay); pendingPlay = NULL; { extern int player_open(void); extern void player_back(void); if (player_open()) player_back(); } /* (sent from the player: it gives way to the TV) */ pthread_mutex_lock(&mu); snprintf(CX.ts, sizeof CX.ts, "loading"); pthread_mutex_unlock(&mu); if (shOpen) { shCloseAt = now_s() + 0.6; } rm_open(); }
+      prof_all(1); /* (connected: who is who, both ways) */
+      if (LFP.on && !pendingPlay) { LFP.on = 0; { extern int player_open(void); extern void player_back(void); if (player_open()) player_back(); } if (shOpen) shCloseAt = now_s() + 0.6; cast_file(LFP.path, LFP.type, LFP.id, LFP.vid, LFP.pos, NULL, NULL, 0); } else /* (a download chosen before: served now) */
+      if (pendingPlay) { pendingPlay = with_profile(pendingPlay); } if (pendingPlay) { cx_send(pendingPlay); free(pendingPlay); pendingPlay = NULL; { extern int player_open(void); extern void player_back(void); if (player_open()) player_back(); } /* (sent from the player: it gives way to the TV) */ pthread_mutex_lock(&mu); snprintf(CX.ts, sizeof CX.ts, "loading"); pthread_mutex_unlock(&mu); if (shOpen) { shCloseAt = now_s() + 0.6; } rm_open(); }
       else if (shOpen) shCloseAt = now_s() + 0.9; pplat_haptic_k(HK_POP, 0.8f); }
     lastSt = st; }
 }
@@ -454,8 +585,7 @@ void cast_pump(void) {
 static int rmMorph; /* the remote pulled down while a title plays: it shrinks toward the mini player with the finger (its own glass drawn there) */
 static float gsW = -1, gsX = 12, gsPW; /* the panel's width when it hugs what is on it (the remote sideways), else the whole sheet; where it was drawn */
 static float glass_sheet(float h, float a) { float y = sheet_panel_bare(h, a), m = 12, ch = h - INS_B + 10, pw = gsW > 0 ? fminf(gsW, SB_W - 2 * m) : SB_W - 2 * m, px = (SB_W - pw) / 2; gsX = px; gsPW = pw; if (rmMorph) return y;
-  extern void ph_glass_grab_liquid(void); extern void ph_liquid_bubble(float x, float y, float w, float h, float r, float press); ph_glass_grab_liquid();
-  ph_liquid_bubble(px, y, pw, ch, 46, 0); gfx_rrect(px, y, pw, ch, 46, RGBA(14, 12, 20, 165)); gfx_ring(px, y, pw, ch, 46, 1, WHITE_A(30));
+  extern void ph_liquid_sheet(float x, float y, float w, float h, float r, int moving); ph_liquid_sheet(px, y, pw, ch, 46, a < 0.999f); gfx_rrect(px, y, pw, ch, 46, RGBA(14, 12, 20, 165)); gfx_ring(px, y, pw, ch, 46, 1, WHITE_A(30));
   gfx_rrect(SB_W / 2 - 34, y + 14, 68, 6, 3, WHITE_A(70)); return y; }
 /* ---- the sheet: the TVs (cards in the app's own look, each line crossfading as it changes); pairing: the code ---- */
 static void tv_act(int i, int b) { (void)b; pthread_mutex_lock(&mu); int st = i < ntv ? tvs[i].state : 0; pthread_mutex_unlock(&mu);
@@ -463,7 +593,7 @@ static void tv_act(int i, int b) { (void)b; pthread_mutex_lock(&mu); int st = i 
   if (st == S_ON) { rm_open(); return; }
   pplat_haptic_k(HK_TICK, 0.6f); connect_tv(i); }
 static void again_act(int a, int b) { (void)a; (void)b; pplat_haptic_k(HK_TICK, 0.5f); scan(); }
-static void off_act(int a, int b) { (void)a; (void)b; pthread_mutex_lock(&mu); CX.stop = 1; CX.st = CX_OFF; int ti = CX.tvIdx; if (ti >= 0 && ti < ntv) { tvs[ti].state = S_IDLE; tvs[ti].stAt = now_s(); } pthread_mutex_unlock(&mu); chosen = -1; pplat_haptic_k(HK_TICK, 0.5f); if (rmOpen) ph_sheet_close(); }
+static void off_act(int a, int b) { (void)a; (void)b; cxLost = 0; pthread_mutex_lock(&mu); CX.stop = 1; CX.st = CX_OFF; int ti = CX.tvIdx; if (ti >= 0 && ti < ntv) { tvs[ti].state = S_IDLE; tvs[ti].stAt = now_s(); } pthread_mutex_unlock(&mu); chosen = -1; pplat_haptic_k(HK_TICK, 0.5f); if (rmOpen) ph_sheet_close(); }
 /* one number pad: the TV's code (4 digits, sent at once), an LG TV's PIN (sent with OK), a TV's address (digits and dots) */
 enum { PAD_CODE = 0, PAD_PIN, PAD_IP, PAD_HEX }; static int padIp; static char ipBuf[20];
 static int pad_mode(void) { pthread_mutex_lock(&mu); int pairing = CX.st == CX_PAIR; pthread_mutex_unlock(&mu); return pairing ? PAD_CODE : atvCodeWait ? PAD_HEX : ssapPinWait ? PAD_PIN : padIp ? PAD_IP : -1; }
@@ -555,7 +685,7 @@ static void sh_draw(float a) {
     text_draw(al, SB_W / 2, ay + ah / 2 - text_line_height(F_SMALL - 1) / 2.0f, F_SMALL - 1, 600, WHITE_A(pr ? 240 : 140), 0, 0, ALIGN_CENTER); if (md < 0) hit_act(ax, ay, aw, ah, ip_open, 0, 0); }
   gfx_opacity_pop(); gfx_opacity_pop();
 }
-static void sh_gone(void) { shOpen = 0; shCloseAt = 0; padIp = 0; atvCodeWait = 0; /* (an Android TV pairing: given up) */ pthread_mutex_lock(&mu); int pairing = CX.st == CX_PAIR; pthread_mutex_unlock(&mu); if (pairing) { pthread_mutex_lock(&mu); CX.stop = 1; pthread_mutex_unlock(&mu); } if (!cast_connected()) { free(pendingPlay); pendingPlay = NULL; } }
+static void sh_gone(void) { shOpen = 0; shCloseAt = 0; padIp = 0; atvCodeWait = 0; /* (an Android TV pairing: given up) */ pthread_mutex_lock(&mu); int pairing = CX.st == CX_PAIR; pthread_mutex_unlock(&mu); if (pairing) { pthread_mutex_lock(&mu); CX.stop = 1; pthread_mutex_unlock(&mu); } if (!cast_connected()) { free(pendingPlay); pendingPlay = NULL; LFP.on = 0; } }
 static const PhSheet castSheet = { sh_draw, NULL, sh_gone };
 
 /* ---- the remote: what plays on the TV, its bar (a tap or a drag seeks), play/pause, 10 s back and on, stop, and
@@ -877,7 +1007,7 @@ static void fly_draw(float x, float y, float h) { if (!FLY.on) return; float k =
 /* the panel and its picture e of the way (0..1) from where the remote let them go to the mini player's place */
 static void morph_draw(float e, float x, float y, float h) { morph_panel(e, x, y, h); morph_art(e, x, y, h); }
 static void morph_panel(float e, float x, float y, float h) { float pa = rmMorph ? 1 : e < 0.7f ? 1 : 1 - (e - 0.7f) / 0.3f, /* (held all the way while pulled, never the picture alone over the page; going in, it hands over to the mini player as that one comes up: the same shape, the same place) */ px = FLY.sx + (x - FLY.sx) * e, py = FLY.sy + (y - FLY.sy) * e, pw = FLY.sw + (flyTw - FLY.sw) * e, ph = FLY.sh + (h - FLY.sh) * e, pr = 46 + (34 - 46) * e; /* the panel: the remote's own glass, from its place and size to the mini player's, handing over to the mini player's at the end */
-  extern void ph_glass_grab_liquid(void); extern void ph_liquid_bubble(float x, float y, float w, float h, float r, float press); gfx_opacity_push(pa); ph_glass_grab_liquid(); ph_liquid_bubble(px, py, pw, ph, pr, 0); gfx_rrect(px, py, pw, ph, pr, RGBA(14, 12, 20, 165)); gfx_ring(px, py, pw, ph, pr, 1, WHITE_A(30)); gfx_opacity_pop(); }
+  extern void ph_glass_grab_liquid(void); extern void ph_liquid_bubble(float x, float y, float w, float h, float r, float press); gfx_opacity_push(pa); { extern void ph_liquid_sheet(float x, float y, float w, float h, float r, int moving); ph_liquid_sheet(px, py, pw, ph, pr, pa < 0.999f); } gfx_rrect(px, py, pw, ph, pr, RGBA(14, 12, 20, 165)); gfx_ring(px, py, pw, ph, pr, 1, WHITE_A(30)); gfx_opacity_pop(); }
 static void morph_art(float e, float x, float y, float h) { /* its picture: from the remote's to the mini player's, straight on its right at the end as the mini player's is */
   float tw = h * 16 / 9, fx = FLY.x + (x - FLY.x) * e, fy = FLY.y + (y - FLY.y) * e, fw = FLY.w + (tw - FLY.w) * e, fh = FLY.h + (h - FLY.h) * e, r = 30 + 4 * e;
   const cJSON *mt = castId[0] ? sb_meta_cached(castType, castId) : NULL; const char *bg = js_str(mt, "background", js_str(mt, "poster", "")); GLuint t = bg[0] ? img_get_shaped(bg, (int)FLY.w, (int)FLY.h, 30, 1) : 0; if (!t && bg[0]) t = img_get_shaped(bg, (int)(tw + 34), (int)h, 34, 1);
@@ -917,7 +1047,7 @@ void cast_open(void) {
 void cast_init(void) { (void)forget_all_offline; live_remote_on = cast_connected; live_remote_play = cast_live; /* (casting: a channel started here plays on the TV) */ CX.tvIdx = -1;
 #ifdef SB_MAC
   { const char *d = getenv("SB_REMOTE_DEMO"); if (d) { /* (the Mac preview: a connected TV, to look at the remote; d = playing | paused | idle | loading) */
-      CX.st = CX_READY; snprintf(CX.name, sizeof CX.name, "Living room TV"); snprintf(CX.ts, sizeof CX.ts, "%s", d); snprintf(CX.title, sizeof CX.title, "The Matrix"); CX.pos = 1520; CX.dur = 8160; CX.posAt = 0;
+      CX.st = getenv("SB_REMOTE_LATE") ? CX_OFF : CX_READY; CX.tvBest = getenv("SB_REMOTE_BEST") != NULL; CX.tvProf = getenv("SB_REMOTE_PROF") != NULL; /* (SB_REMOTE_LATE: connected 8 s in, over a player already open) */ snprintf(CX.name, sizeof CX.name, "Living room TV"); snprintf(CX.ts, sizeof CX.ts, "%s", d); snprintf(CX.title, sizeof CX.title, "The Matrix"); CX.pos = 1520; CX.dur = 8160; CX.posAt = 0;
       snprintf(castType, sizeof castType, "movie"); snprintf(castId, sizeof castId, "tt0133093"); snprintf(castVid, sizeof castVid, "tt0133093"); if (getenv("SB_REMOTE_LIVE")) { snprintf(castType, sizeof castType, "tv"); snprintf(CX.title, sizeof CX.title, "ABC News"); CX.dur = 0; CX.nchip = 0; CX.pinfo[0] = 0; } /* (a channel, to look at) */ snprintf(CX.pinfo, sizeof CX.pinfo, "1080p \xc2\xb7 HDR10 \xc2\xb7 DDP 5.1"); { const char *dt[6][2] = {{"1080p",""},{"HDR10 \xc2\xb7 DDP 5.1",""},{"2.1 GB",""},{"",""},{"English Dolby Digital Plus 5.1","p_spk"},{"English [SDH] \xc2\xb7 OpenSubtitles v3","p_cc"}}; CX.nchip = 6; for (int q = 0; q < 6; q++) { snprintf(CX.chip[q].t, 100, "%s", dt[q][0]); snprintf(CX.chip[q].i, 16, "%s", dt[q][1]); CX.chip[q].b = q == 0; CX.chip[q].sep = q == 3; } } snprintf(CX.p2p, sizeof CX.p2p, "%s", "38 peers \xc2\xb7 4.2 MB/s"); CX.canSync = 1;
       static const char *SL[][3] = { { "emb:1", "English", "en" }, { "emb:2", "English SDH", "en" }, { "s3", "English", "en" }, { "s4", "Espa\xc3\xb1ol", "es" }, { "s5", "Deutsch", "de" } };
       for (int i = 0; i < 5; i++) { snprintf(CX.subs[i].id, 64, "%s", SL[i][0]); snprintf(CX.subs[i].label, 96, "%s", SL[i][1]); snprintf(CX.subs[i].lang, 16, "%s", SL[i][2]); snprintf(CX.subs[i].from, 64, "%s", i < 2 ? "Embedded" : "OpenSubtitles"); } CX.nsub = 5; snprintf(CX.sub, sizeof CX.sub, "emb:1");

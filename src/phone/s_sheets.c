@@ -7,6 +7,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "phone/phone.h"
+#include "core/taste.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -24,27 +25,27 @@
 
 /* ---- streams ---- */
 #define MAXS 400
-static struct { Item it; char vid[96], ep[300]; Stream *s; int n; char grp[MAXS][96]; unsigned tok; int pending, count, done; Scroll v; char addons[12][96]; int na, only; int best; } S;
+static struct { Item it; char vid[SB_VID], ep[300]; Stream *s; int n; char grp[MAXS][96]; unsigned tok; int pending, count, done; Scroll v; char addons[12][96]; int na, only; int best; } S;
 static void part(StreamGroup *g, int gi, void *ud) { (void)gi; (void)ud; for (int i = 0; i < g->n && S.n < MAXS; i++) { S.s[S.n] = g->items[i]; snprintf(S.grp[S.n], 96, "%s", g->name); S.n++; } free(g->items); }
 static void done(int total, void *ud) { (void)total; (void)ud; S.done = 1; S.tok = 0; }
 static void ans(int pending, int count, void *ud) { (void)ud; S.pending = pending; S.count = count; }
 static double rowAt[MAXS]; static int stFresh; /* rowAt: when each stream's card first came (0 not yet, -1 shown with its list: no motion of its own); stFresh: a new list (the tabs' widths set, not glided) */
 static int dlMode; /* the sheet opened to download: a pick downloads instead of playing */
 static int stPop = -1, stHoldSkip, stPopArmed; /* stPopArmed: the finger that opened the menu has lifted (only then its rows answer) */ static double stHoldAt; /* stHoldSkip: the finger that opened the list (a held Play) is still down */ /* a held card's menu (its stream), when the hold opened it */
-static void play_act(int i, int b) { (void)b; if (i < 0 || i >= S.n || stPop >= 0 || app_now() - stHoldAt < 0.6) return; /* (the end of a hold is no tap) */ if (dlMode) { Stream st2 = S.s[i]; ph_sheet_close(); ph_dl_add(&S.it, S.vid, S.ep, &st2); return; } Stream st = S.s[i]; sb_remember_stream(S.it.id, S.vid, &st); ph_sheet_close(); app_play(&st, S.it.type, S.it.id, S.vid, 0); }
+static void play_act(int i, int b) { (void)b; if (i < 0 || i >= S.n || stPop >= 0 || app_now() - stHoldAt < 0.6 || ph_hold_finger()) return; /* (the end of a hold is no tap) */ if (dlMode) { Stream st2 = S.s[i]; ph_sheet_close(); ph_dl_add(&S.it, S.vid, S.ep, &st2); return; } Stream st = S.s[i]; sb_remember_stream(S.it.id, S.vid, &st); ph_sheet_close(); app_play(&st, S.it.type, S.it.id, S.vid, 0); }
 static void ext_open(int i) { Stream *st = &S.s[i]; char t[400]; snprintf(t, sizeof t, "%s%s%s", S.it.name, S.ep[0] ? "  " : "", S.ep); sb_remember_stream(S.it.id, S.vid, st);
   if (st->p2p || ph_ext_player_on()) { ph_play_external(st, t); return; } /* (a torrent: through the engine's own address) */
   if (!pplat_open_external(st->url, t)) toast(T("No video player app on this phone."), 2600, NULL); }
-static void ext_act(int i, int b) { (void)b; if (i < 0 || i >= S.n || stPop >= 0 || app_now() - stHoldAt < 0.6) return; ext_open(i); }
+static void ext_act(int i, int b) { (void)b; if (i < 0 || i >= S.n || stPop >= 0 || app_now() - stHoldAt < 0.6 || ph_hold_finger()) return; ext_open(i); }
 /* its link, to use anywhere: the address as it is; a torrent as a magnet link (its hash, its trackers) */
 static void copy_link(const Stream *st) { char m[3000];
   if (st->p2p) { const char *p = st->url + 6; int n = 0; while (n < 40 && isxdigit((unsigned char)p[n])) n++; int o = snprintf(m, sizeof m, "magnet:?xt=urn:btih:%.*s", n, p);
     const char *q = strchr(st->url, '?'); for (; q && (q = strstr(q, "tr=")) && o < (int)sizeof m - 8; ) { const char *e = strchr(q, '&'); int l = e ? (int)(e - q) : (int)strlen(q); o += snprintf(m + o, sizeof m - o, "&%.*s", l, q); q += l; } }
   else snprintf(m, sizeof m, "%s", st->url);
   SDL_SetClipboardText(m); pplat_haptic_k(HK_TICK, 0.6f); toast(T("Link copied"), 1600, NULL); }
-static void pop_act(int k, int b) { (void)b; if (!stPopArmed) return; int i = stPop; stPop = -1; if (i < 0 || i >= S.n) return; Stream st = S.s[i];
+static void pop_act(int k, int b) { (void)b; if (!stPopArmed || ph_hold_finger()) return; int i = stPop; stPop = -1; if (i < 0 || i >= S.n) return; Stream st = S.s[i];
   if (k == 0) { stHoldAt = 0; play_act(i, 0); } else if (k == 1) ext_open(i); else if (k == 2) copy_link(&st); else if (k == 3) { ph_sheet_close(); ph_dl_add(&S.it, S.vid, S.ep, &st); } }
-static void pop_close(int a, int b) { (void)a; (void)b; if (stPopArmed) stPop = -1; }
+static void pop_close(int a, int b) { (void)a; (void)b; if (stPopArmed && !ph_hold_finger()) stPop = -1; }
 static int stPicked; /* a tab tapped: it stays */
 static void st_cast_act(int a, int b) { (void)a; (void)b; cast_open(); }
 static void only_act(int i, int b) { (void)b; stPicked = 1; if (i == S.only) return; S.only = i; S.v.pos = 0; S.v.vel = 0; }
@@ -137,7 +138,7 @@ static void st_draw(float a) { ph_fly_ready(&S.it);
       if (si.stats[0]) text_draw(si.stats, rx + 20, ty2 + 8, F_TINY, 700, TXT3, 0, iw, ALIGN_START);
       gfx_scale_pop(); hit_act(rx, ry, rw - 84, rh, play_act, i, 0);
       { float fx, fy, fx0, fy0; int held; static int fired; int down = ph_finger(&fx, &fy, &fx0, &fy0, &held); if (!down) { fired = 0; stHoldSkip = 0; } if (stHoldSkip) fired = 1; /* a hold on the card: its menu */
-        if (down && held && !fired && stPop < 0 && fx0 >= rx && fx0 < rx + rw && fy0 >= ry && fy0 < ry + rh && fy0 > top && fy0 < bot) { fired = 1; stPop = i; stPopArmed = 0; stHoldAt = app_now(); pplat_haptic_k(HK_POP, 0.8f); } }
+        if (down && held && !fired && stPop < 0 && fx0 >= rx && fx0 < rx + rw && fy0 >= ry && fy0 < ry + rh && fy0 > top && fy0 < bot) { fired = 1; stPop = i; stPopArmed = 0; stHoldAt = app_now(); ph_hold_mark(); pplat_haptic_k(HK_POP, 0.8f); } }
       float ex = rx + rw - 64; if (ph_pressed(ex - 12, ry, 80, rh)) gfx_circle(ex + 22, ry + rh / 2, 32, WHITE_A(22)); icon_draw("ph_ext", ex, ry + rh / 2 - 22, 44, WHITE_A(170)); hit_act(ex - 14, ry, 84, rh, ext_act, i, 0); }
     if (rk < 0.999f) { gfx_offset_pop(); gfx_opacity_pop(); }
     ry += rh + 10; }
@@ -151,10 +152,10 @@ static void st_draw(float a) { ph_fly_ready(&S.it);
       const char *lb[4] = { T("Play"), ph_ext_player_on() ? T("Play in your player") : T("Play in another app"), st->p2p ? T("Copy magnet link") : T("Copy link"), T("Download") }; const char *ic[4] = { "p_play", "ph_ext", "st_link", "ph_down" }; int n = dlMode ? 3 : 4;
       float mw = SB_W - 2 * PAD - 40, ih = 92, mh = 110 + n * ih + 16, mx = (SB_W - mw) / 2, my = SB_H / 2 - mh / 2, k = pA.v;
       /* the page behind: frosted and dimmed (calm), then the card on the bar's liquid glass over it */
-      { extern void ph_glass_grab(void); ph_glass_grab(); gfx_opacity_push(k); ph_glass(0, 0, SB_W, SB_H, 0, RGBA(8, 7, 12, 150)); gfx_opacity_pop(); }
+      { ph_glass_grab_still(k < 0.999f); gfx_opacity_push(k); ph_glass(0, 0, SB_W, SB_H, 0, RGBA(8, 7, 12, 150)); gfx_opacity_pop(); }
       gfx_opacity_push(k); hit_shield(0, 0, SB_W, SB_H); hit_act(0, 0, SB_W, SB_H, pop_close, 0, 0);
       gfx_scale_push(0.92f + 0.08f * k, 0.92f + 0.08f * k, SB_W / 2, my + mh / 2);
-      extern void ph_glass_grab_liquid(void); extern void ph_liquid_bubble(float x, float y, float w, float h, float r, float press); ph_glass_grab_liquid(); ph_liquid_bubble(mx, my, mw, mh, 40, 0); gfx_rrect(mx, my, mw, mh, 40, RGBA(22, 20, 30, 150)); gfx_ring(mx, my, mw, mh, 40, 1, WHITE_A(34));
+      extern void ph_glass_grab_liquid(void); extern void ph_liquid_bubble(float x, float y, float w, float h, float r, float press); { extern void ph_liquid_sheet(float x, float y, float w, float h, float r, int moving); ph_liquid_sheet(mx, my, mw, mh, 40, k < 0.999f); } gfx_rrect(mx, my, mw, mh, 40, RGBA(22, 20, 30, 150)); gfx_ring(mx, my, mw, mh, 40, 1, WHITE_A(34));
       text_draw(si.name, mx + 32, my + 30, F_BODY, 800, TXT, 0, mw - 64, ALIGN_START); if (si.title[0]) text_draw(si.title, mx + 32, my + 70, F_TINY + 1, 500, TXT3, 0, mw - 64, ALIGN_START);
       gfx_rect(mx + 28, my + 104, mw - 56, 1, WHITE_A(26)); /* (under its name) */
       for (int q = 0; q < n; q++) { float iy = my + 110 + q * ih; float pk = press_k(mx + 12, iy, mw - 24, ih - 8); if (pk > 0) gfx_rrect(mx + 12, iy, mw - 24, ih - 8, 24, WHITE_A((int)(26 * pk)));
@@ -185,7 +186,7 @@ static void menu_play(const Item *it) { menu_play_(it, 0); }
 static void menu_streams(const Item *it) { menu_play_(it, 1); }
 static void menu_play_(const Item *it, int pick) {
   if (it->cw && !pick) { Stream st; if (sb_resume_stream(it->id, it->videoId, &st)) { app_play(&st, it->type, it->id, it->videoId, 0); return; } }
-  char vid[96] = "", ep[300] = ""; CwInfo ci;
+  char vid[SB_VID] = "", ep[300] = ""; CwInfo ci;
   if (it->videoId[0]) snprintf(vid, sizeof vid, "%s", it->videoId); else if (lib_cw_info(it, &ci) && ci.vid[0]) snprintf(vid, sizeof vid, "%s", ci.vid);
   else if (!strcmp(it->type, "series")) { const cJSON *m = sb_meta_cached(it->type, it->id), *v; int bs = 1 << 30, be = 1 << 30; cJSON_ArrayForEach(v, js_arr(m, "videos")) { int sn = (int)js_num(v, "season", 0), en = (int)js_num(v, "episode", 0); if (sn > 0 && (sn < bs || (sn == bs && en < be))) { bs = sn; be = en; snprintf(vid, sizeof vid, "%s", js_str(v, "id", "")); snprintf(ep, sizeof ep, "S%d E%d  %s", sn, en, js_str(v, "name", js_str(v, "title", ""))); } }
     if (!vid[0]) { DetailParams p; memset(&p, 0, sizeof p); p.it = *it; app_go(SCR_DETAIL, &p, 0); return; } } /* (its episodes not known yet: its page) */
@@ -193,9 +194,19 @@ static void menu_play_(const Item *it, int pick) {
   if (best_on() && !pick) { player_choose_best(it->type, it->id, vid); return; }
   if (pick) ph_streams_pick(it, vid, ep[0] ? ep : (it->epName[0] ? it->epName : NULL)); else ph_streams_show(it, vid, ep[0] ? ep : (it->epName[0] ? it->epName : NULL));
 }
-static struct { Item it; int n; struct { const char *icon; char label[96]; int what; } a[16]; double openAt; } M; /* openAt: the hold that opened it (its finger's lift picks nothing) */
-enum { A_PLAY, A_RESTART, A_DETAILS, A_LIB, A_SEEN, A_TRAILER, A_STREAMS, A_REVIEWS, A_PICK, A_DL, A_DISMISS, A_CHPLAY, A_CHSTREAMS, A_CHPIN, A_CHFORGET };
-static void m_add(int what, const char *icon, const char *label) { if (M.n < 16) { M.a[M.n].what = what; M.a[M.n].icon = icon; snprintf(M.a[M.n].label, 96, "%s", label); M.n++; } }
+static struct { Item it; int n; struct { const char *icon; char label[96]; int what; } a[20]; double openAt; } M; /* openAt: the hold that opened it (its finger's lift picks nothing) */
+enum { A_PLAY, A_RESTART, A_DETAILS, A_LIB, A_SEEN, A_TRAILER, A_STREAMS, A_REVIEWS, A_PICK, A_DL, A_DISMISS, A_CHPLAY, A_CHSTREAMS, A_CHPIN, A_CHFORGET, A_MARKS, A_MORE };
+static void m_add(int what, const char *icon, const char *label) { if (M.n < 20) { M.a[M.n].what = what; M.a[M.n].icon = icon; snprintf(M.a[M.n].label, 96, "%s", label); M.n++; } }
+/* the marks' row (Taste): Love, Like, Not for me as three pills, the one it has lit; a tap marks (the one it has: taken away) */
+static void mk_tap(int m, int b) { (void)b; if (ph_last_press() < M.openAt) return; int was = taste_mark(M.it.id), now = was == m ? TASTE_NONE : m; taste_set_mark(M.it.id, M.it.type, now);
+  pplat_haptic_k(now ? HK_POP : HK_TICK, 0.6f); ph_mark_toast(was, now); ph_sheet_close(); app_refresh_boards(); }
+static void marks_row(float ry, float rowH, float ry0, float lh) { static const int MK[3] = { TASTE_LOVE, TASTE_LIKE, TASTE_NO }; int cur = taste_mark(M.it.id);
+  float x0 = 24, cw = (SB_W - 48) / 3; /* (as the menu's other rows: no box of its own, the same icon and words, its press the rows' light; the one it has in the accent) */
+  for (int k = 0; k < 3; k++) { float x = x0 + k * cw; if (app_rtl()) x = SB_W - x - cw; int on = cur == MK[k]; float pk = press_k(x, ry, cw, rowH);
+    if (pk > 0) gfx_rrect(x, ry + 4, cw, rowH - 8, 20, WHITE_A((int)(18 * pk)));
+    uint32_t c = on ? ph_mark_colour(MK[k]) : WHITE_A(230); const char *nm = taste_mark_name(MK[k]); /* (the one it has in its colour: Love red, Like green, Not for me orange) */ float tw = text_width(nm, F_BODY, 600, 0), tot = 40 + 14 + tw, sx = x + cw / 2 - tot / 2; if (tot > cw - 12) { sx = x + cw / 2 - 20; tw = 0; }
+    icon_draw(taste_mark_icon(MK[k]), sx, ry + rowH / 2 - 20, 40, c); if (tw > 0) text_draw(nm, sx + 54, ry + rowH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 600, on ? c : TXT, 0, 0, ALIGN_START);
+    if (ry + rowH > ry0 && ry < ry0 + lh) hit_act(x, ry < ry0 ? ry0 : ry, cw, ry < ry0 ? rowH - (ry0 - ry) : rowH, mk_tap, MK[k], 0); } }
 static void m_act(int i, int b) { (void)b; if (i < 0 || i >= M.n) return; if (ph_last_press() < M.openAt) return; /* the finger that held the card, lifting */ Item it = M.it; int what = M.a[i].what; ph_sheet_close();
   switch (what) {
     case A_CHPLAY: app_open_item(&it); break; /* a channel: tuned in (the row it is in, its line-up) */
@@ -212,6 +223,7 @@ static void m_act(int i, int b) { (void)b; if (i < 0 || i >= M.n) return; if (ph
     case A_DISMISS: { void ph_leave(const Item *it, int scope, int act); ph_leave(&it, 2, 3); break; } /* it shrinks and fades as the next ones close in, then it is dismissed */ /* the new episodes seen: out of Continue Watching until the next one (as the TV) */
     case A_SEEN: if (it.cw && !lib_is_marked_watched(&it)) { void ph_leave(const Item *it, int scope, int act); ph_leave(&it, 2, 2); break; } /* watched from Continue Watching: it leaves the row first */ { const cJSON *m = sb_meta_cached(it.type, it.id); lib_toggle_watched(&it, js_arr(m, "videos")); toast(lib_is_marked_watched(&it) ? T("Marked as watched") : T("Marked as unwatched"), 1600, NULL); card_mark_pop(it.id); app_refresh_boards(); if (SCR == SCR_DETAIL) detail_refresh_watched(); break; }
     case A_TRAILER: detail_trailer(it.type, it.id, it.name); break;
+    case A_MORE: { DetailParams p; memset(&p, 0, sizeof p); p.it = it; app_go(SCR_SIM, &p, 0); break; } /* More like this: Similar, by Taste's ranking */
     case A_REVIEWS: { void ph_title_to_reviews(void); DetailParams p; memset(&p, 0, sizeof p); p.it = it; app_go(SCR_DETAIL, &p, 0); ph_title_to_reviews(); break; } } } /* (its page, gliding down to its reviews) */
 static void on_mmeta(cJSON *m, void *ud) { (void)m; (void)ud; } /* (cached: the menu reads it as it draws) */
 static char mAge[16]; static unsigned mAgeSess;
@@ -238,6 +250,7 @@ static void m_draw(float a) { ph_fly_ready(&M.it);
   { int fit = (int)((y + top + ph - ty) / 30); if (desc[0] && fit > 0) text_draw_wrapped(desc, tx, ty, tw, fit, F_SMALL, 400, WHITE_A(195), 0, ALIGN_START, 30); } /* the story: beside the poster, as much as fits down to its foot */
   float ry0 = y + top + ph + 30, lh = (y + h - INS_B - 10) - ry0; mv.max = M.n * rowH - lh; if (mv.max < 0) mv.max = 0; ph_drag(0, ry0, SB_W, lh, &mv, 1); scroll_tick(&mv); gfx_clip_push(0, ry0, SB_W, lh + 4); float ry = ry0 - mv.pos;
   for (int i = 0; i < M.n; i++, ry += rowH) { { float pk = press_k(24, ry, SB_W - 48, rowH); if (pk > 0) gfx_rrect(24, ry + 4, SB_W - 48, rowH - 8, 20, WHITE_A((int)(18 * pk))); } /* inside the card, not the screen's edges */
+    if (M.a[i].what == A_MARKS) { marks_row(ry, rowH, ry0, lh); continue; } /* Love, Like, Not for me side by side */
     icon_draw(M.a[i].icon, PAD + 6, ry + rowH / 2 - 20, 40, WHITE_A(230)); text_draw(M.a[i].label, PAD + 72, ry + rowH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 600, TXT, 0, SB_W - PAD - 72 - PAD, ALIGN_START); if (ry + rowH > ry0 && ry < ry0 + lh) hit_act(24, ry < ry0 ? ry0 : ry, SB_W - 48, ry < ry0 ? rowH - (ry0 - ry) : rowH, m_act, i, 0); }
   gfx_clip_pop();
 }
@@ -261,6 +274,8 @@ void ph_menu_show(const Item *it) {
   m_add(A_LIB, lib_has(it->id) ? "minus" : "plus", T(lib_has(it->id) ? "Remove from Library" : "Add to Library")); /* (among the first, as the TV) */
   if (it->cw && !it->ep) m_add(A_DETAILS, "info", T("Details")); /* (Continue Watching only: a tap on its card may start the player; elsewhere a tap opens the page already) */
   m_add(A_SEEN, lib_is_marked_watched(it) ? "eyeOff" : "eye", T(lib_is_marked_watched(it) ? "Mark as unwatched" : "Mark as watched"));
+  if (SB_TASTE_MARKS && !strncmp(it->id, "tt", 2)) m_add(A_MARKS, "tm_none", ""); /* (Taste: Love, Like, Not for me) */
+  if (SB_TASTE_MORE && !it->ep) m_add(A_MORE, "similar", T("More like this"));
   if (trailer_available(m, it->id)) m_add(A_TRAILER, "trailer", T("Trailer"));
   if (!it->ep) m_add(A_REVIEWS, "d_award", T("Reviews"));
   if (it->cw || it->airAt > 0 || it->newEp) m_add(A_DISMISS, "close", T("Dismiss")); /* always the last (as the TV): out of Continue Watching until it is watched or marked again or a newer episode is out; out of Upcoming until the next episode is another */
@@ -323,11 +338,8 @@ static int wn_load(void) {
   cJSON_Delete(j); return WN.n; }
 void ph_whatsnew_show(void) { if (wn_load()) ph_sheet_open(&wnSheet); } /* Settings > About */
 void ph_whatsnew_check(void) {
-  char p[1200]; snprintf(p, sizeof p, "%s/whatsnew-phone.json", plat_asset_dir()); FILE *f = fopen(p, "rb"); if (!f) { snprintf(p, sizeof p, "%s/whatsnew.json", plat_asset_dir()); f = fopen(p, "rb"); } if (!f) return;
-  char buf[16384]; size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0; cJSON *j = cJSON_Parse(buf); if (!j) return;
-  snprintf(WN.ver, sizeof WN.ver, "%s", js_str(j, "version", "")); WN.n = 0; const cJSON *it;
-  cJSON_ArrayForEach(it, js_arr(j, "items")) if (WN.n < 6) { snprintf(WN.t[WN.n], 128, "%s", js_str(it, "title", "")); snprintf(WN.x[WN.n], 400, "%s", js_str(it, "text", "")); snprintf(WN.ic[WN.n], 32, "%s", js_str(it, "icon", "")); WN.n++; }
-  cJSON_Delete(j);
+  if (getenv("SB_NO_WHATSNEW")) return; /* (development: a scripted run under it) */
+  if (!wn_load()) return; /* (the one loader: a line alone, "And much more.", is read as Settings > About reads it; this copy had dropped it) */
   const char *seen = store_get("whatsNewSeen", ""); if (!WN.n || !strcmp(seen, WN.ver)) return;
   if (!seen[0] && !store_get("guideSeen", NULL)) { store_set("whatsNewSeen", WN.ver); store_set("guideSeen", "1"); return; } /* a first start: nothing is new yet */
   ph_sheet_open(&wnSheet);
@@ -338,7 +350,7 @@ void ph_whatsnew_check(void) {
    the still); the foot says how many and downloads them as one season. While their streams are found the button
    fills (2 of 8...), then the season goes to Downloads as one ---- */
 #define EPMAX 600
-static struct { Item it; int ns, cur, n; int sn[60]; struct { char id[96], nm[200], thumb[400]; int s, e, watched; } ep[EPMAX]; unsigned char pick[EPMAX]; Scroll v, sv; Tween tick[EPMAX], segX, curX, curW; char pre[96], bg[600], logo[600]; int ready, busy; double readyAt; } E;
+static struct { Item it; int ns, cur, n; int sn[60]; struct { char id[SB_VID], nm[200], thumb[400]; int s, e, watched; } ep[EPMAX]; unsigned char pick[EPMAX]; Scroll v, sv; Tween tick[EPMAX], segX, curX, curW; char pre[96], bg[600], logo[600]; int ready, busy; double readyAt; } E;
 static void ep_build(void) {
   const cJSON *m = sb_meta_cached(E.it.type, E.it.id); if (!m) return; const cJSON *vv; E.n = 0; E.ns = 0;
   { Item full; sb_fill_item(&full, m, E.it.type); char b[600]; const char *bg = sb_bg_mid(&full, b, sizeof b); snprintf(E.bg, sizeof E.bg, "%s", bg ? bg : ""); const char *lg = sb_logo_of(&full, b, sizeof b); snprintf(E.logo, sizeof E.logo, "%s", lg ? lg : ""); }
@@ -490,6 +502,33 @@ static void sup_draw(float a) {
     text_draw(nv, SB_W / 2, ty + 32 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 600, WHITE_A(pk > 0 ? 220 : 140), 0, 0, ALIGN_CENTER); hit_act(nx, ty, nw, 64, sup_pick, 1, 0); }
 }
 static void sup_gone(void) { supportcard_sheet_gone(); }
+/* ---- crash reports: after a crash (only a real one: core/crashrep.c), once, on Home still: what happened, what would
+   be sent and where it goes, Send reports, Not now, and Never ask again quietly under them. Swiped away: not this one,
+   asked again after the next crash. Settings > About changes it later ---- */
+#include "core/crashrep.h"
+static int crOpen, crAnswered;
+static void cr_pick(int a, int b) { (void)b; if (crAnswered) return; crAnswered = 1; crashrep_answer(a); pplat_haptic_k(a > 0 ? HK_POP : HK_TICK, 0.7f); if (a > 0) toast(T("Sent to the developer"), 2200, NULL); ph_sheet_close(); }
+static void cr_draw(float a) {
+  const float cw = SB_W - 2 * PAD; const char *tt = T("Stremio Origin closed unexpectedly"), *ln = T("Send crash reports by themselves? Only what led to the crash, sealed so only the developer can read it, and deleted after 30 days.");
+  int n1 = text_wrap_count(tt, cw - 40, 3, F_H2, 800, -0.3f), n2 = text_wrap_count(ln, cw - 60, 5, F_SMALL + 1, 500, 0); if (n1 < 1) n1 = 1; if (n2 < 1) n2 = 1;
+  float lw = cw - 60; if (n2 > 1) while (lw > 200 && text_wrap_count(ln, lw - 12, 5, F_SMALL + 1, 500, 0) == n2) lw -= 12; /* (its lines even) */
+  float h = 46 + n1 * 42 + 12 + n2 * 32 + 34 + 84 + 12 + 84 + 10 + 64 + 18 + INS_B, y = sheet_panel(h, a), ty = y + 46;
+  text_draw_wrapped(tt, SB_W / 2, ty, cw - 40, 3, F_H2, 800, TXT, -0.3f, ALIGN_CENTER, 42); ty += n1 * 42 + 12;
+  text_draw_wrapped(ln, SB_W / 2, ty, lw, 5, F_SMALL + 1, 500, TXT2, 0, ALIGN_CENTER, 32); ty += n2 * 32 + 34;
+  { const char *s1 = T("Send reports"), *s2 = T("Not now"); float bw = fminf(cw, fmaxf(360, fmaxf(text_width(s1, F_BODY, 700, 0), text_width(s2, F_BODY, 700, 0)) + 120));
+    pill_btn(SB_W / 2 - bw / 2, ty, bw, 80, s1, 1, cr_pick, 1, 0); ty += 84 + 12; pill_btn(SB_W / 2 - bw / 2, ty, bw, 80, s2, 0, cr_pick, 0, 0); ty += 84 + 10; }
+  { const char *nv = T("Never ask again"); float nw = text_width(nv, F_SMALL + 1, 600, 0) + 48, nx = SB_W / 2 - nw / 2, pk = press_k(nx, ty, nw, 64);
+    text_draw(nv, SB_W / 2, ty + 32 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 600, WHITE_A(pk > 0 ? 220 : 140), 0, 0, ALIGN_CENTER); hit_act(nx, ty, nw, 64, cr_pick, -1, 0); }
+}
+static void cr_gone(void) { crOpen = 0; if (!crAnswered) { crAnswered = 1; crashrep_answer(0); } } /* (swiped away: not this one) */
+static const PhSheet crSheet = { cr_draw, NULL, cr_gone, -620 };
+void crashcard_tick(void) {
+  if (crOpen || crAnswered || !crashrep_asking()) return;
+  extern int app_splash_done; int welcome_is_open(void);
+  if (!app_splash_done || SCR != SCR_HOME || app_overlay || ph_sheet_on() || welcome_is_open() || player_open() || app_idle() < 1.5f) return; /* (Home, still a moment, nothing else up) */
+  crOpen = 1; ph_sheet_open(&crSheet); fprintf(stderr, "[crashrep] the card asks\n"); }
+int crashcard_open(void) { return crOpen; }
+int crashcard_covers(void) { return 0; }
 static const PhSheet supSheet = { sup_draw, NULL, sup_gone, -620 }; /* (a small sheet: no wider than 620 on a wide screen) */
 void ph_supsheet_open(void) { ph_sheet_open(&supSheet); }
 void ph_supsheet_close(void) { if (ph_sheet_on()) ph_sheet_close(); }

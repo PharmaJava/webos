@@ -50,6 +50,7 @@ void plat_pre_init(const char *appId) { (void)appId;
   const char *d = SDL_AndroidGetInternalStoragePath(); snprintf(dataDir, sizeof dataDir, "%s", d ? d : "/data/local/tmp");
   snprintf(assetDir, sizeof assetDir, "%s/assets", dataDir);
   applog_start(dataDir);
+  { JNIEnv *e = env(); jmethodID m = sm(e, "netLine", "()Ljava/lang/String;"); char nl[80] = ""; if (m) jstr_copy(e, (*e)->CallStaticObjectMethod(e, cls(e), m), nl, sizeof nl); if (nl[0]) { extern void crashrep_set_net(const char *); crashrep_set_net(nl); } } /* (it says the [ctx] net line itself) */ /* (the network as the start found it: each change after, from the Java side) */
   SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown"); /* every way round: the pages lay out for the shape they get; films turn sideways in the player */
 }
 void plat_post_window(SDL_Window *w) { (void)w; }
@@ -61,6 +62,7 @@ int plat_text_input(void) { return 1; }
 const char *plat_device_name(void) { static char n[160]; if (!n[0]) { char model[PROP_VALUE_MAX] = "", rel[PROP_VALUE_MAX] = "", man[PROP_VALUE_MAX] = "";
     __system_property_get("ro.product.model", model); __system_property_get("ro.build.version.release", rel); __system_property_get("ro.product.manufacturer", man);
     (void)model; snprintf(n, sizeof n, "Android %s (API %d) %s", rel, SDL_GetAndroidSDKVersion(), man); } return n; } /* (the maker, for its own quirks; never the model: the logs name no device) */
+const char *pplat_hello_name(void) { return "Android phone"; } /* (what the TV says switched it: the kind of device, never its model nor its owner's name for it, as plat_device_name) */
 static int meminfo(const char *key) { FILE *f = fopen("/proc/meminfo", "r"); if (!f) return -1; char l[160]; int v = -1; size_t kl = strlen(key);
   while (fgets(l, sizeof l, f)) if (!strncmp(l, key, kl)) { v = atoi(l + kl) / 1024; break; } fclose(f); return v; }
 int plat_mem_total_mb(void) { if (getenv("SB_MEMMB")) return atoi(getenv("SB_MEMMB")); int v = meminfo("MemTotal:"); return v > 0 ? v : 0; }
@@ -129,7 +131,7 @@ void pplat_multicast(int on) { JNIEnv *e = env(); jmethodID m = sm(e, "multicast
 #define NQ 16
 static struct { char key[300]; double pos, dur; int state; } Q[NQ]; static int qh, qt; static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER;
 /* a line for the app's log from the Java side (its freeze watchdog): through stderr, as every native line */
-JNIEXPORT void JNICALL Java_app_stremioorigin_phone_MainActivity_nativeLog(JNIEnv *e, jclass c, jstring line) { (void)c; char b[8192]; jstr_copy(e, line, b, sizeof b); (void)line; if (b[0]) fprintf(stderr, "%s\n", b); }
+JNIEXPORT void JNICALL Java_app_stremioorigin_phone_MainActivity_nativeLog(JNIEnv *e, jclass c, jstring line) { (void)c; char b[8192]; jstr_copy(e, line, b, sizeof b); (void)line; if (b[0]) { if (!strncmp(b, "[ctx] net ", 10)) { extern void crashrep_set_net(const char *); crashrep_set_net(b + 10); } else if (!strncmp(b, "[ctx] audio ", 12)) { char *bar = strchr(b + 12, '|'); if (bar) { *bar = 0; extern void crashrep_ctx(const char *, const char *, ...); crashrep_ctx("audio", "out %s (%s), digital -, passthrough no", b + 12, bar + 1); } } /* (the sound's route, from MainActivity.audioWatch: by kind, never a device's name) */ else { extern void applog_line(const char *); applog_line(b); } } } /* (the network: crashrep_set_net says its line once, and keeps it for Share logs' header) */ /* (the network's changes: Share logs' header says it too) */ /* (straight into the log: libVLC holds stderr while it opens a film) */
 JNIEXPORT void JNICALL Java_app_stremioorigin_phone_MainActivity_nativeProgress(JNIEnv *e, jclass c, jstring key, jlong pos, jlong dur, jint state) { (void)c;
   char k[300]; const char *s = (*e)->GetStringUTFChars(e, key, NULL); snprintf(k, sizeof k, "%s", s ? s : ""); if (s) (*e)->ReleaseStringUTFChars(e, key, s);
   pthread_mutex_lock(&qmu); int n = (qt + 1) % NQ; if (n != qh) { snprintf(Q[qt].key, sizeof Q[qt].key, "%s", k); Q[qt].pos = pos / 1000.0; Q[qt].dur = dur / 1000.0; Q[qt].state = state; qt = n; } pthread_mutex_unlock(&qmu); }
@@ -244,6 +246,9 @@ void pplat_pip_sub(const char *t) { static char was[1200]; if (!t) { was[0] = 1;
   JNIEnv *e = env(); jmethodID m = vm("vPipSubB", "([B)V"); if (!m) return; jsize n = (jsize)strlen(t); jbyteArray b = (*e)->NewByteArray(e, n); if (!b) return; (*e)->SetByteArrayRegion(e, b, 0, n, (const jbyte *)t); (*e)->CallStaticVoidMethod(e, cls(e), m, b); (*e)->DeleteLocalRef(e, b); } /* (bytes, read as UTF-8 there: any text a file holds, never a JNI abort on a malformed one) */
 void pplat_haptic(void) { JNIEnv *e = env(); jmethodID m = vm("haptic", "()V"); if (m) (*e)->CallStaticVoidMethod(e, cls(e), m); }
 void pplat_rate(float r) { JNIEnv *e = env(); jmethodID m = vm("vRate", "(F)V"); if (m) (*e)->CallStaticVoidMethod(e, cls(e), m, (jfloat)r); }
+void video_set_rate(float rate) { pplat_rate(rate > 0 ? rate : 1); } /* (the shared player's speed: Media3 keeps it over loads) */
+int video_rate_refused(void) { return 0; } /* (Media3 takes every speed from 0.5 to 2) */
+void video_ss_tick(void) {} /* (the TV's screen saver: a phone keeps its screen on by the window's flag) */
 static int fullOn; int pplat_fullscreen_on(void) { return fullOn; }
 int pplat_held(void) { JNIEnv *e = env(); static jmethodID m; if (!m) m = vm("vHeld", "()I"); return m ? (int)(*e)->CallStaticIntMethod(e, cls(e), m) : -1; } /* 1 upright, 0 sideways, -1 not known */
 void pplat_fullscreen(int on) { fullOn = on != 0; JNIEnv *e = env(); jmethodID m = vm("vFull", "(Z)V"); if (m) (*e)->CallStaticVoidMethod(e, cls(e), m, (jboolean)(on != 0)); }
@@ -276,3 +281,26 @@ int pplat_atv_open(const char *ip, const char *link) { JNIEnv *e = env(); jmetho
 int pplat_atv_pair_start(const char *ip, const char *name) { JNIEnv *e = env(); jmethodID m = sm(e, "atvPairStart", "(Ljava/lang/String;Ljava/lang/String;)I"); if (!m) return -1; jstring a = js(e, ip), b = js(e, name); int r = (*e)->CallStaticIntMethod(e, cls(e), m, a, b); (*e)->DeleteLocalRef(e, a); (*e)->DeleteLocalRef(e, b); if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionClear(e); return -1; } return r; }
 int pplat_atv_pair_finish(const char *code) { JNIEnv *e = env(); jmethodID m = sm(e, "atvPairFinish", "(Ljava/lang/String;)I"); if (!m) return -1; jstring a = js(e, code); int r = (*e)->CallStaticIntMethod(e, cls(e), m, a); (*e)->DeleteLocalRef(e, a); if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionClear(e); return -1; } return r; }
 void pplat_atv_pair_close(void) { JNIEnv *e = env(); jmethodID m = sm(e, "atvPairClose", "()V"); if (m) (*e)->CallStaticVoidMethod(e, cls(e), m); }
+
+/* ---- the system's own text field over the app's (phone.h pplat_field_*, MainActivity.fieldShow): the app draws the
+   field's ground and hint, Android its words, caret, selection, paste and autofill. Java is told only what changed
+   (its place, its look, the text the app set); what is typed is taken back each frame ---- */
+static struct { const void *owner; int x, y, w, h, bold, kind, maxCh; float font; uint32_t col; char known[1024]; int up; } NF;
+int pplat_field_native(void) { return 1; }
+void pplat_field_show(const void *owner, float x, float y, float w, float h, float fontPx, int bold, uint32_t col, const char *text, int kind, int maxCh) {
+  if (!text) text = ""; int fresh = !NF.up || owner != NF.owner, ix = (int)lroundf(x), iy = (int)lroundf(y), iw = (int)lroundf(w), ih = (int)lroundf(h), setText = !fresh && strcmp(text, NF.known) != 0;
+  if (!fresh && !setText && ix == NF.x && iy == NF.y && iw == NF.w && ih == NF.h && bold == NF.bold && kind == NF.kind && maxCh == NF.maxCh && fabsf(fontPx - NF.font) < 0.5f && col == NF.col) return; /* (nothing new: Java left alone) */
+  JNIEnv *e = env(); static jmethodID m; if (!m) m = sm(e, "fieldShow", "(IIIIFZILjava/lang/String;ZIIZ)V"); if (!m) return;
+  jstring t = js(e, text); (*e)->CallStaticVoidMethod(e, cls(e), m, ix, iy, iw, ih, fontPx, (jboolean)(bold != 0), (jint)col, t, (jboolean)setText, kind, maxCh, (jboolean)fresh);
+  if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e); if (t) (*e)->DeleteLocalRef(e, t);
+  NF.owner = owner; NF.x = ix; NF.y = iy; NF.w = iw; NF.h = ih; NF.bold = bold; NF.kind = kind; NF.maxCh = maxCh; NF.font = fontPx; NF.col = col; NF.up = 1; snprintf(NF.known, sizeof NF.known, "%s", text); }
+int pplat_field_take(char *out, int cap) { if (!NF.up) return 0; JNIEnv *e = env(); static jmethodID m; if (!m) m = sm(e, "fieldTake", "()Ljava/lang/String;"); if (!m) return 0;
+  jstring s = (jstring)(*e)->CallStaticObjectMethod(e, cls(e), m); if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionClear(e); return 0; } if (!s) return 0;
+  const char *u = (*e)->GetStringUTFChars(e, s, NULL); int ch = 0; if (u) { snprintf(out, (size_t)cap, "%s", u); snprintf(NF.known, sizeof NF.known, "%s", u); ch = 1; (*e)->ReleaseStringUTFChars(e, s, u); } (*e)->DeleteLocalRef(e, s); return ch; }
+void pplat_field_hide(void) { if (!NF.up) return; NF.up = 0; NF.owner = NULL; NF.known[0] = 0; JNIEnv *e = env(); jmethodID m = sm(e, "fieldHide", "()V"); if (m) { (*e)->CallStaticVoidMethod(e, cls(e), m); if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e); } }
+/* picture subtitles (PGS, VobSub, DVB): libVLC draws a file's own on its surface, chosen through video_select_text as the
+   TVs' players do; the app's own drawing (core/picsubs.c) is for players that can't */
+int video_draws_pictures(void) { return 1; }
+/* the TV's link kept while the app is out of sight (cast.c: on while linked, off after 20 min with nothing playing): the
+   cast service stays in the foreground, its notification paused, or Android freezes the app and the TV loses the phone */
+void pplat_cast_link(int on) { JNIEnv *e = env(); jmethodID m = sm(e, "castLink", "(Z)V"); if (m) { (*e)->CallStaticVoidMethod(e, cls(e), m, (jboolean)(on != 0)); if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e); } }

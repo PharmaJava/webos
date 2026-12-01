@@ -13,6 +13,7 @@ void board_invalidate(void); /* (the phone's Home: rows built again on its next 
 #include <stdlib.h>
 #include <string.h>
 #include "phone/phone.h"
+#include "core/taste.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -28,6 +29,11 @@ void board_invalidate(void); /* (the phone's Home: rows built again on its next 
 #include "platform/plat.h"
 #include "screens/welcome.h"
 #include "core/best.h"
+#include "core/profiles.h"
+#include "core/homeslots.h"
+#include "core/live.h"
+#include "ui/face.h"
+#include "screens/whos.h"
 
 typedef struct { const char *v, *lb; } Opt;
 const uint32_t *settings_accent_rgb(int i); /* core/app.c */
@@ -39,7 +45,7 @@ static const Opt LANGS[] = { { "", "Off" }, { "eng", "English" }, { "ara", "Arab
 static const Opt SEEK[] = { { "5", "5 s" }, { "10", "10 s" }, { "15", "15 s" }, { "20", "20 s" }, { "30", "30 s" } };
 static const Opt DLQ[] __attribute__((unused)) = { { "small", "Smaller files" }, { "balanced", "Balanced" }, { "best", "Best quality" } };
 static const Opt ASPECT[] = { { "fit", "Original" }, { "fill", "Fill the screen" }, { "zoom", "Zoom" } };
-static const Opt SIZES[] = { { "0", "72%" }, { "1", "80%" }, { "2", "100%" }, { "3", "120%" }, { "4", "140%" }, { "5", "160%" }, { "6", "180%" } };
+static const Opt SIZES[] = { { "0", "72%" }, { "1", "80%" }, { "2", "100%" }, { "3", "120%" }, { "4", "140%" }, { "5", "160%" }, { "6", "180%" }, { "7", "200%" }, { "8", "225%" }, { "9", "250%" }, { "10", "300%" } }; /* (to 300%, as the TVs: the same setting) */
 static const Opt COLORS[] = { { "#ffffff", "White" }, { "#ffe600", "Yellow" }, { "#00e5ff", "Cyan" } };
 static const Opt OUTL[] = { { "#000000", "Black" }, { "#ffffff", "White" } };
 static const Opt BGS[] = { { "0", "None" }, { "1", "Solid" }, { ".6", "Transparent" } };
@@ -51,7 +57,7 @@ static const Opt VOL[] __attribute__((unused)) = { { "10", "10%" }, { "20", "20%
 static const Opt ACCENTS[] = { { "logo", "From the logo" }, { "adaptive", "From the artwork" }, { "purple", "Purple" }, { "violet", "Violet" }, { "fuchsia", "Fuchsia" }, { "pink", "Pink" }, { "rose", "Rose" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "gold", "Gold" }, { "lime", "Lime" }, { "green", "Green" }, { "emerald", "Emerald" }, { "teal", "Teal" }, { "cyan", "Cyan" }, { "sky", "Sky" }, { "blue", "Blue" }, { "indigo", "Indigo" }, { "lavender", "Lavender" }, { "plum", "Plum" }, { "magenta", "Magenta" }, { "coral", "Coral" }, { "peach", "Peach" }, { "sand", "Sand" }, { "olive", "Olive" }, { "mint", "Mint" }, { "ocean", "Ocean" }, { "slate", "Slate" }, { "graphite", "Graphite" } };
 #define N(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
-enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_N };
+enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_N };
 typedef struct { int page; Scroll v[P_N]; int pickKey; const Opt *pickOpts; int pickN; char code[8]; double codeAt; int syncing; } St;
 static St S;
 static float rowY;
@@ -131,7 +137,9 @@ static float act_row(float y, const char *icon, uint32_t tint, const char *label
 static float head(float y, const char *t) { text_draw(t, PAD + 12, y + 10, F_SMALL, 800, TXT3, 0.6f, 0, ALIGN_START); return 54; }
 
 /* ---- the actions ---- */
-static void logout_act(int a, int b) { (void)a; (void)b; if (sb_signed_in()) sb_logout(); store_flush(); app_go(SCR_LOGIN, NULL, 1); }
+static void logout_now(void) { if (sb_signed_in()) sb_logout(); store_flush(); app_go(SCR_LOGIN, NULL, 1); }
+/* Log out signs the whole account out: with main locked and another profile in use, main's code first (as on the TV) */
+static void logout_act(int a, int b) { (void)a; (void)b; if (profiles_count() > 1 && !profiles_is_main() && profiles_locked(PROF_MAIN)) { fprintf(stderr, "[profiles] Log out: main's code asked first\n"); extern void whos_lock_then(const char *, void (*)(void)); whos_lock_then(PROF_MAIN, logout_now); return; } logout_now(); }
 static void on_sync(int changed, void *ud) { (void)changed; (void)ud; S.syncing = 0; toast(T("Addons updated"), 1800, NULL); }
 static void sync_act(int a, int b) { (void)a; (void)b; if (S.syncing) return; S.syncing = 1; sb_sync_addons(on_sync, NULL); }
 /* an addon's own sheet: its name and what it does, on or off on this phone, set it up (its page), move it up or
@@ -151,7 +159,8 @@ static void ad_draw(float a) {
   text_draw(nm, SB_W / 2, y + 156, F_H2, 800, TXT, -0.2f, SB_W - 2 * PAD, ALIGN_CENTER); if (ver[0]) { char v[40]; snprintf(v, sizeof v, "v%s", ver); text_draw(v, SB_W / 2, y + 204, F_SMALL, 700, TXT3, 0, 0, ALIGN_CENTER); }
   float ty = y + 250; if (dl) { text_draw_wrapped(ds, SB_W / 2, ty, SB_W - 2 * PAD, 5, F_SMALL + 1, 400, TXT2, 0, ALIGN_CENTER, 31); ty += dl * 31; } ty += 30;
   grp(ty, rows); float ry = ty;
-  row_base(ry, NULL, 0, T("On on this phone"), NULL, RH); switch_draw(gx + gw - 26 - 82, ry + RH / 2 - 23, sb_addon_on(ad)); hit_act(gx, ry, gw, RH, ad_toggle, 0, 0); ry += RH;
+  { char lb[160]; const Profile *pp = profiles_on() && profiles_count() > 1 ? profiles_get(profiles_active()) : NULL; if (pp) { char nm[64]; profiles_short(pp->name, nm, sizeof nm); snprintf(lb, sizeof lb, "%s", T1("On for {name}", "name", nm)); } else snprintf(lb, sizeof lb, "%s", T("On on this phone")); /* (each profile its own addons: the switch says whose) */
+    row_base(ry, NULL, 0, lb, NULL, RH); } switch_draw(gx + gw - 26 - 82, ry + RH / 2 - 23, sb_addon_on(ad)); hit_act(gx, ry, gw, RH, ad_toggle, 0, 0); ry += RH;
   if (conf[0]) { act_row(ry, "st_link", TINT_BLUE, T("Configure"), T("Opens its own page"), ad_conf, 0); ry += RH; }
   (void)n;
   if (!prot) { row_base(ry, "st_out", TINT_RED, T("Remove from your account"), NULL, RH); hit_act(gx, ry, gw, RH, ad_remove, 0, 0); }
@@ -191,12 +200,37 @@ static void swatch_act(int i, int b) { (void)b; store_set("accent", i == 0 ? "lo
 /* Share logs, as on the TV: the logs sealed (only the developer can open them) and left on the relay; the 4-letter
    code finds them. A sheet says so, shows the code (the same one for 10 minutes), and opens a new issue with it in */
 #include "core/applog.h"
+#include "core/crashrep.h"
+#ifdef SB_REPO
+#define SB_ISSUES "https://github.com/stremio-origin/" SB_REPO "/issues/new" /* the app's own repository (iPhone: ios, Android: android-phone) */
+#else
 #define SB_ISSUES "https://github.com/stremio-origin/android-phone/issues/new" /* the phone app's own repository */
-static struct { int state; char out[16]; } LG;
-static void lg_issue(int a, int b) { (void)a; (void)b; char u[600]; snprintf(u, sizeof u, "%s?title=%s&body=Log%%20code%%3A%%20%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0AWhat%%20happened%%3A%%20", SB_ISSUES, "Issue%20from%20the%20phone", LG.out, update_current(), "Android"); if (!pplat_open_url(u)) toast(u, 3000, NULL); }
+#endif
+static struct { int state; char out[16]; } LG; /* state: 2 the reason asked, 0 sending, 1 done (out: the code), -1 failed */
+#define NREASON 7
+static const char *const RV[NREASON] = { "crash", "play", "slow", "subs", "picture", "menus", "other" }; /* (as the relay knows them, LG main's logcard.c) */
+static const char *const RL[NREASON] = { "Crashes", "Won\xe2\x80\x99t play", "Buffering or slow", "Subtitles or audio", "Picture", "Menus or navigation", "Something else" };
+static void lg_reason(int i, int b) { (void)b; if (LG.state != 2 || i < 0 || i >= NREASON) return; pplat_haptic_k(HK_TICK, 0.6f); applog_share_about(RV[i], "settings"); LG.state = 0; LG.out[0] = 0;
+  if (!applog_share_start()) { LG.state = -1; snprintf(LG.out, sizeof LG.out, "seal"); } }
+static void lg_issue(int a, int b) { (void)a; (void)b; char u[600]; snprintf(u, sizeof u, "%s?title=%s&body=Log%%20code%%3A%%20%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0AWhat%%20happened%%3A%%20", SB_ISSUES, "Issue%20from%20the%20phone", LG.out, update_current(),
+#ifdef SB_IOS
+  "iOS"
+#else
+  "Android"
+#endif
+  ); if (!pplat_open_url(u)) toast(u, 3000, NULL); }
 static void lg_close(int a, int b) { (void)a; (void)b; ph_sheet_close(); }
 static void lg_draw(float a) {
   if (LG.state == 0) { char o[16]; int st = applog_share_state(o, sizeof o); if (st == 1 && strlen(o) == 4) { LG.state = 1; snprintf(LG.out, sizeof LG.out, "%s", o); snprintf(S.code, sizeof S.code, "%s", o); } else if (st < 0) { LG.state = -1; snprintf(LG.out, sizeof LG.out, "%s", o); } }
+  if (LG.state == 2) { /* what went wrong first: it goes with the logs, and sorts them for the developer */
+    const float cw = SB_W - 2 * PAD, RRH = 84; const char *ln = T("What went wrong? Your logs go to the developer, sealed: only they can open them.");
+    int n2 = text_wrap_count(ln, cw - 40, 4, F_SMALL + 1, 500, 0); if (n2 < 1) n2 = 1; float h = 104 + n2 * 32 + 26 + NREASON * RRH + 28 + 80 + 18 + INS_B, y = sheet_panel(h, a);
+    text_draw(T("Share logs"), SB_W / 2, y + 44, F_H2, 800, TXT, -0.2f, 0, ALIGN_CENTER);
+    text_draw_wrapped(ln, SB_W / 2, y + 104, cw - 40, 4, F_SMALL + 1, 500, TXT2, 0, ALIGN_CENTER, 32); float ty = y + 104 + n2 * 32 + 26;
+    gfx_rrect(PAD, ty, cw, NREASON * RRH, 26, WHITE_A(9)); gfx_ring(PAD, ty, cw, NREASON * RRH, 26, 1, WHITE_A(16));
+    for (int i = 0; i < NREASON; i++) { float ry = ty + i * RRH, pk = press_k(PAD, ry, cw, RRH); gfx_clip_push(PAD, ty, cw, NREASON * RRH); if (pk > 0) gfx_rect(PAD, ry, cw, RRH, WHITE_A((int)(16 * pk))); gfx_clip_pop(); if (i) gfx_rect(PAD + 28, ry, cw - 56, 1, WHITE_A(14));
+      text_draw(T(RL[i]), PAD + 28, ry + RRH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 600, TXT, 0, cw - 100, ALIGN_START); icon_draw("ph_chev", PAD + cw - 26 - 30, ry + RRH / 2 - 15, 30, WHITE_A(90)); hit_act(PAD, ry, cw, RRH, lg_reason, i, 0); }
+    button(PAD, ty + NREASON * RRH + 28, cw, 80, NULL, T("Close"), 0, lg_close, 0, 0); return; }
   float h = 640 + INS_B, y = sheet_panel(h, a), cw = SB_W - 2 * PAD;
   text_draw(T("Share logs"), SB_W / 2, y + 44, F_H2, 800, TXT, -0.2f, 0, ALIGN_CENTER);
   text_draw_wrapped(T("The app's logs are sealed so only the developer can read them, and a code finds them. Give the code with what happened: nothing personal is in them."), SB_W / 2, y + 104, cw - 20, 4, F_SMALL + 1, 500, TXT2, 0, ALIGN_CENTER, 32);
@@ -208,7 +242,7 @@ static void lg_draw(float a) {
   button(PAD, by, cw, 80, NULL, T("Close"), 0, lg_close, 0, 0);
 }
 static const PhSheet lgSheet = { lg_draw, NULL, NULL };
-static void logs_act(int a, int b) { (void)a; (void)b; LG.state = 0; LG.out[0] = 0; if (!applog_share_start()) { LG.state = -1; snprintf(LG.out, sizeof LG.out, "seal"); } ph_sheet_open(&lgSheet); }
+static void logs_act(int a, int b) { (void)a; (void)b; LG.state = 2; LG.out[0] = 0; ph_sheet_open(&lgSheet); } /* (the reason first: lg_reason starts the share) */
 static void tmdb_act(int a, int b) { (void)a; (void)b; tmdb_key_clear(); toast(T("Titles and descriptions in English"), 2000, NULL); }
 static void lang_pick(int i) { if (i < 0 || i >= i18n_lang_count() + 1) return; store_set("uiLang", i == 0 ? "auto" : i18n_lang_code(i - 1)); store_flush(); toast(T("The app restarts in the new language"), 2000, NULL); i18n_init(plat_asset_dir(), store_get("uiLang", "auto")); text_set_rtl(i18n_rtl()); }
 static void lang_row(int i, int b) { (void)b; const char *cur = store_get("uiLang", "auto"); const char *code = i ? i18n_lang_code(i - 1) : "auto"; if (strcmp(cur, code)) lang_pick(i); }
@@ -311,14 +345,16 @@ static float dl_page(float y) {
   grp(y, 1); { row_base(y, NULL, 0, "", NULL, RH); text_draw(T("Delete all downloads"), gx + 26, y + RH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 700, RGB(0xef, 0x6b, 0x6b), 0, 0, ALIGN_START); hit_act(gx, y, gw, RH, delall_act, 0, 0); } y = grp_end();
   return y; }
 int phSettingsPage = -1; /* opened from elsewhere at one of its pages (Downloads' own button) */
+extern Screen phDl, phHome; static Screen *dscP; static Scr dscId = SCR_DISC; /* (the page it was opened from, drawn under it as it is swiped back: Downloads, or Home) */
+static Screen *dsc(void) { return dscP ? dscP : &phDl; }
 static int direct; /* opened at a page from elsewhere: Back and a swipe go back there, not to the list */
 static float sbKNow; float ph_settings_back_k(void) { return sbKNow; } /* (how far it is swiped back to where it was opened from: the bar follows) */
 static void s_enter(const void *p) { (void)p; bg_clear(); if (phSettingsPage >= 0) { S.page = phSettingsPage; direct = 1; } else { S.page = P_MAIN; direct = 0; } phSettingsPage = -1; S.code[0] = 0; }
-void ph_settings_downloads(void) { phSettingsPage = P_DL; }
+void ph_settings_downloads(void) { phSettingsPage = P_DL; dscP = &phDl; dscId = SCR_DISC; }
 /* the header: the page's name large in the middle; scrolled, it gathers into the slim glass bar (as the Library's) */
 static void s_head(const char *title, float pos) {
-  float k = clampf(pos / 140, 0, 1); k = k * k * (3 - 2 * k); phone_top_glass(INS_T + 150 - 60 * k, k);
-  float px = F_H1 + 10 - (F_H1 + 10 - F_H2) * k, mw = SB_W - 2 * PAD, fp = ph_fit_px(title, px, 900, -1.0f + 0.6f * k, mw); text_draw(title, SB_W / 2, INS_T + 34 - 18 * k + (text_line_height((int)px) - text_line_height((int)fp)) / 2.0f, (int)fp, 900, TXT, -1.0f + 0.6f * k, mw, ALIGN_CENTER); }
+  float k = clampf(pos / 140, 0, 1); k = k * k * (3 - 2 * k); phone_top_glass(INS_T, k); /* (as Home: the status bar's soft edge, the name on its own pill) */
+  float px = F_H1 + 10 - (F_H1 + 10 - TITLE_SMALL) * k, mw = SB_W - 2 * PAD, fp = ph_fit_px(title, px, 900, -1.0f + 0.6f * k, mw); { float ntw = text_width(title, (int)fp, 900, -1.0f + 0.6f * k), nth = text_line_height((int)fp); ph_title_pill(SB_W / 2 - ntw / 2, INS_T + 34 - 18 * k + (text_line_height((int)px) - nth) / 2.0f, ntw, nth, k); } text_draw(title, SB_W / 2, INS_T + 34 - 18 * k + (text_line_height((int)px) - text_line_height((int)fp)) / 2.0f, (int)fp, 900, TXT, -1.0f + 0.6f * k, mw, ALIGN_CENTER); }
 /* the previews: on a real still (the app's own backdrop), centred, as the page and the player will look */
 /* the previews' pictures: always the same, Blender's open films (Sintel, Big Buck Bunny, Tears of Steel), never what Home
    happens to show (it changed every visit) */
@@ -379,8 +415,129 @@ static float look_preview(float y) {
     for (int k = 0; k < 3; k++) { float dx = chx + 44 + tw + 18 + k * 22; gfx_circle(dx, chy + chh / 2, 8, ac[k]); gfx_ring(dx - 8, chy + chh / 2 - 8, 16, 16, 8, 1, WHITE_A(80)); } gfx_scale_pop(); }
   return y + h + 34; }
 /* the first page: the account, then the groups */
+/* ---- Profiles: who is in use on the list's first row; their page: each one (its editor), Add, Ask at start ---- */
+static void prof_edit(int i, int b) { (void)b; if (i >= profiles_count()) { whos_edit(NULL); return; } const Profile *p = profiles_at(i); if (p) whos_edit(p->id); }
+static void ask_act(int a, int b) { (void)a; (void)b; profiles_set_ask_at_start(!profiles_ask_at_start()); pplat_haptic_k(HK_TICK, 0.5f); }
+static void face_row(float y, const Profile *p, const char *label, const char *value, HitFn act, int a) { rres = 80;
+  gfx_clip_push(gx, gTop, gw, gH); { float pk = press_k(gx, y, gw, RH); if (pk > 0) gfx_rect(gx, y, gw, RH, WHITE_A((int)(16 * pk))); } gfx_clip_pop();
+  if (gRow > 0) gfx_rect(gx + 96, y, gw - 96, 1, WHITE_A(14)); gRow++;
+  if (p) face_draw(p->seed, p->pal, gx + 26 + 24, y + RH / 2, 52, NULL, 1); else { gfx_ring(gx + 26, y + RH / 2 - 24, 48, 48, 24, 2, WHITE_A(90)); icon_draw("ph_plus", gx + 26 + 10, y + RH / 2 - 14, 28, WHITE_A(200)); }
+  float x = gx + 96, vw = value && *value ? text_width(value, F_SMALL + 1, 600, 0) + 24 : 0; text_draw(label, x, y + RH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 600, TXT, 0, gw - 96 - 80 - vw, ALIGN_START);
+  if (p && act == prof_edit && profiles_locked(p->id)) icon_draw("pf_lock", x + fminf(text_width(label, F_BODY, 600, 0), gw - 96 - 80 - vw) + 10, y + RH / 2 - 13, 26, WHITE_A(150));
+  if (vw > 0) text_draw(value, gx + gw - 26 - 32 - 14, y + RH / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 600, TXT3, 0, 0, ALIGN_END);
+  icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100)); hit_act(gx, y, gw, RH, act, a, 0); }
+static float prof_page(float y) { int n = profiles_count(), add = n < PROF_MAX; grp(y, n + add);
+  for (int i = 0; i < n; i++) { const Profile *p = profiles_at(i); char nm[64]; profiles_short(p->name, nm, sizeof nm); face_row(y, p, nm, NULL, prof_edit, i);
+    if (!strcmp(p->id, profiles_active())) gfx_circle(gx + 26 + 24 + 20, y + RH / 2 + 20, 9, ACC); y += RH; } /* (the one in use: a dot of the accent on its face) */
+  if (add) { face_row(y, NULL, T("Add"), NULL, prof_edit, n); y += RH; } y = grp_end();
+  grp(y, 1); rres = 124; row_base(y, NULL, 0, T("Ask at start"), NULL, RH); switch_draw(gx + gw - 26 - 82, y + RH / 2 - 23, profiles_ask_at_start()); hit_act(gx, y, gw, RH, ask_act, 0, 0); return grp_end(); }
+
+/* ---- Arrange rows (Appearance): Home's rows in the person's order; a handle carries one up or down, the switch hides it
+   (homeLayout, as the TVs keep it: core/homeslots.c) ---- */
+#define AR_MAX 140
+static HomeSlot arS[AR_MAX]; static int arN, arPick = -1, arTo = -1; static float arTop; static Scroll arDrag[AR_MAX]; static unsigned arKey;
+static struct { char key[80], from[48]; } arF[AR_MAX]; static int arFN; /* (each catalog row's addon) */
+static char arWant[96]; /* (opened from a row's name held on Home: that row, picked out) */
+static void ar_load(void) { static CatalogDef defs[128]; int nd = sb_home_defs(defs, 128); live_refresh(0); int band = live_catalogs() > 0;
+  if (band) { int k = 0; for (int i = 0; i < nd; i++) if (!live_type(defs[i].type)) defs[k++] = defs[i]; nd = k; }
+  arN = home_slots(arS, AR_MAX, defs, nd, band);
+  { const cJSON *ads = sb_addons(), *ad; arFN = 0; for (int i = 0; i < arN && arFN < AR_MAX; i++) { if (arS[i].kind != 3 || arS[i].d < 0 || arS[i].d >= nd) continue; const char *nm = NULL; size_t best = 0; /* (a catalog's addon: the one whose address starts its own) */
+      if (ads) cJSON_ArrayForEach(ad, ads) { char base[SB_ADDON_BASE]; addon_base(ad, base, sizeof base); size_t bl = strlen(base); if (bl > best && !strncmp(defs[arS[i].d].url, base, bl)) { best = bl; nm = addon_name(ad); } }
+      if (nm && *nm) { snprintf(arF[arFN].key, sizeof arF[0].key, "%s", arS[i].key); snprintf(arF[arFN].from, sizeof arF[0].from, "%s", nm); arFN++; } } }
+  { const char *lay = store_get("homeLayout", ""); if (!strstr(lay, "\"fy\"")) for (int i = 0; i < arN; i++) if (arS[i].kind == 4) arS[i].hidden = 0; } /* (For you: shown on the phone unless hidden here) */
+  if (!store_get("homeLayout", "")[0]) { int f = -1, c = -1; for (int i = 0; i < arN; i++) { if (arS[i].kind == 4) f = i; if (arS[i].kind == 0) c = i; } /* (none saved: For you right after Continue Watching, as Home has it) */
+    if (f > c + 1 && c >= 0) { HomeSlot t = arS[f]; memmove(&arS[c + 2], &arS[c + 1], sizeof t * (size_t)(f - c - 1)); arS[c + 1] = t; } }
+  if (!store_get("homeLayout", "")[0]) { int u = -1, l = -1; for (int i = 0; i < arN; i++) { if (arS[i].kind == 1) u = i; if (arS[i].kind == 2) l = i; } if (u >= 0 && l == u + 1) { HomeSlot t = arS[u]; arS[u] = arS[l]; arS[l] = t; } } } /* (none saved: the phone's own order, Live TV before Upcoming, as Home shows it) */
+static void ar_save(void) { cJSON *o = cJSON_CreateObject(), *oa = cJSON_AddArrayToObject(o, "o"), *ha = cJSON_AddArrayToObject(o, "h");
+  for (int i = 0; i < arN; i++) { cJSON_AddItemToArray(oa, cJSON_CreateString(arS[i].key)); if (arS[i].hidden) cJSON_AddItemToArray(ha, cJSON_CreateString(arS[i].key)); }
+  char *t = cJSON_PrintUnformatted(o); cJSON_Delete(o); if (t) { store_set("homeLayout", t); free(t); } board_invalidate(); app_refresh_boards();
+  { unsigned k = 2166136261u; for (const char *l = store_get("homeLayout", ""); *l; l++) k = (k ^ (unsigned char)*l) * 16777619u; arKey = k; } } /* (this page's own save: not a change from elsewhere, nothing reloaded, the rows keep gliding) */
+static void ar_hide(int i, int b) { (void)b; if (i < 0 || i >= arN) return; arS[i].hidden = !arS[i].hidden; pplat_haptic_k(HK_TICK, 0.5f); ar_save(); }
+static const char *ar_title(const HomeSlot *h) { return h->kind == 0 ? T("Continue Watching") : h->kind == 1 ? T("Upcoming episodes") : h->kind == 2 ? T("Live TV") : h->kind == 4 ? T("For you") : T(h->title); }
+/* Arrange rows as Home zoomed out (LG's 8111153e, by touch): each row its name, its eye, and its own titles at a small
+   size under it; the handle carries it, the others glide out of its way; the one carried lifted on the glass, the
+   rest dimmed; a hidden one faded, its eye struck through */
+#define AR_UH 236 /* a row's height here: its name line and a strip of posters */
+static float arY[AR_MAX]; static int arYOk;
+static const char *ar_from(const HomeSlot *h) { if (h->kind != 3) return T("Built in"); for (int i = 0; i < arFN; i++) if (!strcmp(arF[i].key, h->key)) return arF[i].from; return ""; }
+static int arMode, arHoldCarry; static double arSeen; static Scroll arHoldS; /* arrange mode (a row held turns it on: the names twitch, a bar says so, Done ends it); a row picked by a hold, carried */
+static float arGrab, arHv[AR_MAX], arVY[AR_MAX]; static double arPickAt = -10, arDropAt = -10; static int arDropRow = -1; /* arVY: each row's speed (a spring takes it home); pick and drop times: the lift eased in and out */ static int arHoldRow = -1, arLeaving; static double arOpenPress = -1; /* arOpenPress: the press that opened it from Home (it lifts here: it never takes a row) */ /* arLeaving: Done tapped, the page on its way to Home: no new hold */ /* arGrab: where in the row the finger took it (it never jumps to the finger); arHv: each row's hidden look, eased */
+static void ar_done_go(void);
+static void ar_done(int a, int b) { (void)a; (void)b; arMode = 0; arLeaving = 1; pplat_haptic_k(HK_TICK, 0.5f); ar_done_go(); } /* Done: the rows settle and the page slides back to Home */
+static float rows_page(float y) {
+  { unsigned k = 2166136261u; for (const char *l = store_get("homeLayout", ""); *l; l++) k = (k ^ (unsigned char)*l) * 16777619u; if (k != arKey || !arN) { arKey = k; if (arPick < 0) { ar_load(); arYOk = 0; } } }
+  if (!arN) return y; if (app_now() - arSeen > 0.5) { arMode = 0; arLeaving = 0; } arSeen = app_now(); /* (the page left and come back: the mode is over) */
+  /* the bar over the rows: what a hold does, or, arranging, that the mode is on and Done */
+  { float bh = 76, bx = PAD - 8, bw = SB_W - 2 * PAD + 16; static Tween mT; tween_to(&mT, arMode ? 1 : 0, 0.3f, EASE_WEB); tween_tick(&mT, phDt); float m = mT.v;
+    if (m < 0.99f) { gfx_opacity_push(1 - m); text_draw(T("Hold a row's name to arrange"), SB_W / 2, y + bh / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 600, TXT3, 0, SB_W - 2 * PAD, ALIGN_CENTER); gfx_opacity_pop(); }
+    if (m > 0.01f) { gfx_opacity_push(m); gfx_rrect(bx, y + 6, bw, bh - 12, (bh - 12) / 2, col_alpha(ACC, 0.22f)); gfx_ring(bx, y + 6, bw, bh - 12, (bh - 12) / 2, 1, col_alpha(ACC, 0.5f));
+      icon_draw("ph_sliders", bx + 24, y + bh / 2 - 15, 30, WHITE_A(235)); text_draw(T("Drag rows to move them"), bx + 24 + 30 + 14, y + bh / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 700, WHITE_A(240), 0, bw - 24 - 30 - 14 - 150, ALIGN_START);
+      { const char *dn = T("Done"); float dw = text_width(dn, F_SMALL, 800, 0) + 44, dh = bh - 28, dxx = bx + bw - 10 - dw, dy = y + 14, pk = press_k(dxx, dy, dw, dh); gfx_rrect(dxx, dy, dw, dh, dh / 2, pk > 0 ? WHITE_A(255) : WHITE_A(235)); text_draw(dn, dxx + dw / 2, dy + dh / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 800, RGB(14, 12, 20), 0, 0, ALIGN_CENTER); if (arMode) hit_act(dxx - 8, y, dw + 16, bh, ar_done, 0, 0); }
+      gfx_opacity_pop(); }
+    y += bh + 8; }
+  arTop = y;
+  static int litRow = -1; static double litAt; if (arWant[0]) { for (int i = 0; i < arN; i++) if (!strcmp(ar_title(&arS[i]), arWant)) { litRow = i; litAt = app_now(); Scroll *v = &S.v[P_ROWS]; float want = (y + v->pos) + i * AR_UH - SB_H * 0.3f; v->pos = want > 0 ? (want < v->max || v->max <= 0 ? want : v->max) : 0; } arWant[0] = 0; } /* (the row held on Home: in view, lit a moment) */
+  if (litRow >= 0 && litRow < arN && app_now() - litAt < 1.6) { float k = 1 - (float)((app_now() - litAt) / 1.6); gfx_rrect(PAD - 8, y + arY[litRow], SB_W - 2 * PAD + 16, AR_UH - 16, 30, col_alpha(ACC, 0.22f * k)); gfx_ring(PAD - 8, y + arY[litRow], SB_W - 2 * PAD + 16, AR_UH - 16, 30, 2, col_alpha(ACC, 0.8f * k)); }
+  float fx, fy, x0, y0; int held, down = ph_finger(&fx, &fy, &x0, &y0, &held); /* (held: pressed and not a scroll: a thumb's wobble is still a hold) */
+  if (arPick < 0 && arYOk) for (int i = 0; i < arN; i++) if (arDrag[i].drag) { arPick = arTo = i; arGrab = y0 - (arTop + arY[i]); arPickAt = app_now(); pplat_haptic_k(HK_PICK, 0.7f); break; } /* (its handle taken, where it was taken) */
+  arHoldRow = -1; static float arHoldK; arHoldK = 0;
+  if (arPick < 0 && down && !arLeaving && ph_last_press() != arOpenPress && arYOk && y0 >= arTop && y0 < arTop + arN * AR_UH && (held || hypotf(fx - x0, fy - y0) < 26)) { /* (a row's name held (a thumb's wobble allowed): it rises as the hold fills, then arrange mode, that row taken where held; in the mode, anywhere on a row, sooner) */
+    int i = (int)floorf((y0 - arTop) / AR_UH), onName = (y0 - arTop) - i * AR_UH < 92; float need = arMode ? 0.2f : 0.42f, t = (float)(app_now() - ph_last_press());
+    if (i >= 0 && i < arN && x0 < SB_W - PAD - 90 && (onName || arMode)) { arHoldRow = i; arHoldK = clampf((t - 0.08f) / (need - 0.08f), 0, 1);
+      if (t > need) { if (!arMode) { arMode = 1; pplat_haptic_k(HK_PICK, 0.9f); } else pplat_haptic_k(HK_PICK, 0.7f); arPick = arTo = i; arGrab = y0 - (arTop + arY[i]); arPickAt = app_now(); arHoldCarry = 1; arHoldRow = -1; } } }
+  if (arPick >= 0) { int still = down && (arDrag[arPick].drag || arHoldCarry); arTo = (int)floorf((fy - arGrab + AR_UH / 2 - arTop) / AR_UH); if (arTo < 0) arTo = 0; if (arTo >= arN) arTo = arN - 1;
+    if (!still) { if (arTo != arPick) { HomeSlot h = arS[arPick]; float hy = arY[arPick];
+        float hv = arHv[arPick], vv = arVY[arPick];
+        if (arTo > arPick) { memmove(&arS[arPick], &arS[arPick + 1], sizeof h * (size_t)(arTo - arPick)); memmove(&arY[arPick], &arY[arPick + 1], sizeof hy * (size_t)(arTo - arPick)); memmove(&arHv[arPick], &arHv[arPick + 1], sizeof hv * (size_t)(arTo - arPick)); memmove(&arVY[arPick], &arVY[arPick + 1], sizeof vv * (size_t)(arTo - arPick)); }
+        else { memmove(&arS[arTo + 1], &arS[arTo], sizeof h * (size_t)(arPick - arTo)); memmove(&arY[arTo + 1], &arY[arTo], sizeof hy * (size_t)(arPick - arTo)); memmove(&arHv[arTo + 1], &arHv[arTo], sizeof hv * (size_t)(arPick - arTo)); memmove(&arVY[arTo + 1], &arVY[arTo], sizeof vv * (size_t)(arPick - arTo)); }
+        arS[arTo] = h; arHv[arTo] = hv; arVY[arTo] = 0; arY[arTo] = clampf(fy - arGrab - arTop, 0, (arN - 1) * AR_UH); ar_save(); pplat_haptic_k(HK_TICK, 0.6f); } /* (set down where the finger left it: it glides into its place) */
+      arDropRow = arTo; arDropAt = app_now(); if (arTo == arPick) arVY[arPick] = 0; for (int i = 0; i < arN; i++) arDrag[i].drag = 0; arPick = arTo = -1; arHoldCarry = 0; } } /* (set down: its lift eases out as it springs home) */
+  if (arHoldCarry) { arHoldS.max = 0; arHoldS.free = 1; ph_drag(0, 0, SB_W, SB_H, &arHoldS, 1); } /* (a row carried by a hold: the finger moves it, never the page) */
+  if (arPick >= 0 && down) { Scroll *v = &S.v[P_ROWS]; float zt = INS_T + 200, zb = SB_H - INS_B - 220, sp = 0; if (fy < zt) sp = -(zt - fy) / 200; else if (fy > zb) sp = (fy - zb) / 220; /* (carried near the top or the foot: the list moves under it, faster the nearer) */
+    if (sp != 0) { float np = v->pos + clampf(sp, -1, 1) * 1100 * phDt; if (np < 0) np = 0; if (v->max > 0 && np > v->max) np = v->max; v->pos = np; } }
+  extern int ph_home_slot_items(int kind, const char *key, const Item **items);
+  for (int pass = 0; pass < 2; pass++) for (int i = 0; i < arN; i++) { if ((i == arPick) != (pass == 1)) continue; /* (the one carried last: over the others) */
+    int slot = i; if (arPick >= 0 && i != arPick) { if (i > arPick && i <= arTo) slot = i - 1; else if (i < arPick && i >= arTo) slot = i + 1; }
+    float want = slot * AR_UH; if (!arYOk) { arY[i] = want; arVY[i] = 0; } else if (i != arPick) { float st = fminf(phDt, 1.0f / 30), kk = 420, cc = 2 * sqrtf(kk) * 0.78f, ac = kk * (want - arY[i]) - cc * arVY[i]; arVY[i] += ac * st; arY[i] += arVY[i] * st; if (fabsf(want - arY[i]) < 0.3f && fabsf(arVY[i]) < 4) { arY[i] = want; arVY[i] = 0; } } /* (the others move out of its way on a spring, a little give at the end) */
+    HomeSlot *h = &arS[i]; int car = i == arPick; float ry = car ? clampf(fy - arGrab, arTop - AR_UH * 0.3f, arTop + (arN - 0.7f) * AR_UH) : arTop + arY[i]; if (car) arY[i] = clampf(ry - arTop, 0, (arN - 1) * AR_UH);
+    if (!arYOk) arHv[i] = h->hidden; else arHv[i] += ((float)h->hidden - arHv[i]) * fminf(1, phDt * 10); float hv = arHv[i]; /* (hidden or shown: eased, never a jump) */
+    float ux = PAD - 8, uw = SB_W - 2 * PAD + 16, uh = AR_UH - 16; static float dimK; if (i == 0) dimK += ((arPick >= 0 ? 1.0f : 0.0f) - dimK) * fminf(1, phDt * 9); float op = (1 - 0.58f * hv) * (car ? 1 : 1 - 0.4f * dimK); /* (the others dim as one is taken, and come back, eased) */
+    float lift = car ? 1 - powf(1 - clampf((float)((app_now() - arPickAt) / 0.22), 0, 1), 3) : i == arDropRow ? 1 - clampf((float)((app_now() - arDropAt) / 0.35), 0, 1) : 0; /* (taken: it lifts; set down: it settles) */
+    int hr = i == arHoldRow; float hk = hr ? arHoldK : 0; if (hk > 0) { float s2 = 1 + 0.025f * hk; gfx_scale_push(s2, s2, SB_W / 2, ry + uh / 2); gfx_shadow(ux, ry + 10, uw, uh, 30, 40, BLACK_A((int)(110 * hk))); gfx_rrect(ux, ry, uw, uh, 30, RGBA(46, 41, 59, (int)(200 * hk))); gfx_ring(ux, ry, uw, uh, 30, 2, col_alpha(ACC, 0.7f * hk)); } /* (the hold filling: the row rises toward being taken) */
+    if (lift > 0.01f) { float ls = 1 + 0.035f * lift; gfx_scale_push(ls, ls, SB_W / 2, ry + uh / 2); gfx_shadow(ux, ry + 10 + 8 * lift, uw, uh, 30, 40, BLACK_A((int)(150 * lift))); gfx_rrect(ux, ry, uw, uh, 30, RGBA(46, 41, 59, (int)(236 * lift))); gfx_ring(ux, ry, uw, uh, 30, 2, col_alpha(ACC, 0.8f * lift)); } /* (lifted on its card, ringed; eased in and out) */
+    gfx_opacity_push(op);
+    for (int k = 0; k < 3; k++) gfx_rrect(PAD + 6, ry + 34 + k * 11, 30, 4, 2, WHITE_A(car ? 235 : 150)); /* the handle */
+    { const char *fr = ar_from(h); float tagW = fr[0] ? fminf(text_width(fr, F_SMALL - 3, 700, 0) + 24, 220) : 0, maxT = SB_W - 2 * PAD - 54 - 120 - (text_width(T("Hidden"), F_SMALL, 600, 0) + 16) * hv - (tagW > 0 ? tagW + 12 : 0); /* (a hidden one's name never under its "Hidden") */
+      float jx = 0, jy = 0; if (arMode && !car) { float t = (float)app_now(); jx = 1.3f * sinf(t * 21 + i * 1.9f); jy = 0.9f * cosf(t * 17 + i * 2.3f); } /* (arranging: the names twitch a little, each its own way) */
+      float tw = fminf(text_width(ar_title(h), F_H2 - 4, 800, -0.3f), maxT), ty = ry + 44 - text_line_height(F_H2 - 4) / 2.0f;
+      if (h->kind == 4) { float pf = F_H2 - 8, is = 32, pw2 = text_width(T("For you"), (int)pf, 800, -0.3f) + 22 + is + 10 + 24, ph2 = 62, px2 = PAD + 50 + jx, py2 = ry + 44 - ph2 / 2 + jy; tw = pw2 - 4; /* For you: as Home shows it, its pill with the stars */
+        gfx_rrect(px2, py2, pw2, ph2, ph2 / 2, WHITE_A(14)); gfx_rrect(px2, py2, pw2, ph2, ph2 / 2, col_alpha(ACC, 0.36f)); icon_draw(taste_moment_icon(TMD_FORYOU), px2 + 22, py2 + ph2 / 2 - is / 2, is, WHITE_A(255));
+        text_draw(T("For you"), px2 + 22 + is + 10, py2 + ph2 / 2 - text_line_height((int)pf) / 2.0f, (int)pf, 800, WHITE_A(255), -0.3f, 0, ALIGN_START); }
+      else text_draw(ar_title(h), PAD + 54 + jx, ty + jy, F_H2 - 4, 800, TXT, -0.3f, maxT, ALIGN_START);
+      if (tagW > 0) { float tx = PAD + 54 + tw + 12 + jx, th = text_line_height(F_SMALL - 3) + 10, tyy = ry + 44 - th / 2 + jy; gfx_rrect(tx, tyy, tagW, th, th / 2, h->kind == 3 ? WHITE_A(14) : col_alpha(ACC, 0.22f)); /* (where it comes from: built in, or its addon) */
+        text_draw(fr, tx + tagW / 2, tyy + 5, F_SMALL - 3, 700, h->kind == 3 ? TXT2 : WHITE_A(230), 0, tagW - 16, ALIGN_CENTER); } }
+    { const Item *it = NULL; int n = ph_home_slot_items(h->kind, h->key, &it); float pw = 94, ph = 141, px = PAD + 6, py = ry + 78; /* its own titles, small */
+      gfx_clip_push(PAD, py - 4, SB_W - 2 * PAD, ph + 8);
+      if (n <= 0) for (int k = 0; k < 6; k++) ph_box(px + k * (pw + 10), py, pw, ph, 12);
+      else for (int k = 0; k < n && px + k * (pw + 10) < SB_W - PAD; k++) { float qx = px + k * (pw + 10);
+        if (h->kind == 2) { float d = pw; GLuint t = it[k].poster[0] ? img_get_shaped(it[k].poster, (int)d, (int)d, d / 2, 0) : 0; gfx_circle(qx + d / 2, py + ph / 2, d / 2, SURF2); if (t) ph_picture(t, qx + 8, py + ph / 2 - d / 2 + 8, d - 16, d - 16, (d - 16) / 2, WHITE_A(255)); } /* (a channel: its badge) */
+        else { GLuint t = it[k].poster[0] ? img_get_shaped(it[k].poster, (int)pw, (int)ph, 12, 1) : 0; if (!t || !ph_picture(t, qx, py, pw, ph, 12, WHITE_A(255))) ph_box(qx, py, pw, ph, 12); } }
+      gfx_clip_pop(); }
+    gfx_opacity_pop();
+    { float ex = SB_W - PAD - 84, ey = ry + 4; /* its eye: shown, or struck through and Hidden */
+      if (hv > 0.01f) { gfx_opacity_push(hv); text_draw(T("Hidden"), ex - 8 + 14 * (1 - hv), ry + 44 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 600, TXT3, 0, 0, ALIGN_END); gfx_opacity_pop(); } /* (its word slides in as it goes) */
+      { float x0 = ex + 26, y0 = ey + 22, d = 32, a2 = 220 - 100 * hv; icon_draw("eye", ex + 22, ey + 18, 40, WHITE_A((int)a2)); /* (hidden: one slash drawn across the eye, taken back when shown) */
+        if (hv > 0.01f) for (int k = 0, n = (int)(28 * hv); k <= n; k++) { float t = k / 28.0f; gfx_circle(x0 + d * t, y0 + d * t, 2.6f, WHITE_A((int)a2)); } }
+      if (!car) hit_act(ex, ey, 84, 80, ar_hide, i, 0); }
+    if (hk > 0) gfx_scale_pop();
+    if (lift > 0.01f) gfx_scale_pop();
+    if (!car) { arDrag[i].max = 1e6f; arDrag[i].free = 1; ph_drag(PAD - 8, ry + 10, 72, 80, &arDrag[i], 1); } }
+  arYOk = 1;
+  return arTop + arN * AR_UH + 30; }
+
 static float main_list(float y) {
       const cJSON *u = store_node("user"); int in = sb_signed_in(); (void)u;
+      if (profiles_on()) { const Profile *p = profiles_get(profiles_active()); char nm[64] = ""; if (p) profiles_short(p->name, nm, sizeof nm); grp(y, 1); face_row(y, p, T("Profiles"), nm, page_act, P_PROF); y = grp_end(); } /* (who is watching, first) */
       y += head(y, T("Watch")); grp(y, 2);
       nav_row(y, "st_play", TINT_GREEN, T("Playback"), T("Best stream, next episode, seek step"), P_PLAY); y += RH;
       nav_row(y, "ph_down", TINT_BLUE, T("Downloads"), NULL, P_DL); y = grp_end();
@@ -403,7 +560,7 @@ static float main_list(float y) {
         icon_draw(in ? "st_out" : "ph_chev", bx - 20, by - 20, 40, in ? RGB(0xf0, 0x7a, 0x7a) : WHITE_A(240)); hit_act(bx - 44, by - 44, 88, 88, logout_act, 0, 0); y = grp_end(); }
   return y; }
 /* the first page as a picture under a sub-page being swiped away (nothing in it takes the finger) */
-static int page_parent(int p) { return p == P_SUBS || p == P_AUDIO ? P_PLAY : P_MAIN; } /* Subtitles and Audio live inside Playback */
+static int page_parent(int p) { return p == P_SUBS || p == P_AUDIO ? P_PLAY : p == P_ROWS ? P_LOOK : P_MAIN; } /* Subtitles and Audio live inside Playback */
 static void s_list(void) { float y = INS_T + 150 - S.v[P_MAIN].pos; nsw = nch = 0; phone_col_push(1100); main_list(y); phone_col_pop(); s_head(T("Settings"), S.v[P_MAIN].pos); } /* (in its column, as when shown: no jump as it lands) */
 /* a page's own rows (the list, Playback, Subtitles...): drawn where it is, or under the one swiped back from */
 /* Trakt: connected once with its device code (the code shown big, Trakt's page opened with it copied), then a switch
@@ -487,7 +644,9 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
     case P_DL: title = T("Downloads"); y = dl_page(y); break;
     case P_TRAKT: title = "Trakt"; y = trakt_page(y); break;
     case P_AUDIO: title = T("Audio"); break; /* (gone: its one row is in Playback) */
-    case P_LOOK: title = T("Appearance"); y = look_preview(y); grp(y, 2);
+    case P_PROF: title = T("Profiles"); y = prof_page(y); break;
+    case P_ROWS: title = T("Arrange rows"); y = rows_page(y); break;
+    case P_LOOK: title = T("Appearance"); y = look_preview(y); grp(y, 1); nav_row(y, NULL, 0, T("Arrange rows"), NULL, P_ROWS); y = grp_end(); grp(y, 2);
       ch_row(y, T("Accent colour"), NULL, "accent", ACCENTS, N(ACCENTS), "logo"); y += RH;
       ch_row(y, T("Spoilers"), NULL, "spoilers", SPOILO, N(SPOILO), "off"); y = grp_end();
       { /* the colours: the two that follow the title (its logo, its artwork), then the twenty-eight (graphite last), in a centred grid of fives; held, a bubble of glass lifts over the colour under the finger and follows it across, picking as it goes */
@@ -540,11 +699,11 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       /* the app: its mark and version */
       { float cx = SB_W / 2; gfx_rrect_v(cx - 56, y, 112, 112, 56, RGB(0x6a, 0x45, 0xe0), RGB(0x2f, 0x1a, 0x9e)); icon_draw("o_play", cx - 40, y + 14, 84, WHITE_A(255));
         text_draw("Stremio Origin", cx, y + 132, F_H2, 800, TXT, -0.3f, 0, ALIGN_CENTER); text_draw(T1("Version {v}", "v", update_current()), cx, y + 180, F_SMALL, 600, TXT3, 0, 0, ALIGN_CENTER); y += 240; }
-      int nr = 2 + (av ? 1 : 0) + (update_note_count() || 1 ? 1 : 0); grp(y, nr);
+      int cr = crashrep_available(), nr = 2 + (av ? 1 : 0) + (update_note_count() || 1 ? 1 : 0) + cr; grp(y, nr);
       if (av) { act_row(y, "st_update", TINT_GREEN, st == UPD_INSTALLING ? T1("Installing version {v}…", "v", av) : T1("Install version {v}", "v", av), update_msg()[0] ? update_msg() : T("Downloads, checks and installs it; the app opens again by itself"), install_act, 0); y += RH; }
       act_row(y, "st_update", TINT_BLUE, T("Check for updates"), st == UPD_CHECKING ? T("Checking for updates…") : st == UPD_ERROR ? T("Could not check for updates") : av ? T1("Version {v} is available", "v", av) : st == UPD_NONE ? T("You have the latest version") : "", check_act, 0); y += RH;
       act_row(y, "st_new", TINT_PURPLE, T("What\xe2\x80\x99s new"), T1("Version {v}", "v", update_current()), news_act, 0); y += RH;
-      act_row(y, "st_logs", TINT_GREY, T("Share logs"), S.code[0] ? T1("Code {c}: give it with what happened", "c", S.code) : T("Share the code and describe the issue"), logs_act, 0); y = grp_end();
+      act_row(y, "st_logs", TINT_GREY, T("Share logs"), S.code[0] ? T1("Code {c}: give it with what happened", "c", S.code) : T("Share the code and describe the issue"), logs_act, 0); if (cr) { y += RH; sw_row(y, T("Send crash and device reports"), NULL, "crashReports", 1); } y = grp_end(); /* (one switch, on unless switched off: crash reports and the device reports, the owner, 2026-12-01) */ /* (a build that can send them: only after a crash, sealed, kept 30 days) */
       { /* the fine print, in short points: what it is, what it is not, TMDB's credit (their logo and their words) */
         static const char *PTS[] = { "Unofficial client for Stremio addons. Stremio is a trademark of its owner; this app is not affiliated with it.",
           "This product uses the TMDB API but is not endorsed or certified by TMDB",
@@ -561,16 +720,16 @@ static void s_draw(void) {
   if (S.page != P_MAIN && !sbGo) { ph_drag(0, INS_T, SB_W, SB_H - INS_T - INS_B - BAR_H, &sb, 0); sb.free = 1; sb.max = 0; } /* (opened from elsewhere: the same slide, that page under it) */
   if (sb.drag) { sbWas = 1; sbX = -sb.pos < 0 ? 0 : -sb.pos; }
   else { if (sbWas) { sbWas = 0; sbGo = sbX > SB_W * 0.28f || sb.vel < -900; } sb.vel = 0; float to = sbGo ? SB_W : 0; sbX += (to - sbX) * clampf(phDt * 14, 0, 1); if (fabsf(to - sbX) < 1) sbX = to;
-    if (sbGo && sbX >= SB_W - 1) { int toPage = page_parent(S.page); sbGo = 0; sbX = 0; sb.pos = 0; if (direct) { extern int phoneSwipeBack; void app_ambient_cut(void); extern Screen phDl; phoneSwipeBack = 1; S.page = P_MAIN; app_back(); app_ambient_cut(); gfx_rect(0, 0, SB_W, SB_H, PAGE | 0xff000000u); phDl.draw(); return; } /* (the glows went with the page: not faded out again over Downloads; Downloads drawn in this frame too, never an empty one) */ /* (its Back sees it was opened from there and lets the app go back) */ /* back to where it was opened from, already in view */ S.page = toPage; sbLanded = 1; } else if (!sbGo) sb.pos = -sbX; }
+    if (sbGo && sbX >= SB_W - 1) { int toPage = page_parent(S.page); sbGo = 0; sbX = 0; sb.pos = 0; if (direct) { extern int phoneSwipeBack; void app_ambient_cut(void); extern Screen phDl; phoneSwipeBack = 1; S.page = P_MAIN; app_back(); app_ambient_cut(); gfx_rect(0, 0, SB_W, SB_H, PAGE | 0xff000000u); dsc()->draw(); return; } /* (the glows went with the page: not faded out again over Downloads; Downloads drawn in this frame too, never an empty one) */ /* (its Back sees it was opened from there and lets the app go back) */ /* back to where it was opened from, already in view */ S.page = toPage; sbLanded = 1; } else if (!sbGo) sb.pos = -sbX; }
   v = &S.v[S.page]; /* (landed this frame: the page now shown is drawn at its own scroll, never the one it left (a frame of it drawn at the other's place)) */
   int under = sbX > 1 && S.page != P_MAIN; /* the list under the page being swiped away */ sbKNow = direct && S.page != P_MAIN ? sbX / SB_W : 0;
   static int lastPage = -1, dir = 1; static Tween pa; if (lastPage != S.page) { if (sbLanded) { sbLanded = 0; lastPage = S.page; tween_set(&pa, 1); } else { dir = S.page > lastPage ? 1 : -1; if (lastPage >= 0) { tween_set(&pa, 0); tween_to(&pa, 1, 0.32f, EASE_WEB); } else tween_set(&pa, 1); lastPage = S.page; } } tween_tick(&pa, phDt);
   if (under) { int was = S.page, hn = hit_count(); S.page = P_MAIN; extern int phGhost, phGhostGlass; if (!direct) { ph_glass_grab(); phGhostGlass = 1; } /* (the list's own glass: the page and its glows, grabbed before the list: it looks as it will once there) */ phGhost = 1; gfx_offset_push(-(SB_W - sbX) / SB_W * 0.25f * fminf(SB_W, 1100), 0); /* (a quarter of what it shows: on a tablet its column stays in view) */
-    if (direct) { extern Screen phDl; Scr sv = SCR; SCR = SCR_DISC; gfx_rect(0, 0, SB_W, SB_H, PAGE | 0xff000000u); phDl.draw(); SCR = sv; } else if (page_parent(was) != P_MAIN) { int pp = page_parent(was); S.page = pp; nsw = nch = 0; const char *tt = T("Settings"); float yy = INS_T + 150 - S.v[pp].pos; phone_col_push(1100); page_body(pp, yy, &tt); phone_col_pop(); s_head(tt, S.v[pp].pos); } else s_list(); /* under it: its parent page (Playback under Subtitles and Audio) */ /* under it: the page it was opened from (Downloads), else the list */
+    if (direct) { extern Screen phDl; Scr sv = SCR; SCR = dscId; gfx_rect(0, 0, SB_W, SB_H, PAGE | 0xff000000u); dsc()->draw(); SCR = sv; } else if (page_parent(was) != P_MAIN) { int pp = page_parent(was); S.page = pp; nsw = nch = 0; const char *tt = T("Settings"); float yy = INS_T + 150 - S.v[pp].pos; phone_col_push(1100); page_body(pp, yy, &tt); phone_col_pop(); s_head(tt, S.v[pp].pos); } else s_list(); /* under it: its parent page (Playback under Subtitles and Audio) */ /* under it: the page it was opened from (Downloads), else the list */
     gfx_offset_pop(); phGhost = 0; phGhostGlass = 0; S.page = was; hit_trim(hn);
     gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(40 * (1 - sbX / SB_W)))); /* (a light shade only: no brightness jump as it lands) */ gfx_rect(sbX, 0, SB_W, SB_H, PAGE | 0xff000000u); { void app_ambient_at(float dx); gfx_clip_push(sbX, 0, SB_W, SB_H); app_ambient_at(sbX); gfx_clip_pop(); } gfx_offset_push(sbX, 0); } /* the page being swiped away keeps its glows (they go with it) */
   gfx_offset_push(dir * 90 * (1 - pa.v), 0); gfx_opacity_push(0.2f + 0.8f * pa.v);
-  ph_glass_grab(); /* (the page under the cards, for their glass) */
+  { static int slid; int slide = under || pa.v < 0.999f || sbX > 0.5f; float app_ambient_k(void); float ak = app_ambient_k(); ph_glass_grab_page(slide || slid || (ak > 0.001f && ak < 0.999f)); slid = slide; } /* (and while its glows fade in, coming from Home: the cards follow the fade, never brighten in steps) */ /* (the frame after a slide grabbed fresh too: the copy made during it held the list under the page, white cards for 0.25 s) */ /* (the page under the cards, for their glass: kept while it is only the page's glows, fresh while a page slides) */
   float y = INS_T + 150 - v->pos; const char *title = T("Settings");
   subPrevOn = 0; phone_col_push(1100); y = page_body(S.page, y, &title);
   if (subPrevOn) { float ph = (SB_W - 2 * PAD) * 9 / 16, pin = INS_T + 96; sub_preview_draw(ph < SB_H * 0.42f && subPrevY < pin ? pin : subPrevY); } /* (Subtitles: its preview pinned under the bar while the rows under it scroll, where it is short enough to) */
@@ -581,12 +740,15 @@ static void s_draw(void) {
   s_head(title, v->pos);
   if (under) gfx_offset_pop();
 }
+static void ar_done_go(void) { direct = 1; dscP = &phHome; dscId = SCR_HOME; if (!sb.drag) sbGo = 1; } /* (as a swipe back, to Home under it) */
 static int s_key(int k) { if (k == K_BACK) { if (ph_sheet_on()) return 0; if (direct && S.page == P_MAIN) { direct = 0; return 0; } /* back where it was opened from */ if (S.page != P_MAIN) { if (!sb.drag) sbGo = 1; return 1; } return 0; } /* (Back: the page slides away as the swipe takes it, onto the one under it) */ if (k == K_CH_UP) { S.v[S.page].pos = 0; return 1; } return 0; }
 static void phSet_out(float k) { phone_out(s_draw, k); }
 static void s_leave(void) { direct = 0; }
 int ph_settings_direct(void) { return direct; }
 Screen phSet = { s_enter, s_leave, s_key, NULL, s_draw, NULL, NULL, NULL, NULL, phSet_out };
+void ph_settings_arrange_from_home(const char *title) { arOpenPress = ph_last_press(); snprintf(arWant, sizeof arWant, "%s", title ? title : ""); phSettingsPage = P_ROWS; dscP = &phHome; dscId = SCR_HOME; arMode = 1; arSeen = app_now() + 1; pplat_haptic_k(HK_PICK, 0.9f); app_go(SCR_SET, NULL, 0); }
 void ph_settings_open_about(void) { app_go(SCR_SET, NULL, 0); S.page = P_ABOUT; }
+void ph_settings_open_rows(void) { app_go(SCR_SET, NULL, 0); S.page = P_ROWS; if (getenv("SB_ROWS_MODE")) { arMode = 1; arSeen = app_now() + 5; } } /* (development: SB_OPEN=rows, SB_ROWS_MODE=1 in arrange mode) */
 void ph_settings_dev(const char *a) { ph_settings_open_about(); if (!strcmp(a, ":logs")) logs_act(0, 0); else if (!strcmp(a, ":check")) check_act(0, 0); else if (!strcmp(a, ":news")) news_act(0, 0); } /* (development: SB_OPEN="about", "about:logs", "about:check") */
 void settings_open_about(void) { ph_settings_open_about(); }
 void settings_open_usb(void) { app_go(SCR_SET, NULL, 0); }

@@ -4,7 +4,7 @@
 #   tools/build-engine.sh mac    -> build/mac/libsbengine.dylib    (the Mac preview)
 #   tools/build-engine.sh android-arm64 -> build/phone-arm64-v8a/libsbengine.so    (the phone, NDK, API 24, libc++ inside)
 #   tools/build-engine.sh android-armv7 -> build/phone-armeabi-v7a/libsbengine.so
-# Engine: github.com/NuvioMedia/nuvio-engine (GPL-3.0) at a pinned commit, libtorrent 2.0.12, Boost
+# Engine: the torrent engine (its source and licence in the README's Credits) at a pinned commit, libtorrent 2.0.12, Boost
 # 1.86, plus tools/engine/engine.patch (streaming window that frees far pieces from flash, live rate
 # limits, verified pieces served from disk in 256 KB reads, no UPnP/NAT-PMP, a window that scales down to
 # 24 MB and can change while playing, libtorrent settings by name, payload deleted with its torrent). No OpenSSL: peer encryption works,
@@ -40,7 +40,7 @@ case "$TARGET" in
 esac
 TC="$W/tc-$TARGET"; mkdir -p "$TC"
 case "$TARGET" in android-*)   # the NDK's own toolchain: c++_static, so the library needs no libc++_shared.so
-  NDK="${NDK:-$HOME/stremiobrew-build/android/sdk/ndk/27.2.12479018}"; NBIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+  NDK="${NDK:-$HOME/origin-build/android/sdk/ndk/27.2.12479018}"; NBIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"
   printf '#!/bin/sh\nexec "%s" --target=%s "$@"\n' "$NBIN/clang++" "$TRIPLE" > "$TC/c++"; chmod 755 "$TC/c++"
   TCARGS=(-DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static) ;;
 *)

@@ -81,7 +81,7 @@ static void off_sign(float x, float y, float is, uint32_t under) { /* the broadc
 /* a channel's mark on a tile or row: LIVE (red, breathing) or off air, only once tried, fading in as it comes */
 static void state_mark(const char *id, float x, float y, float r, int playing) {
   int st = playing ? 1 : live_reach(id);
-  static struct { char id[64]; int st; double at; } MK[256]; unsigned hh = 2166136261u; for (const char *p = id; *p; p++) hh = (hh ^ (unsigned char)*p) * 16777619u;
+  static struct { char id[SB_ID]; int st; double at; } MK[256]; unsigned hh = 2166136261u; for (const char *p = id; *p; p++) hh = (hh ^ (unsigned char)*p) * 16777619u;
   int mi = hh & 255; if (strcmp(MK[mi].id, id) || MK[mi].st != st) { snprintf(MK[mi].id, sizeof MK[mi].id, "%s", id); MK[mi].st = st; MK[mi].at = app_now(); }
   float mk = (float)((app_now() - MK[mi].at) / 0.35); mk = mk < 0 ? 0 : mk > 1 ? 1 : mk; mk = mk * mk * (3 - 2 * mk); if (mk <= 0.003f || !st) return;
   gfx_opacity_push(mk);
@@ -351,14 +351,14 @@ int ph_live_band(const Item **items) { band_fresh(); *items = band.items; return
 const Item *ph_live_band_item(int i) { band_fresh(); return i >= 0 && i < band.n ? &band.items[i] : NULL; }
 /* each badge glides to its place as the row changes (a channel watched goes first), a new one fades in; the row
    itself opens as it first comes (the rows under it move down with it, never a jump) */
-static struct { char id[64]; float x, a; int seen; } BG[32];
+static struct { char id[SB_ID]; float x, a; int seen; } BG[32];
 float ph_live_row(float y, Scroll *s, int rowIdx, HitFn focus, int focusedIdx) {
   band_fresh(); static float open; float dt = phDt; open += ((band.n > 0 ? 1.f : 0.f) - open) * clampf(dt * 7, 0, 1); if (open < 0.002f) { open = 0; return 0; } if (open > 0.998f) open = 1;
   const float D = 148, gap = 22, top = 52, nameH = text_line_height(F_SMALL) + 12, h0 = top + D + nameH + 36; float ok = open * open * (3 - 2 * open), h = h0 * ok;
   for (int k = 0; k < 32; k++) BG[k].seen = 0;
   if (y + h < -10 || y > SB_H + 10 || band.n <= 0) { scroll_tick(s); return h; }
   gfx_opacity_push(ok);
-  text_draw(T("Live TV"), PAD, y + 6, F_H2 - 2, 800, TXT, -0.3f, SB_W - 2 * PAD, ALIGN_START);
+  ph_row_name(T("Live TV"), y, F_H2 - 2, top); /* (held: Arrange rows at Live TV) */
   s->max = band.n * (D + gap) - gap + 2 * PAD - SB_W; if (s->max < 0) s->max = 0; scroll_tick(s); ph_drag(0, y + top, SB_W, D + nameH, s, 0);
   int rtl = app_rtl(); const char *ids[20], *tys[20]; int nv = 0;
   for (int i = 0; i < band.n; i++) { const Item *it = &band.items[i]; float tx = i * (D + gap); int bk = -1, fr = -1;

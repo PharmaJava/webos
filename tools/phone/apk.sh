@@ -14,7 +14,7 @@ TASK="assemble$(tr '[:lower:]' '[:upper:]' <<< "${MODE:0:1}")${MODE:1}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PHONE="$ROOT/android-phone"
-TOOLS="$HOME/stremiobrew-build/android"
+TOOLS="$HOME/origin-build/android"
 KEYS="$TOOLS/keys"
 PROPS="$KEYS/phone.properties"
 

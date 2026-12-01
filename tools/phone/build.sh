@@ -8,7 +8,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; TP="$ROOT/third_party"
 T="${1:-mac}"; B="$ROOT/build/phone-$T"; mkdir -p "$B/tp/ass" "$B/obj"
-PRIV="$HOME/stremiobrew-build"; NDK="${NDK:-$PRIV/android/sdk/ndk/27.2.12479018}"; API="${API:-24}"
+PRIV="$HOME/origin-build"; NDK="${NDK:-$PRIV/android/sdk/ndk/27.2.12479018}"; API="${API:-24}"
 OPT="-O2 -gline-tables-only -fno-strict-aliasing -ffunction-sections -fdata-sections -ffile-prefix-map=$ROOT=/app"   # (line tables: a crash or a freeze named to the file and line, from the kept unstripped copy; the shipped library is stripped)
 case "$T" in
   mac) MACSDL="${MACSDL:-$PRIV/mac/sdl2}"; CC=cc; CXX=c++; AR=ar
@@ -28,10 +28,10 @@ GITREV=$(git -C "$ROOT" rev-parse --short=10 HEAD 2>/dev/null || echo unknown)$(
 CFLAGS="$OPT -std=c11 -D_GNU_SOURCE -I$B -DSB_GITREV=\"$GITREV\" -DSB_PHONE=1 -DSB_APP_ID=\"app.stremioorigin.phone\" -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers $TFLAGS -I$ROOT/src -I$TP/freetype/include -I$TP/harfbuzz/src -I$TP/fribidi/lib -I$TP/config/fribidi -I$TP/cjson -I$TP/stb -I$TP/qrcodegen -I$TP/webp -I$TP/crypto -I$TP/libass"
 
 # ---- built-in keys ------------------------------------------------------------------------
-# The app's own keys (Trakt, TMDB) come from a private file outside the repo, KEYS=~/stremiobrew-build/keys.env
+# The app's own keys (Trakt, TMDB) come from a private file outside the repo, KEYS=~/origin-build/keys.env
 # by default (TRAKT_CLIENT_ID=..., TMDB_API_KEY=...; Trakt's app signs in with PKCE: no secret). They go into build/phone-<target>/sbkeys.h, scrambled so they are
 # not plain text in the binary. Without the file the build still works: each then needs a user's own key.
-KEYS="${KEYS:-$HOME/stremiobrew-build/keys.env}"
+KEYS="${KEYS:-$HOME/origin-build/keys.env}"
 python3 - "$KEYS" "$B/sbkeys.h" <<'PY'
 import os, sys, hashlib
 src, out = sys.argv[1], sys.argv[2]; kv = {}
@@ -43,8 +43,38 @@ def arr(name):
     v = kv.get(name, '').encode(); pad = hashlib.sha256(b'sb:' + name.encode()).digest()
     return 'static const unsigned char SBK_%s[] = { %s0 }, SBK_%s_PAD[32] = { %s };\n#define SBK_%s_LEN %d\n' % (name, ''.join('%d,' % (c ^ pad[i % 32]) for i, c in enumerate(v)), name, ','.join(str(x) for x in pad), name, len(v))
 body = '/* made by tools/build.sh from the private keys file: never commit */\n' + arr('TRAKT_CLIENT_ID') + arr('TMDB_API_KEY')
+# the crash relay's address (tools/crashrelay): only in a build asked to send (SB_PHONE_CRASH=1: CRASH_URL from the keys
+# file; or $SB_CRASH_URL), never by default: no build that sends goes on a device until the owner says so (SHARE 38)
+crash = os.environ.get('SB_CRASH_URL') or (kv.get('CRASH_URL', '') if os.environ.get('SB_PHONE_CRASH') == '1' else '')
+if crash and not ((crash.startswith('https://') or crash.startswith('http://127.0.0.1:')) and all(c.isalnum() or c in ':/.-_' for c in crash)): crash = ''
+body += '#define SB_CRASH_URL "%s"\n' % crash
 if not os.path.isfile(out) or open(out).read() != body: open(out, 'w').write(body)
+print('== crash reports: %s' % ('ON (this build sends)' if crash else 'off'))
 print('== keys built in: %s' % (', '.join(n for n in ('TRAKT_CLIENT_ID', 'TMDB_API_KEY') if kv.get(n)) or 'none (%s)' % src))
+# the account entries' secret (SBX_G1, SBX_G2...: one per generation): never whole in the binary. A table of 256
+# bytes that look random, and per generation two index rows and a correction row: byte i of the secret is
+# T[A[i]] ^ T[B[i]] ^ C[i] (core/sbx.c). The layout is drawn from the secrets themselves, so the header is the same
+# for the same file. No SBX_G1: SBX_GEN 0, and the account entries are never read or written.
+import hmac
+gens = []
+g = 1
+while kv.get('SBX_G%d' % g): gens.append(bytes.fromhex(kv['SBX_G%d' % g])); g += 1
+out2 = os.path.join(os.path.dirname(out), 'sbxk.h')
+if gens:
+    seed = hashlib.sha256(b''.join(gens)).digest(); ctr = [0]
+    def stream(n):
+        o = b''
+        while len(o) < n: ctr[0] += 1; o += hmac.new(seed, b'L' + ctr[0].to_bytes(4, 'big'), hashlib.sha256).digest()
+        return o[:n]
+    T = stream(256); rows = []
+    for s in gens:
+        A = stream(32); B = stream(32); C = bytes(s[i] ^ T[A[i]] ^ T[B[i]] for i in range(32)); rows.append((A, B, C))
+    L = lambda b: ','.join(str(x) for x in b)
+    body2 = '/* made by tools/build.sh from the private keys file: never commit */\n#define SBX_GEN %d\nstatic const unsigned char SBX_T[256] = { %s };\n' % (len(gens), L(T))
+    body2 += 'static const unsigned char SBX_R[%d][3][32] = { %s };\n' % (len(gens), ', '.join('{ { %s }, { %s }, { %s } }' % (L(a), L(b), L(c)) for a, b, c in rows))
+else: body2 = '/* made by tools/build.sh: no account secret in the keys file */\n#define SBX_GEN 0\n'
+if not os.path.isfile(out2) or open(out2).read() != body2: open(out2, 'w').write(body2)
+print('== account entries: %s' % ('generation %d' % len(gens) if gens else 'off (no secret)'))
 PY
 
 # ---- third-party, once per target (as tools/build.sh builds it) ----
@@ -66,11 +96,11 @@ if [ ! -f "$B/tp/libass.a" ]; then echo "== libass ($T)"
 # ---- the app ----
 echo "== phone ($T)"; OBJS=()
 for f in "$TP"/crypto/*.c; do o="$B/tp/crypto_$(basename "${f%.c}").o"; [ -f "$o" ] && [ "$o" -nt "$f" ] || $CC -w $OPT -I$TP/crypto -c "$f" -o "$o"; OBJS+=("$o"); done
-SCREENS=$(ls "$ROOT"/src/screens/*.c | grep -v -E '/(board|detail|cwmenu|lib|search|settings|login|livehub)\.c$')   # the phone has its own in their places
+SCREENS=$(ls "$ROOT"/src/screens/*.c | grep -v -E '/(board|detail|cwmenu|lib|search|settings|login|livehub|whos|crashcard|pstudio|tasteoffer)\.c$')   # the phone has its own in their places
 CORE=$(ls "$ROOT"/src/core/*.c | grep -v -E '/(castlink)\.c$')   # (the TV's cast receiver: a phone is never one)
 for f in $CORE "$ROOT"/src/ui/*.c $SCREENS "$ROOT"/src/main.c "$ROOT"/src/phone/*.c $PLATSRC; do   # (applog.c every time: it names the build, SB_GITREV, that crash addresses belong to)
   o="$B/obj/$(echo "${f#$ROOT/src/}" | tr / _).o"; FL="$CFLAGS"; case "$f" in *.m) FL="${CFLAGS/-std=c11/}";; esac
-  if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ "$f" = "$ROOT/src/core/applog.c" ] || [ -n "$(find "$ROOT/src" -name '*.h' -newer "$o" | head -1)" ] || [ "$B/sbkeys.h" -nt "$o" ]; then $CC $FL -c "$f" -o "$o"; fi; OBJS+=("$o"); done
+  if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ "$f" = "$ROOT/src/core/applog.c" ] || [ -n "$(find "$ROOT/src" -name '*.h' -newer "$o" | head -1)" ] || [ "$B/sbkeys.h" -nt "$o" ] || [ "$B/sbxk.h" -nt "$o" ]; then $CC $FL -c "$f" -o "$o"; fi; OBJS+=("$o"); done
 if [ "$T" = mac ]; then $CXX $OPT -o "$B/stremioorigin-phone" "${OBJS[@]}" "$B/tp/libass.a" "$B/tp/libtp.a" $LIBS; OUT="$B/stremioorigin-phone"
 else $CXX $OPT -shared -Wl,--gc-sections -Wl,-soname,libmain.so -Wl,--no-undefined -o "$B/libmain.dbg.so" "${OBJS[@]}" "$B/tp/libass.a" "$B/tp/libtp.a" $LIBS
   "$BIN/llvm-strip" -o "$B/libmain.so" "$B/libmain.dbg.so"; OUT="$B/libmain.so"; fi
