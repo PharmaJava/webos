@@ -1,6 +1,11 @@
 {
- "version": "1.5.5",
+ "version": "1.5.6",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Spanish from Spain",
+   "text": "Titles, descriptions and posters in Spain’s Spanish (or Latin America’s, in Settings, Language). The Library in your language too."
+  },
   {
    "icon": "wn_new",
    "title": "Netflix, Prime Video, HBO Max and more",
