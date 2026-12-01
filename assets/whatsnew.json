@@ -1,6 +1,11 @@
 {
- "version": "1.5.6",
+ "version": "1.5.7",
  "items": [
+  {
+   "icon": "wn_av",
+   "title": "Zoom without cutting heads",
+   "text": "On films in cinema shape, Zoom fills the screen and no more: the top and bottom stay in the picture."
+  },
   {
    "icon": "wn_new",
    "title": "Spanish from Spain",
