@@ -487,12 +487,16 @@ static void go_act(int a, int b) { (void)b; if (a == 1) { phone_keyboard(0); app
   { const char *at = strchr(G.email, '@'); if (!G.email[0]) { g_error(0, T("Enter your email")); return; } if (!at || at == G.email || !strchr(at, '.')) { g_error(0, T("That email doesn\u2019t look right")); return; } }
   if (!G.pass[0]) { g_error(1, T("Enter your password")); return; } G.busy = 1; phone_keyboard(0); sb_login(G.email, G.pass, on_login, NULL); }
 static void g_changed(void) { if (G.err[0] && (G.errF == G.field || G.errF == 2)) G.err[0] = 0; } /* (typing again: the error goes) */
-static TEd gE, gP; static TEd *g_ed(void) { if (!gE.s) { gE.changed = gP.changed = g_changed; gE.s = G.email; gE.cap = sizeof G.email; gE.lower = 1; gP.s = G.pass; gP.cap = sizeof G.pass; } return G.field ? &gP : &gE; }
+static TEd gE, gP; static TEd *g_ed(void) { if (!gE.s) { gE.changed = gP.changed = g_changed; gE.s = G.email; gE.cap = sizeof G.email; gE.lower = 1; gE.kind = TED_EMAIL; gE.maxCh = 0; gP.kind = TED_PASS; gP.s = G.pass; gP.cap = sizeof G.pass; } return G.field ? &gP : &gE; }
 static void field2_act(int a, int b) { (void)b; G.field = a; phone_keyboard(1); }
 static void g_text(const char *t) { char *f = G.field ? G.pass : G.email; if (G.err[0] && (G.errF == G.field || G.errF == 2)) G.err[0] = 0; /* typing again: it goes */ (void)f; ted_insert(g_ed(), t); }
 static Orbs gOrbs; static double gT0;
 static void g_enter(const void *p) { (void)p; bg_clear(); if (!G.email[0]) { const char *em = js_str(store_node("user"), "email", ""); if (*em) { snprintf(G.email, sizeof G.email, "%s", em); G.field = 1; } } /* (signed in before: its email already there) */ G.busy = 0; memset(&gOrbs, 0, sizeof gOrbs); orbs_place(&gOrbs, 0, 2.2f); gT0 = app_now(); }
-static void link_act(int a, int b) { (void)b; phone_keyboard(0); pplat_open_url(a ? "https://www.strem.io/reset-password/" : "https://web.stremio.com/#/intro?form=sign-up"); }
+static void link_act(int a, int b) { (void)b;
+  if (a) { /* Forgot password: Stremio's page for the email typed, as its web app opens it (the bare page is a 404) */
+    const char *at = strchr(G.email, '@'); if (!G.email[0]) { g_error(0, T("Enter your email")); return; } if (!at || at == G.email || !strchr(at, '.') || strchr(G.email, ' ')) { g_error(0, T("That email doesn\xe2\x80\x99t look right")); return; }
+    char u[400]; snprintf(u, sizeof u, "https://www.strem.io/reset-password/%s", G.email); phone_keyboard(0); pplat_open_url(u); return; }
+  phone_keyboard(0); pplat_open_url("https://web.stremio.com/#/intro?form=sign-up"); }
 void ph_liquid_bubble(float x, float y, float w, float h, float r, float press); void ph_glass_grab_liquid(void);
 /* a field as a line: its words over a hairline that turns the accent while typing in it */
 /* an error under its place: a red dot and a short line, coming in; returns the room it takes */
@@ -519,7 +523,7 @@ static void g_draw(void) {
   { orbs_step(&gOrbs, app_dt(), 0, 1, 2.2f); Orbs w = gOrbs; for (int i = 0; i < 2; i++) { float ph = i * 2.1f; w.p[i][0] += sinf(t * 0.55f + ph) * SB_W * 0.07f; w.p[i][1] += cosf(t * 0.43f + ph * 1.3f) * SB_H * 0.05f; } /* the start screen's glows, drifting on */
     uint32_t sv[4] = { ACC, ACC2, ACC3, ACC_D }; ACC = 0xff8c5cffu; ACC2 = 0xffb794ffu; ACC3 = 0xffc9b8ffu; ACC_D = 0xff5b34e6u; orbs_draw(&w, 1); ACC = sv[0]; ACC2 = sv[1]; ACC3 = sv[2]; ACC_D = sv[3]; }
   ph_glass_grab_liquid(); /* the glows under the mark's glass */
-  int typing = SDL_IsTextInputActive(); float X = PAD + 8, W = SB_W - 2 * X;
+  int typing = SDL_IsTextInputActive() || phone_keyboard_on(); float X = PAD + 8, W = SB_W - 2 * X; /* (the system's own field: SDL's input never starts, the keyboard's state says it) */
   if (typing) hit_act(0, 0, SB_W, SB_H, kb_off_act, 0, 0); /* a tap outside the fields: the keyboard goes */
   float kb = clampf(KB_H / (SB_H * 0.3f), 0, 1), y = INS_T + SB_H * 0.1f * (1 - kb) + 24 * kb; /* the keyboard up: the mark goes to the top, still there */
   gfx_opacity_push(in);
@@ -553,8 +557,8 @@ static void g_draw(void) {
 }
 static int g_key(int k) { char *f = G.field ? G.pass : G.email;
   if (SDL_IsTextInputActive() && ted_key(g_ed(), k)) return 1;
-  if (k == K_BACK) { if (SDL_IsTextInputActive()) { if (f[0]) ted_backspace(g_ed()); else phone_keyboard(0); return 1; } app_quit(); return 1; }
-  if (k == K_OK) { if (SDL_IsTextInputActive() && !G.field) { G.field = 1; return 1; } go_act(0, 0); return 1; } return 0; }
+  if (k == K_BACK) { if (SDL_IsTextInputActive()) { if (f[0]) ted_backspace(g_ed()); else phone_keyboard(0); return 1; } if (phone_keyboard_on()) { phone_keyboard(0); return 1; } /* (the system's own field: it deletes itself; Back puts the keyboard away) */ app_quit(); return 1; }
+  if (k == K_OK) { if ((SDL_IsTextInputActive() || phone_keyboard_on()) && !G.field) { G.field = 1; return 1; } go_act(0, 0); return 1; } return 0; } /* (the email's Next: on to the password) */
 Screen phLogin = { g_enter, NULL, g_key, NULL, g_draw, NULL, NULL, g_text, NULL };
 
 /* ---- Search as a layer: it fades in over the page you are on, the keyboard comes up with it, Back fades it away ---- */

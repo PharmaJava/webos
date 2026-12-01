@@ -196,6 +196,7 @@ __attribute__((weak)) void pplat_field_show(const void *o, float x, float y, flo
 __attribute__((weak)) int pplat_field_take(char *out, int cap) { (void)out; (void)cap; return 0; }
 __attribute__((weak)) void pplat_field_hide(void) {}
 float ph_px_per_unit(void) { return pxPerUnit; }
+int phone_keyboard_on(void) { return kbOn; } /* (asked for: SDL's text input, or the system's own field) */
 void phone_keyboard(int on) { int nat = pplat_field_native(); if (!on) pplat_field_hide(); if (on && kbOn && KB_H > 0 && (nat || SDL_IsTextInputActive())) return; /* already up: not again */ if (on) { if (!nat) { if (SDL_IsTextInputActive()) SDL_StopTextInput(); SDL_StartTextInput(); } kbAt = app_now(); kbSeen = 0; } else if (kbOn && SDL_IsTextInputActive()) SDL_StopTextInput(); kbOn = on; } /* (nat: the system's own field brings its keyboard when it is drawn; SDL's hidden one never also comes up) */
 static void keyboard_tick(void) {
   static int n; if (!kbOn && KB_H <= 0.5f && (n++ % 30)) return; /* still: now and then only */

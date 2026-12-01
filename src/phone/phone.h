@@ -76,6 +76,7 @@ int   ph_tabw(void);               /* a tablet held sideways (the pages, not the
 #define TABW_H 1050.0f              /* (a 7" tablet sideways in units: from here on, things grow with the screen) */
 uint32_t ph_mark_colour(int m);  /* a Taste mark's colour (Love red, Like green, Not for me orange) */
 void  ph_mark_toast(int was, int now); /* "Loved" / "Liked" / "Not for me", or "<mark> removed", with its sign */
+int   phone_keyboard_on(void);      /* a field is being typed in (SDL's text input or the system's own field) */
 void  sheet_cover(float a);
 int   ph_over_bar(float y);         /* over the bar or its choices (a hold there is theirs) */
 void  ph_row_name(const char *title, float y, int fpx, float top); /* a Home row's name (held: Arrange rows at that row) */        /* a sheet with no card: the page dimmed and shut off under it */
