@@ -456,7 +456,7 @@ static void topnav_paint(void) {
 static Scr chipScr(int i) { return i == NAV_SEARCH ? SCR_SEARCH : i == NAV_SET ? SCR_SET : i == NAV_DISC ? SCR_DISC : i == NAV_HOME ? SCR_HOME : i == NAV_MOV ? SCR_MOVIES : i == NAV_SER ? SCR_SERIES : i == NAV_ANIME ? SCR_ANIME : SCR_LIB; }
 void topnav_focus(void) { topNav.active = 1; topnav_paint(); }
 void topnav_switch(int i) {
-  i = i < 0 ? 0 : i > 4 ? 4 : i;
+  i = i < 0 ? 0 : i > NAV_TAB_LAST ? NAV_TAB_LAST : i; /* (Stremio Claude: six tabs) */
   if (i == topNav.idx && (app_is_board(SCR) || SCR == SCR_SEARCH || SCR == SCR_SET)) return;
   { Scr c0 = (SCR == SCR_DETAIL || SCR == SCR_SIM) ? SCR_HOME : SCR; int cs = -1; for (int j = 0; j < NAV_FACE; j++) if (chipScr(j) == c0) cs = j;
     if (i == NAV_SEARCH || i == NAV_SET) { navf.kind = NAV_ZOOM; navf.x = topNav.chipX[i] + topNav.chipW[i] / 2; navf.y = 50; } else nav_slide(i >= cs ? 1 : -1); }
@@ -488,7 +488,7 @@ static int topnav_key(int k) {
     /* K_LEFT: on as from past Library (idx 5 - 1 = Library) */
   } else if (profiles_on() && topNav.idx == NAV_TAB_LAST && k == K_RIGHT) { topnav_flush(1); topNav.idx = NAV_FACE; topnav_paint(); return 1; }
   if (k == K_LEFT || k == K_RIGHT) {
-    int i = topNav.idx + (k == K_RIGHT ? 1 : -1); if (i < 0) i = 0; if (i > 4) i = 4;
+    int i = topNav.idx + (k == K_RIGHT ? 1 : -1); if (i < 0) i = 0; if (i > NAV_TAB_LAST) i = NAV_TAB_LAST; /* (Stremio Claude: six tabs) */
     if (i == topNav.idx) { nudge_start(&topNav.nudge, k); return 1; } /* the end of the bar */
     Scr t = chipScr(i);
     if ((t == SCR_SEARCH || t == SCR_SET) && SCR != t) { topnav_flush(1); topNav.idx = i; topnav_paint(); return 1; }
@@ -997,6 +997,7 @@ static void ptr_hide(void) { if (!PTR.on) return; PTR.on = 0; PTR.hasHv = 0; }
    ran again and the pointer was gone for good (only the arrows worked) until the app went to the background and back.
    The TV hides its cursor by itself: on an arrow key and after 5 s still (SDL_HINT_WEBOS_CURSOR_SLEEP_TIME) */
 static void ptr_put_away(void) { ptr_hide(); }
+static void ptr_back_away(void) { ptr_hide(); if (!PTR.tvHid) { PTR.tvHid = 1; plat_pointer_visible(0); } } /* (Stremio Claude: Back, the TV's own pointer too; it never sleeps by itself here) */
 void app_pointer_rest(void) { if (ptrFilm) return; if (PTR.on && !PTR.down) ptr_put_away(); } /* (out over the film by the wheel: it stays until Back) */ /* the film's controls faded by themselves: the pointer goes with them */
 #define PTR_IDLE 5.0 /* a hand held still this long: the pointer goes away, as on the TV's own screens */
 static void ptr_idle(void) { } /* Stremio Claude: a still hand keeps the pointer (only Back puts it away) */  /* (never while a press is held: a long press, the seek bar dragged) */
@@ -1065,13 +1066,13 @@ void app_key(int k, int down, int repeat) {
   /* OK over a film with the pointer out is the pointer's click, where it points (the TV's norm): on a control it pressed
      play/pause instead, the key going to the film and not to what was under the pointer */
   if (down && k == K_OK && !repeat && player_open() && ptrFilm) PTR.okPtr = 1; /* (Stremio Claude: over the film, the wheel pressed clicks where the pointer is) */
-  if (down && k == K_BACK && player_open() && ptrFilm) { ptrFilm = 0; ptr_put_away(); fprintf(stderr, "[ptr] put away over the film\n"); return; } /* (Back again leaves the film) */
+  if (down && k == K_BACK && player_open() && ptrFilm) { ptrFilm = 0; ptr_back_away(); fprintf(stderr, "[ptr] put away over the film\n"); return; } /* (Back again leaves the film) */
   if (k == K_OK && PTR.okPtr) { /* (the pages already follow the pointer with their focus) */
     if (down && !repeat) { PTR.okKeyAt = 0; app_pointer_button(1, PTR.x, PTR.y); PTR.okKeyAt = NOW; PTR.okPtr = 1; }
     else if (!down) { PTR.okPtr = 0; app_pointer_button(0, PTR.x, PTR.y); }
     return; } /* (the repeats of a held OK: the press is held as the pointer's own) */
   if (down && k == K_OK && !repeat && !player_open()) ptr_show(); /* Stremio Claude: the wheel pressed brings the pointer out (OK still does its job) */
-  if (down && k == K_BACK && !player_open()) { ptr_put_away(); PTR.arrowHid = 1; PTR.arrowAt = NOW; PTR.anchor = 0; } /* Stremio Claude: only Back puts the pointer away (not the arrows) */
+  if (down && k == K_BACK && !player_open()) { ptr_back_away(); PTR.arrowHid = 1; PTR.arrowAt = NOW; PTR.anchor = 0; } /* Stremio Claude: only Back puts the pointer away (not the arrows) */
   key_core(k, down, repeat);
 }
 /* where the focus is, as far as can be told from outside: the screen, the open sheet, the top bar, the centre of
