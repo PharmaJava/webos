@@ -22,8 +22,8 @@ static struct { int open, mode, sel, n, stage, wrong; char typed[8], first[8], t
 #define KH 86.0f
 #define GAP 18.0f
 
-int pin_is_set(void) { const char *p = store_get("parentPin", ""); return strlen(p) == 4; }
-static int pin_ok(const char *t) { return !strcmp(store_get("parentPin", ""), t); }
+int pin_is_set(void) { const char *p = store_root_get("parentPin", ""); return strlen(p) == 4; } /* (the account's: never one person's) */
+static int pin_ok(const char *t) { return !strcmp(store_root_get("parentPin", ""), t); }
 
 static void finish(int ok) {
   if (!P.open) return; P.open = 0; app_overlay = P.prev; PinDone d = P.done; void *ud = P.ud; P.done = NULL;
@@ -32,7 +32,7 @@ static void finish(int ok) {
 static void typed_full(void) {
   if (P.mode == PIN_CHECK) { if (pin_ok(P.typed)) { finish(1); return; } P.wrong = 1; P.shakeAt = app_now(); P.n = 0; P.typed[0] = 0; return; }
   if (!P.stage) { snprintf(P.first, sizeof P.first, "%s", P.typed); P.stage = 1; P.n = 0; P.typed[0] = 0; P.wrong = 0; return; }
-  if (!strcmp(P.first, P.typed)) { store_set("parentPin", P.typed); store_flush(); toast(T("Parent PIN saved"), 2200, NULL); finish(1); return; }
+  if (!strcmp(P.first, P.typed)) { store_root_set("parentPin", P.typed); store_flush(); toast(T("Parent PIN saved"), 2200, NULL); finish(1); return; }
   P.stage = 0; P.wrong = 2; P.shakeAt = app_now(); P.n = 0; P.typed[0] = 0;
 }
 /* the pad: 1 to 9, then Delete, 0, Cancel */
