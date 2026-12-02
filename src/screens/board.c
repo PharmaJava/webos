@@ -120,7 +120,7 @@ static int style_shown(void);
 static int LY(const Row *r) { return r->home ? style_shown() : 0; } /* (the layout drawn: it changes while the page has dipped out) */
 /* a row drawn with 16:9 cards: Continue Watching and Upcoming (wide), and a catalog whose addon gives landscape art
    (posterShape "landscape", #116: lcat), except in Cinema, whose catalogs are 16:9 already in their own way */
-#define WIDE(r) ((r)->wide || ((r)->lcat && LY(r) != LY_CINEMA))
+#define WIDE(r) ((r)->wide || (!(r)->round && !(r)->grid && LY(r) != LY_CINEMA)) /* (Stremio Claude: every row of cards 16:9, its art and the title's logo; round badges and grids as they are; Cinema's own) */
 #define BL(px) ((px) * 0.97f) /* a line's baseline below its top (Inter) */
 #define CI_W 336.0f    /* Cinema: every card 16:9, 5 and a peek across */
 #define CI_H 189.0f
