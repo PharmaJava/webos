@@ -36,11 +36,12 @@ case "$TARGET" in
   mac)   ZT=""; OUT="$ROOT/build/mac/libsbengine.dylib"; SYS=Darwin; PROC=aarch64 ;;
   android-arm64) ABI=arm64-v8a; TRIPLE=aarch64-linux-android24; OUT="$ROOT/build/phone-$ABI/libsbengine.so" ;;
   android-armv7) ABI=armeabi-v7a; TRIPLE=armv7a-linux-androideabi24; OUT="$ROOT/build/phone-$ABI/libsbengine.so" ;;
+  android-x86_64) ABI=x86_64; TRIPLE=x86_64-linux-android24; OUT="$ROOT/build/phone-$ABI/libsbengine.so" ;;   # (emulators and Chromebooks)
   *) echo "unknown target $TARGET"; exit 1 ;;
 esac
 TC="$W/tc-$TARGET"; mkdir -p "$TC"
 case "$TARGET" in android-*)   # the NDK's own toolchain: c++_static, so the library needs no libc++_shared.so
-  NDK="${NDK:-$HOME/origin-build/android/sdk/ndk/27.2.12479018}"; NBIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+  NDK="${NDK:-$HOME/stremiobrew-build/android/sdk/ndk/27.2.12479018}"; NBIN="$NDK/toolchains/llvm/prebuilt/$(uname -s | tr A-Z a-z)-x86_64/bin"
   printf '#!/bin/sh\nexec "%s" --target=%s "$@"\n' "$NBIN/clang++" "$TRIPLE" > "$TC/c++"; chmod 755 "$TC/c++"
   TCARGS=(-DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static) ;;
 *)

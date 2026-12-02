@@ -14,10 +14,10 @@ case "$T" in
   mac) MACSDL="${MACSDL:-$PRIV/mac/sdl2}"; CC=cc; CXX=c++; AR=ar
     TFLAGS="-DSB_MAC=1 -I$MACSDL/include -I$MACSDL/include/SDL2"; LIBS="$($MACSDL/bin/sdl2-config --static-libs) -Wl,-framework,OpenGL -Wl,-framework,AVFoundation -Wl,-framework,CoreMedia -Wl,-framework,CoreVideo -Wl,-framework,Foundation -Wl,-framework,QuartzCore -lcurl -liconv -lz"   # (AVFoundation: the preview plays the streams)
     PLATSRC="$ROOT/src/platform/mac/plat_mac.c $ROOT/src/platform/mac/mem_mac.c $ROOT/src/platform/mac/video_mac.c $ROOT/src/platform/mac/video_mac_av.m $ROOT/src/phone/mac/pplat_mac.c" ;;
-  arm64-v8a|armeabi-v7a) TRIPLE=$([ "$T" = arm64-v8a ] && echo aarch64-linux-android$API || echo armv7a-linux-androideabi$API)
-    BIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"; CC="$BIN/clang --target=$TRIPLE -fPIC"; CXX="$BIN/clang++ --target=$TRIPLE -fPIC"; AR="$BIN/llvm-ar"
+  arm64-v8a|armeabi-v7a|x86_64) TRIPLE=$(case "$T" in arm64-v8a) echo aarch64-linux-android$API ;; x86_64) echo x86_64-linux-android$API ;; *) echo armv7a-linux-androideabi$API ;; esac)   # (x86_64: emulators and Chromebooks)
+    BIN="$NDK/toolchains/llvm/prebuilt/$(uname -s | tr A-Z a-z)-x86_64/bin"; CC="$BIN/clang --target=$TRIPLE -fPIC"; CXX="$BIN/clang++ --target=$TRIPLE -fPIC"; AR="$BIN/llvm-ar"
     D="$B/deps"; [ -f "$D/lib/libcurl.so" ] || { echo "run tools/phone/build-deps.sh $T first"; exit 1; }
-    TFLAGS="-DSB_ANDROID=1 -I$D/include -DSB_REPO=\"android-phone\" -DSB_PKG_PREFIX=\"stremio-origin-phone-\" -DSB_PKG_SUFFIX=\"-$T.apk\""; LIBS="-L$D/lib -lSDL2 -lcurl -lGLESv2 -lEGL -llog -landroid -lz -lm -ldl -static-libstdc++"
+    TFLAGS="-DSB_ANDROID=1 -I$D/include -DSB_OWNER=\"PharmaJava\" -DSB_REPO=\"webos\" -DSB_PKG_PREFIX=\"stremio-claude-phone-\" -DSB_PKG_SUFFIX=\"-$T.apk\""; LIBS="-L$D/lib -lSDL2 -lcurl -lGLESv2 -lEGL -llog -landroid -lz -lm -ldl -static-libstdc++"
     PLATSRC="$ROOT/src/phone/android/plat_phone_android.c" ;;   # (updates: stremio-origin-phone-<x.y.z>-<abi>.apk from the stremio-origin/android-phone releases, the name tools/phone/apk.sh gives)
   *) echo "unknown target $T"; exit 1 ;;
 esac
@@ -85,8 +85,9 @@ if [ ! -f "$B/tp/libtp.a" ]; then echo "== third-party ($T)"; TPQ="-w $OPT"
   $CXX -w $OPT -std=c++11 -fno-exceptions -fno-rtti -DHAVE_FREETYPE=1 -DHAVE_PTHREAD=1 -I$TP/freetype/include -I$TP/harfbuzz/src -c "$TP/harfbuzz/src/harfbuzz.cc" -o "$B/tp/harfbuzz.o"
   for f in "$TP"/fribidi/lib/fribidi*.c; do $CC $TPQ -DHAVE_CONFIG_H -I$TP/config/fribidi -I$TP/fribidi/lib -c "$f" -o "$B/tp/fb_$(basename "${f%.c}").o"; done
   $CC $TPQ -c "$TP/cjson/cJSON.c" -o "$B/tp/cJSON.o"; $CC $TPQ -c "$TP/qrcodegen/qrcodegen.c" -o "$B/tp/qrcodegen.o"
-  for f in "$TP"/webp/src/dec/*.c "$TP"/webp/src/dsp/*.c "$TP"/webp/src/utils/*.c; do case "$(basename "$f")" in *enc*|*writer*|*quant_levels_utils*|*_sse*|*_msa*|*_mips*) continue;; esac
-    $CC $TPQ -DWEBP_REDUCE_CSP -I$TP/webp -c "$f" -o "$B/tp/webp_$(basename "${f%.c}").o"; done
+  for f in "$TP"/webp/src/dec/*.c "$TP"/webp/src/dsp/*.c "$TP"/webp/src/utils/*.c; do case "$(basename "$f")" in *enc*|*writer*|*quant_levels_utils*|*_msa*|*_mips*) continue;; *_sse*) [ "$T" = x86_64 ] || continue;; esac   # (x86_64: its SSE parts, chosen at run time)
+    WX=""; case "$(basename "$f")" in *_sse41*) WX="-msse4.1";; esac
+    $CC $TPQ $WX -DWEBP_REDUCE_CSP -I$TP/webp -c "$f" -o "$B/tp/webp_$(basename "${f%.c}").o"; done
   $AR rcs "$B/tp/libtp.a" "$B"/tp/*.o; fi
 if [ ! -f "$B/tp/libass.a" ]; then echo "== libass ($T)"
   for f in "$TP"/libass/libass/*.c "$TP"/libass/libass/c/*.c; do $CC -w $OPT -std=gnu11 -DHAVE_CONFIG_H -I$TP/config/libass -I$TP/libass/libass -I$TP/freetype/include -I$TP/harfbuzz/src -I$TP/fribidi/lib -I$TP/config/fribidi -c "$f" -o "$B/tp/ass/$(basename "${f%.c}").o"; done
