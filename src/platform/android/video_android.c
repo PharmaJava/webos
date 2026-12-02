@@ -10,7 +10,7 @@
 #include <string.h>
 
 static jclass P; /* tv.stremioorigin.app.OriginPlayer, held from JNI_OnLoad (the app's class loader is known only there) */
-static jmethodID mInit, mLoad, mUnload, mPlay, mPause, mSeek, mVolume, mAudio, mText, mWindow, mPoll, mError, mTracks, mHdr;
+static jmethodID mInit, mLoad, mUnload, mPlay, mPause, mSeek, mVolume, mAudio, mText, mWindow, mPoll, mError, mTracks, mHdr, mRate;
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   (void)reserved; JNIEnv *env; if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_VERSION_1_6;
@@ -22,6 +22,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   M(mSeek, "seek", "(D)V"); M(mVolume, "volume", "(II)V"); M(mAudio, "selectAudio", "(I)V"); M(mText, "selectText", "(I)V");
   M(mWindow, "window", "(IIII)V"); M(mPoll, "poll", "()[D"); M(mError, "error", "()Ljava/lang/String;"); M(mTracks, "tracks", "(I)Ljava/lang/String;");
   M(mHdr, "hdr", "()Ljava/lang/String;");
+  M(mRate, "rate", "(F)V"); /* (Stremio Origin 1.2: the playback speed) */
 #undef M
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); P = NULL; }
   return JNI_VERSION_1_6;
@@ -50,6 +51,9 @@ void video_load_timed(const char *base, double durSec) {
 }
 void video_unload(void) { timed.on = 0; call_v(mUnload); memset(snap, 0, sizeof snap); naud = ntxt = 0; }
 void video_play(void) { call_v(mPlay); }
+/* the playback speed (0.5-2): Media3 plays at any speed, its pitch kept, so it is never refused here */
+void video_set_rate(float rate) { JNIEnv *e = env_(); if (e && mRate) { (*e)->CallStaticVoidMethod(e, P, mRate, (jfloat)(rate > 0 ? rate : 1)); chk(e); } }
+int video_rate_refused(void) { return 0; }
 void video_pause(void) { call_v(mPause); }
 void video_seek(double sec) {
   if (sec < 0) sec = 0;

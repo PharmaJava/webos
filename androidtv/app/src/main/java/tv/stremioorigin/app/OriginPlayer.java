@@ -115,6 +115,8 @@ public final class OriginPlayer {
 
     public static void play() { post(new Runnable() { public void run() { if (player != null) { player.setPlayWhenReady(true); publish(); } } }); }
 
+    /* the playback speed (Stremio Origin 1.2): kept over the next loads, as the app asks again after each */
+    public static void rate(final float r) { post(new Runnable() { public void run() { if (player != null) player.setPlaybackSpeed(r > 0 ? r : 1f); } }); }
     public static void pause() { post(new Runnable() { public void run() { if (player != null) { player.setPlayWhenReady(false); publish(); } } }); }
 
     public static void seek(final double sec) {
