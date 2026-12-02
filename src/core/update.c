@@ -286,7 +286,7 @@ static const char *pill_badge(void) { return U.kind == 1 ? U.n.badge : U.avail.v
 static float ver_w(void) { return U.kind == 1 ? 0 : 12 + text_width(pill_badge(), 21, 600, 0.2f); }
 static float pill_w(void) { return 92 + text_width(pill_lb(), 23, 600, 0.1f) + ver_w() + 16 + KEY_W + 26; }
 /* Search makes room when it sits beyond the Settings icon (the notice's side), with the notice's own motion */
-void update_pill_draw(float setX, float y) {
+void update_pill_draw(float setX) {
   float a = U.pa.v; if (a <= 0.001f || (U.kind == 0 && !U.has)) return;
   const char *lb = pill_lb(), *ver = pill_badge(); int rtl = app_rtl(), f = U.pf;
   float tw = text_width(lb, 23, 600, 0.1f), vw = ver_w();
