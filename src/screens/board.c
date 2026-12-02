@@ -1697,12 +1697,23 @@ static void row_draw0(Board *b, Row *r, int ri, float y, int near, float rowA) {
   lift_fade(1);
   gfx_offset_pop();
 }
-static void platform_badge(void) {
-  const PlatformParams *p = platform_current(); if (!p->id) return; float s = 84, tw = text_width(p->name, 34, 800, 0), x = SB_W - 64 - s - 20 - tw, y = 122;
-  gfx_rrect(x - 18, y - 12, s + tw + 56, s + 24, (s + 24) / 2, RGBA(12, 11, 17, 170));
-  GLuint t = p->logo[0] ? img_get(p->logo, (int)s, (int)s, NULL) : 0; if (t) gfx_image(t, x, y, s, s, 20, WHITE_A(255), 0, 0, 1, 1); else gfx_rrect(x, y, s, s, 20, WHITE_A(40));
-  text_draw(p->name, x + s + 20, y + (s - text_line_height(34)) / 2, 34, 800, WHITE_A(255), 0, tw + 4, ALIGN_LEFT);
+/* (Stremio Claude) a platform's page in its own look (core/platforms.c platform_theme): its page colour and accent while
+   it shows (and the titles opened from it), the glow of its colour behind, its name on the top left as its app does */
+static uint32_t mix_c(uint32_t a, uint32_t b, float k) { int r = (int)(((a >> 16) & 255) * (1 - k) + ((b >> 16) & 255) * k), g = (int)(((a >> 8) & 255) * (1 - k) + ((b >> 8) & 255) * k), bl = (int)((a & 255) * (1 - k) + (b & 255) * k); return (uint32_t)(r << 16 | g << 8 | bl); }
+void platform_theme_tick(void) {
+  static Scr was = SCR_N; int enter = SCR == SCR_PLATFORM && was != SCR_PLATFORM; was = SCR;
+  if (SCR == SCR_PLATFORM) { const PlatTheme *t = platform_theme(platform_current()->id);
+    if (!t) { if (app_themed()) app_theme(NULL, 0); return; }
+    if (enter || !app_themed()) { uint32_t a4[4] = { t->acc, mix_c(t->acc, 0xffffff, 0.25f), mix_c(t->acc, 0xffffff, 0.7f), mix_c(t->acc, 0x000000, 0.35f) }; app_theme(a4, 0xff000000u | t->page); } }
+  else if (SCR != SCR_DETAIL && SCR != SCR_SIM && app_themed()) app_theme(NULL, 0); /* (a title opened from it keeps its look; elsewhere the app's own) */
 }
+static void platform_backdrop(void) { const PlatTheme *t = platform_theme(platform_current()->id); if (!t) return;
+  gfx_rrect_v(0, 0, SB_W, SB_H, 0, 0xff000000u | t->glow, 0xff000000u | t->page); } /* (under everything: its colour's glow from the top) */
+static void platform_badge(void) {
+  const PlatformParams *p = platform_current(); if (!p->id) return; const PlatTheme *t = platform_theme(p->id);
+  float s = 64, x = app_rtl() ? SB_W - 64 - s : 64, y = 112; const char *nm = t ? t->name : p->name; float tw = text_width(nm, 38, 900, -0.5f);
+  GLuint tx = p->logo[0] ? img_get(p->logo, (int)s, (int)s, NULL) : 0; if (tx) gfx_image(tx, x, y, s, s, 14, WHITE_A(255), 0, 0, 1, 1); else gfx_rrect(x, y, s, s, 14, t ? (0xff000000u | t->acc) : WHITE_A(40));
+  text_draw(nm, app_rtl() ? x - 18 : x + s + 18, y + (s - text_line_height(38)) / 2, 38, 900, WHITE_A(255), -0.5f, tw + 4, app_rtl() ? ALIGN_RIGHT : ALIGN_LEFT); }
 static void studio_draw(Board *b);
 /* ---- the layouts' pages ---- */
 static float lay_k(void) { return home_cardk(home_ka()); } /* (Home's card size) */
@@ -2081,8 +2092,9 @@ static void uf_row_draw(Board *b, Row *r, int ri, float y, int near, float rowA)
 static int fits_below(Board *b, int vi, int i) { float y = rows_top(b); for (int q = vi; q < i && q < b->n; q++) if (!b->rows[q].hidden && !b->rows[q].shelved) y += row_h(&b->rows[q]); return y < SB_H - 40; }
 static void board_page(Board *b) {
   int ly = b->kind == 0 ? style_shown() : 0; if (ly) lay_backdrop(b); /* (the layouts' veils or their flat page's glow, under the words) */
+  if (b->kind == 5) platform_backdrop();
   hero_draw(b);
-  if (b->kind == 5) platform_badge(); /* (Stremio Claude: whose page this is) */
+  if (b->kind == 5) platform_badge(); /* (Stremio Claude: whose page this is, as its app says it) */
   { float vk = btr_card_any(); if (vk > 0.001f) { int va = (int)(150 * vk); /* a trailer in a poster: the screen's edges darken around it (a vignette), as a cinema dims */
       gfx_rrect_v(0, 0, SB_W, 340, 0, BLACK_A(va), BLACK_A(0)); gfx_rrect_v(0, SB_H - 300, SB_W, 300, 0, BLACK_A(0), BLACK_A(va));
       gfx_rrect_h(0, 0, 460, SB_H, 0, BLACK_A(va), BLACK_A(0)); gfx_rrect_h(SB_W - 460, 0, 460, SB_H, 0, BLACK_A(0), BLACK_A(va)); } }

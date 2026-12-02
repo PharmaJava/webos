@@ -3,7 +3,11 @@
 #ifndef SB_PLATFORMS_H
 #define SB_PLATFORMS_H
 #include "core/stremio.h"
+#include <stdint.h>
 typedef struct { int id; char name[96], logo[512]; } PlatformParams;
+/* (Stremio Claude) a platform's look: its page colour, the glow behind its titles, its accent, 16:9 cards or posters */
+typedef struct { int id; uint32_t page, glow, acc; int wide; const char *name; } PlatTheme;
+const PlatTheme *platform_theme(int id);   /* NULL: a platform with no look of its own */
 int  platforms_row(CatalogDef *out);              /* Home's row of platforms (without a TMDB key: from the Streaming Catalogs addon) */
 int  platforms_offline_json(char *out, size_t cap); /* that row as TMDB would answer it; how many */
 int  platform_defs(CatalogDef *out, int max);

@@ -15,6 +15,24 @@
 
 static PlatformParams cur;
 
+/* ---- each platform's look (Stremio Claude): its page in its own colours, as its app shows them: the page, the light
+   behind the title, the accent the focus takes, and its cards' shape (16:9 where the app shows wide art) ---- */
+static const PlatTheme THEMES[] = {
+  { 8,    0x141414, 0x000000, 0xE50914, 1, "Netflix" },          /* black, Netflix red */
+  { 337,  0x1A1D29, 0x0E0F17, 0x0063E5, 1, "Disney+" },          /* deep navy, Disney blue */
+  { 1899, 0x0B0B14, 0x1B1046, 0x2F5BFF, 1, "HBO Max" },          /* near black under a blue-violet glow */
+  { 119,  0x0F171E, 0x0B1216, 0x1A98FF, 1, "Prime Video" },      /* dark slate, Prime blue */
+  { 350,  0x000000, 0x111114, 0xF2F2F7, 1, "Apple TV+" },        /* black and white */
+  { 149,  0x07162A, 0x020A16, 0x019DF4, 1, "Movistar Plus+" },   /* night blue, Movistar blue */
+  { 283,  0x141519, 0x000000, 0xF47521, 0, "Crunchyroll" },      /* black, Crunchyroll orange, posters */
+  { 531,  0x0A1A3D, 0x040B1C, 0x0064FF, 1, "Paramount+" },       /* Paramount blue */
+  { 15,   0x0B0C0F, 0x000000, 0x1CE783, 1, "Hulu" },             /* black, Hulu green */
+  { 386,  0x000000, 0x0E0E0E, 0xF5C518, 1, "Peacock" },          /* black, gold */
+  { 1773, 0x0B0B2A, 0x05051A, 0x6B4BFF, 1, "SkyShowtime" },      /* indigo */
+  { 63,   0x101010, 0x000000, 0xE30613, 0, "Filmin" },           /* black, red, posters */
+};
+const PlatTheme *platform_theme(int id) { for (size_t i = 0; i < sizeof THEMES / sizeof THEMES[0]; i++) if (THEMES[i].id == id) return &THEMES[i]; return NULL; }
+
 const PlatformParams *platform_current(void) { return &cur; }
 
 static void place(char *lang, size_t lc, char *reg, size_t rc) {
@@ -26,7 +44,8 @@ static void ago(char *out, size_t cap, int days) { time_t t = time(NULL) - (time
 
 static void def(CatalogDef *d, const char *title, const char *type, const char *path, const char *key, int skip, int top10) {
   memset(d, 0, sizeof *d); snprintf(d->title, sizeof d->title, "%s", title); snprintf(d->type, sizeof d->type, "%s", type);
-  snprintf(d->url, sizeof d->url, "tmdbk:%s", path); snprintf(d->path, sizeof d->path, "%s", d->url); snprintf(d->key, sizeof d->key, "%s", key); d->skip = skip; d->top10 = top10; }
+  snprintf(d->url, sizeof d->url, "tmdbk:%s", path); snprintf(d->path, sizeof d->path, "%s", d->url); snprintf(d->key, sizeof d->key, "%s", key); d->skip = skip; d->top10 = top10;
+  { const PlatTheme *t = !strncmp(key, "p", 1) && cur.id ? platform_theme(cur.id) : NULL; if (t && t->wide && !top10) d->wide = 1; } } /* (a platform's page: its own card shape) */
 
 
 /* ---- without a TMDB key: the same platforms from the free Streaming Catalogs addon (no key, by country) ---- */
@@ -69,7 +88,7 @@ static int off_page(CatalogDef *out, int max) {
   for (int t = 0; t < 2 && n < max; t++) { CatalogDef *d = &out[n++]; memset(d, 0, sizeof *d);
     snprintf(d->title, sizeof d->title, "%s", t ? T1("Series on {p}", "p", P) : T1("Films on {p}", "p", P)); snprintf(d->type, sizeof d->type, "%s", types[t]);
     snprintf(path, sizeof path, "%s/catalog/%s/%s", base, types[t], OFFP[k].code); snprintf(d->path, sizeof d->path, "%s", path); snprintf(d->url, sizeof d->url, "%s.json", path);
-    snprintf(key, sizeof key, "po%d_%c", cur.id, t ? 's' : 'm'); snprintf(d->key, sizeof d->key, "%s", key); d->skip = 1; if (!t) d->wide = 0; }
+    snprintf(key, sizeof key, "po%d_%c", cur.id, t ? 's' : 'm'); snprintf(d->key, sizeof d->key, "%s", key); d->skip = 1; { const PlatTheme *th = platform_theme(cur.id); d->wide = th && th->wide; } }
   return n; }
 int platforms_row(CatalogDef *out) {
   if (!tmdb_has_key()) { def(out, T("Platforms"), "platform", "o/", "plat_row", 0, 0); out->round = 1; return 1; } /* (no key: the addon's platforms) */

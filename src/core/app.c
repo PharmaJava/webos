@@ -271,7 +271,11 @@ int accent_tints(const char *id, const char *poster, const char *logo, uint32_t 
   for (int i = 0; i < 4; i++) { if (cover) cover[i] = (uint32_t)cJSON_GetArrayItem(a, i)->valuedouble; if (lg) lg[i] = (uint32_t)cJSON_GetArrayItem(own ? l : a, i)->valuedouble; }
   return 1; }
 static int tint_busy(const char *id) { for (int i = 0; i < 8; i++) if (!strcmp(tintJobs[i].id, id)) return 1; return 0; }
-void accent_apply(void) { if (accent_dynamic()) accent_scope(scopeId[0] ? scopeId : NULL, scopePoster, scopeLogo); else set_accent(fixed_accent()); }
+uint32_t g_page = PAGE_DEFAULT;
+static int themed;
+void app_theme(const uint32_t *acc4, uint32_t page) { if (acc4) { themed = 1; g_page = page; set_accent(acc4); } else if (themed) { themed = 0; g_page = PAGE_DEFAULT; accent_apply(); } }
+int app_themed(void) { return themed; }
+void accent_apply(void) { if (themed) return; /* (a platform's page: its own accent until it is left) */ if (accent_dynamic()) accent_scope(scopeId[0] ? scopeId : NULL, scopePoster, scopeLogo); else set_accent(fixed_accent()); }
 /* Dynamic accents ("From the logo", "From the artwork") belong to ONE title: they show on that title's
    page and in its player; everywhere else the app keeps the default (purple). */
 void accent_scope(const char *id, const char *poster, const char *logo) {
@@ -1186,7 +1190,7 @@ static void open_request_tick(void) {
   cJSON_Delete(j);
 }
 void app_tick(float dt) {
-  launch_link_tick();
+  launch_link_tick(); { extern void platform_theme_tick(void); platform_theme_tick(); } /* (Stremio Claude: a platform's page in its own look) */
   { static int gone; if (sb_session_gone_take()) gone = 1; /* the account's session ended elsewhere: the sign-in, with a word (never over a film: once it closes) */
     if (gone && !player_open() && SCR != SCR_LOGIN) { gone = 0; app_overlay_close(); toast(T("Your Stremio sign-in ended on another device. Sign in again"), 4500, NULL); app_go(SCR_LOGIN, NULL, 1); } }
   DT = dt; NOW = SDL_GetTicks() / 1000.0; FRAME++; away_tick();

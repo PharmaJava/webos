@@ -161,5 +161,10 @@ void app_quit(void);
 int  app_quitting(void);
 
 /* the page colour */
-#define PAGE RGB(12, 11, 17)
+extern uint32_t g_page; /* (Stremio Claude) the page's colour: RGB(12, 11, 17), a platform's own while its page shows */
+#define PAGE g_page
+#define PAGE_DEFAULT RGB(12, 11, 17)
+/* (Stremio Claude) a platform's look: its page colour and accent while it shows (NULL: the app's own again) */
+void app_theme(const uint32_t *acc4, uint32_t page);
+int  app_themed(void);
 #endif
