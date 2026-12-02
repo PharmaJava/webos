@@ -1310,6 +1310,7 @@ static void open_request_tick(void) {
   else fprintf(stderr, "[open] a request that is not valid or not fresh: ignored\n");
   cJSON_Delete(j);
 }
+__attribute__((weak)) void platform_theme_tick(void) { } /* (Stremio Claude: screens/board.c gives a platform's page its look; a build without it, nothing) */
 void app_tick(float dt) {
   launch_link_tick(); { extern void platform_theme_tick(void); platform_theme_tick(); } /* (Stremio Claude: a platform's page in its own look) */
   { static int gone; if (sb_session_gone_take()) gone = 1; /* the account's session ended elsewhere: the sign-in, with a word (never over a film: once it closes) */
