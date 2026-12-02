@@ -140,7 +140,10 @@ static int seeds_of(const char *t) {
   for (const char *p = t; *p; p++) { if (!is_dig((unsigned char)*p)) continue; const char *q = p; while (is_dig((unsigned char)*q)) q++; while (*q == ' ') q++; if (ci_eq(q, "seed")) return num_at(p); }
   return -1;
 }
-int best_stream_seeds(const Stream *s) { char t[2048]; best_stream_info(s, t, sizeof t); return s->p2p ? seeds_of(t) : -1; } /* (Stremio Claude) */
+int best_stream_seeds(const Stream *s) { char t[2048]; best_stream_info(s, t, sizeof t); return s->p2p ? seeds_of(t) : -1; } /* (Stremio Claude: torrents with no seeds left out) */
+/* (Stremio Claude) the TV's silent speed test at launch: the phone measures its own way (Settings), so none here */
+int best_speed_bg(void) { return 0; }
+void best_speed_run_bg(void) { }
 static int res_n(const char *r) { return !strcmp(r, "4K") ? 2160 : !strcmp(r, "1440p") ? 1440 : !strcmp(r, "1080p") ? 1080 : !strcmp(r, "720p") ? 720 : !strcmp(r, "SD") ? 480 : 0; }
 static double by_res(int r, double r2160, double r1440, double r1080, double r720, double r480) { return r == 2160 ? r2160 : r == 1440 ? r1440 : r == 1080 ? r1080 : r == 720 ? r720 : r480; }
 /* Number#toFixed(1): half-way cases round up on the exact decimal value, as the web shows sizes */
@@ -415,7 +418,6 @@ static struct { int capsReady, capsSure, dtsCfg, speedReady, speedOk; TvCaps cap
 
 /* ---- what the TV can show and decode ---------------------------------------------------------------- */
 static TvCaps caps; static int capsKnown = -1, capsAsking;
-static int webos_major(void);
 typedef struct { void (*cb)(const TvCaps *, void *); void *ud; } CapsWait;
 static CapsWait capsWaits[8]; static int nCapsWaits;
 const TvCaps *best_caps(void) {
@@ -431,19 +433,13 @@ const TvCaps *best_caps(void) {
 static const char *learned_key(const char *what) { return !strcmp(what, "dts") ? "dtsLearned" : what; }
 /* Settings > Audio > DTS sound: "auto" (playback finds out), "convert" (always converted), "off" (the TV plays it) */
 int best_dts_mode(void) { const char *m = store_get("dtsMode", "auto"); return !strcmp(m, "convert") ? 1 : !strcmp(m, "off") ? 2 : 0; }
-/* LG's 2025 and later sets (webOS 25 = release 10.x, webOS 26 = 11.x: OLED C5/G5 and the like) have no DTS decoder
-   at all. Their pipeline still plays the picture of a DTS file, often with no error 200 for the sound, so "3 s of play
-   without an error" taught Auto a wrong "yes" there and nothing was ever converted again. On these sets DTS counts as
-   not decoded whatever was learned; Settings > Audio > DTS sound > Off still leaves it to the TV (a TV whose codecs
-   were restored by hand). */
 /* once, from this version: what the local stream taught before is forgotten (a failed restart there could end the next
-   attempt too), so each TV tries the converted stream again; on a set with no DTS decoder a "yes" learned for DTS goes too */
+   attempt too), so each TV tries the converted stream again; what the TV taught about DTS stays */
 static void learned_reset_once(void) {
   static int done; if (done) return; done = 1;
   if (!strcmp(store_get("learnedReset", ""), "3")) return; /* (3: 1.1.2 forgets again, as a slow torrent could have taught "no" before) */
   const cJSON *o = store_node("tvCaps2");
-  const cJSON *dl = cJSON_IsObject(o) ? cJSON_GetObjectItemCaseSensitive(o, "dtsLearned") : NULL; int dropDts = cJSON_IsTrue(dl) && best_tv_lacks_dts();
-  if (cJSON_IsObject(o) && (cJSON_GetObjectItemCaseSensitive(o, "hlsHevcOk") || cJSON_GetObjectItemCaseSensitive(o, "dv81Hls") || dropDts)) {
+  if (cJSON_IsObject(o) && (cJSON_GetObjectItemCaseSensitive(o, "hlsHevcOk") || cJSON_GetObjectItemCaseSensitive(o, "dv81Hls"))) {
     cJSON *n = cJSON_Duplicate(o, 1);
     if (n) { cJSON_DeleteItemFromObjectCaseSensitive(n, "hlsHevcOk"); cJSON_DeleteItemFromObjectCaseSensitive(n, "dv81Hls"); store_set_node("tvCaps2", n); fprintf(stderr, "[best] the local stream's lessons forgotten once: tried again\n"); } }
   store_set("learnedReset", "3");
@@ -454,7 +450,6 @@ int best_learned(const char *what) {
   return cJSON_IsBool(v) ? cJSON_IsTrue(v) : -1;
 }
 void best_learn(const char *what, int yes) {
-  if (!strcmp(what, "dts") && yes && best_tv_lacks_dts()) return; /* (no decoder: a picture with no sound is not a yes) */
   if (best_learned(what) == !!yes) return;
   const cJSON *o = store_node("tvCaps2"); cJSON *n = cJSON_IsObject(o) ? cJSON_Duplicate(o, 1) : cJSON_CreateObject(); if (!n) return;
   cJSON_DeleteItemFromObjectCaseSensitive(n, learned_key(what)); cJSON_AddBoolToObject(n, learned_key(what), yes != 0); store_set_node("tvCaps2", n);
@@ -561,7 +556,6 @@ static void caps_landed(const TvCaps *c, int sure, int dtsCfg) {
   caps = *c; capsKnown = 1; capsAsking = 0;
   { char snd[300], pic[300]; best_tv_configs(snd, sizeof snd, pic, sizeof pic); if (strcmp(snd, "?")) store_set("tvCfgSound", snd); if (strcmp(pic, "?")) store_set("tvCfgPic", pic); } /* (the reports' sink and picture lines, the next starts too) */
   if (best_learned("dts") >= 0) caps.dts = best_learned("dts"); /* learned while the worker asked */
-  if (best_tv_lacks_dts()) caps.dts = 0;
   if (sure) { /* kept only when the TV answered: a guess serves this run only */
   cJSON *n = cJSON_CreateObject(); cJSON_AddNumberToObject(n, "maxRes", c->maxRes); cJSON_AddBoolToObject(n, "hdr", c->hdr); cJSON_AddBoolToObject(n, "dv", c->dv);
   cJSON_AddBoolToObject(n, "av1", c->av1); cJSON_AddBoolToObject(n, "truehd", c->truehd); if (dtsCfg >= 0) cJSON_AddBoolToObject(n, "dtsCfg", dtsCfg);
@@ -635,21 +629,8 @@ double best_speed_live(void) { /* the speed so far, once the first second has pa
   pthread_mutex_lock(&SP.mu); long long by = SP.bytes; pthread_mutex_unlock(&SP.mu); return by * 8.0 / ((el - WARM_MS) / 1000.0) / 1e6; }
 double best_net_mbps(void) { return atof(store_get("netMbps", "0")); }
 int best_speed_busy(void) { return speedBusy; }
-int best_speed_bg(void) { return speedBusy && speedBg; }
 double best_speed_since(void) { return speedBusy ? app_now() - speedAt : -1; }
-static void speed_start(int bg, void (*cb)(int, double, void *), void *ud) {
-  speedBusy = 1; speedBg = bg; speedAt = app_now(); speedCb = cb; speedUd = ud; speedDropped = 0;
-  SP.stop = 0; SP.bytes = 0; SP.piece = SPEED_PIECE; SP.refused = 0; SP.t0 = SDL_GetTicks();
-  pthread_t t; if (pthread_create(&t, NULL, speed_boss, NULL)) { speedBusy = 0; speedBg = 0; speedCb = NULL; speedUd = NULL; if (cb) cb(0, 0, ud); return; } pthread_detach(t);
-}
 void best_speed_run(void (*cb)(int, double, void *), void *ud) {
-  if (speedBusy) {
-    if (speedBg && !speedDropped) { speedBg = 0; speedCb = cb; speedUd = ud; }
-    return;
-  }
-  speed_start(0, cb, ud);
-}
-void best_speed_run_bg(void) {
   if (speedBusy) return;
   speedBusy = 1; speedAt = app_now(); speedCb = cb; speedUd = ud; speedDropped = 0;
   SP.stop = 0; SP.bytes = 0; memset(SP.bk, 0, sizeof SP.bk); SP.piece = SPEED_PIECE; SP.refused = 0; SP.end = getenv("SB_SPEEDMS") ? (Uint32)atoi(getenv("SB_SPEEDMS")) : END_MS; if (SP.end < 1000 || SP.end > 9900) SP.end = END_MS; SP.t0 = SDL_GetTicks(); /* (SB_SPEEDMS: development, a longer window as a reference) */
@@ -657,12 +638,10 @@ void best_speed_run_bg(void) {
 }
 void best_speed_cancel(void) { if (!speedBusy) return; speedDropped = 1; SP.stop = 1; }
 static void speed_landed(int ok, double mbps) {
-  void (*cb)(int, double, void *) = speedCb; void *ud = speedUd;
-  speedBusy = 0; speedBg = 0; speedCb = NULL; speedUd = NULL;
-  if (speedDropped) return;
+  speedBusy = 0; if (speedDropped) return;
   if (ok) { char b[32]; snprintf(b, sizeof b, "%.1f", mbps); size_t n = strlen(b); if (n > 2 && !strcmp(b + n - 2, ".0")) b[n - 2] = 0; store_set("netMbps", b);
     snprintf(b, sizeof b, "%.0f", (double)time(NULL) * 1000); store_set("netAt", b); }
-  if (cb) cb(ok, mbps, ud);
+  if (speedCb) speedCb(ok, mbps, speedUd);
 }
 
 /* ---- choosing for Play ------------------------------------------------------------------------------- */
