@@ -5,7 +5,7 @@
 #   PHONE_KEYSTORE / PHONE_KEYSTORE_PASSWORD: the release key (else Gradle's debug key: fine to try, not to publish)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-PRIV="$HOME/stremiobrew-build"; mkdir -p "$PRIV/src" "$PRIV/mac" "$PRIV/android/keys"
+PRIV="$HOME/origin-build"; mkdir -p "$PRIV/src" "$PRIV/mac" "$PRIV/android/keys"
 ln -sfn "$ANDROID_HOME" "$PRIV/android/sdk"
 export NDK="$ANDROID_HOME/ndk/27.2.12479018"
 get() { [ -f "$2" ] || curl -fsSL --retry 3 -o "$2" "$1"; }
