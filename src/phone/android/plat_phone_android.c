@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <ctype.h>
@@ -59,9 +60,13 @@ const char *plat_data_dir(void) { return dataDir; }
 void plat_window_size(int *w, int *h, Uint32 *flags) { SDL_DisplayMode m; if (SDL_GetCurrentDisplayMode(0, &m) == 0) { *w = m.w; *h = m.h; } else { *w = 1080; *h = 2340; } *flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI; } /* not fullscreen: the status bar and the gesture bar stay, the page is drawn under them (the insets keep it clear) */
 int plat_map_key(const SDL_KeyboardEvent *e) { switch (e->keysym.sym) { case SDLK_AC_BACK: return K_BACK; case SDLK_RETURN: return K_OK; default: return K_NONE; } }
 int plat_text_input(void) { return 1; }
+const char *pplat_device_model(void);
 const char *plat_device_name(void) { static char n[160]; if (!n[0]) { char model[PROP_VALUE_MAX] = "", rel[PROP_VALUE_MAX] = "", man[PROP_VALUE_MAX] = "";
     __system_property_get("ro.product.model", model); __system_property_get("ro.build.version.release", rel); __system_property_get("ro.product.manufacturer", man);
-    (void)model; snprintf(n, sizeof n, "Android %s (API %d) %s", rel, SDL_GetAndroidSDKVersion(), man); } return n; } /* (the maker, for its own quirks; never the model: the logs name no device) */
+    snprintf(n, sizeof n, "Android %s (API %d) %s", rel, SDL_GetAndroidSDKVersion(), pplat_device_model()); } return n; } /* (the maker and its model: the reports say which device (the owner, 2026-12-02)) */
+/* the device's maker and model, "Xiaomi 23043RP34G" (the maker once when the model already starts with it) */
+const char *pplat_device_model(void) { static char m[128]; if (!m[0]) { char model[PROP_VALUE_MAX] = "", man[PROP_VALUE_MAX] = ""; __system_property_get("ro.product.model", model); __system_property_get("ro.product.manufacturer", man);
+    if (man[0] && !strncasecmp(model, man, strlen(man))) snprintf(m, sizeof m, "%s", model); else snprintf(m, sizeof m, "%s%s%s", man, man[0] && model[0] ? " " : "", model); if (!m[0]) snprintf(m, sizeof m, "Android"); } return m; }
 const char *pplat_hello_name(void) { return "Android phone"; } /* (what the TV says switched it: the kind of device, never its model nor its owner's name for it, as plat_device_name) */
 static int meminfo(const char *key) { FILE *f = fopen("/proc/meminfo", "r"); if (!f) return -1; char l[160]; int v = -1; size_t kl = strlen(key);
   while (fgets(l, sizeof l, f)) if (!strncmp(l, key, kl)) { v = atoi(l + kl) / 1024; break; } fclose(f); return v; }

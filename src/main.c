@@ -599,7 +599,11 @@ int main(int argc, char **argv) {
     }
     if (SDL_GetTicks() - fpsT >= 1000) { fps = frames; frames = 0; fpsT = SDL_GetTicks();
       { extern const char *app_share_screen(void); static int fakeFps = -1; if (fakeFps < 0) fakeFps = getenv("SB_PERF_FAKE_FPS") ? atoi(getenv("SB_PERF_FAKE_FPS")) : 0; /* (development: a slow TV's frame rate) */ int dipFps = 0; { const char *d = getenv("SB_PERF_FAKE_DIP"); double at, len; int f; if (d && sscanf(d, "%lf:%lf:%d", &at, &len, &f) == 3) { double t = SDL_GetTicks() / 1000.0; if (t >= at && t < at + len) dipFps = f; } } /* (development: "at:seconds:fps", a short hiccup) */
-      crashrep_perf_second(dipFps ? dipFps : fakeFps ? fakeFps : fps, pace_target_fps(), player_open() && !player_page_under(), app_share_screen()); } } /* (the reports' perf line: a few counters, once a second) */
+      double perfTarget = pace_target_fps();
+#ifdef SB_PHONE
+      { SDL_DisplayMode dm; if (!SDL_GetCurrentDisplayMode(0, &dm) && dm.refresh_rate >= 30 && dm.refresh_rate <= 240) perfTarget = dm.refresh_rate; } /* (a phone draws at its panel's rate (90, 120 Hz), not the pacer's 60: measured against that) */
+#endif
+      crashrep_perf_second(dipFps ? dipFps : fakeFps ? fakeFps : fps, perfTarget, player_open() && !player_page_under(), app_share_screen()); } } /* (the reports' perf line: a few counters, once a second) */
     mem_guard();
     { /* every 30 s a line of where the memory is (the TV ends an app that takes too much: the shared log then says what grew) */
       static Uint32 memAt; if (SDL_GetTicks() - memAt >= 30000 || !memAt) { memAt = SDL_GetTicks(); int rss, swp; plat_mem_self(&rss, &swp); long tb, pb; int tn; gfx_mem(&tb, &tn, &pb); crashrep_perf_mem(rss, plat_mem_free_mb(), plat_mem_total_mb());

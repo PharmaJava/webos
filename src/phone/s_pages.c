@@ -524,18 +524,20 @@ static void g_draw(void) {
     uint32_t sv[4] = { ACC, ACC2, ACC3, ACC_D }; ACC = 0xff8c5cffu; ACC2 = 0xffb794ffu; ACC3 = 0xffc9b8ffu; ACC_D = 0xff5b34e6u; orbs_draw(&w, 1); ACC = sv[0]; ACC2 = sv[1]; ACC3 = sv[2]; ACC_D = sv[3]; }
   ph_glass_grab_liquid(); /* the glows under the mark's glass */
   int typing = SDL_IsTextInputActive() || phone_keyboard_on(); float X = PAD + 8, W = SB_W - 2 * X; /* (the system's own field: SDL's input never starts, the keyboard's state says it) */
+  int side = SB_W > SB_H * 1.25f; float LX = X, LW = side ? SB_W * 0.5f - X - 40 : W; if (side) W = LW; /* sideways: the mark and the title on the left half, the form on the right, the links under the title */
   if (typing) hit_act(0, 0, SB_W, SB_H, kb_off_act, 0, 0); /* a tap outside the fields: the keyboard goes */
-  float kb = clampf(KB_H / (SB_H * 0.3f), 0, 1), y = INS_T + SB_H * 0.1f * (1 - kb) + 24 * kb; /* the keyboard up: the mark goes to the top, still there */
+  float kb = clampf(KB_H / (SB_H * 0.3f), 0, 1), y = side ? fmaxf(INS_T + 24, (SB_H - 340) / 2) : INS_T + SB_H * 0.1f * (1 - kb) + 24 * kb; /* the keyboard up: the mark goes to the top, still there */
   gfx_opacity_push(in);
   /* the mark: the play sign and the name on a bubble of the bar's liquid glass, hugging them */
   { float h = 92, ic = 52, tw = text_width("ORIGIN", 30, 800, 12), w = 30 + ic + 18 + tw + 30 - 12, x = X - 6; gfx_offset_push(0, 16 * (1 - in));
     ph_liquid_bubble(x, y, w, h, h / 2, 0);
     gfx_rrect_v(x + 30, y + (h - ic) / 2, ic, ic, ic / 2, RGB(0x6a, 0x45, 0xe0), RGB(0x2f, 0x1a, 0x9e)); { float S = ic * 512 / 264.0f, cx = x + 30 + ic / 2, cy = y + h / 2; icon_draw("o_play", cx - S * 256 / 512, cy - S * 226 / 512, S, WHITE_A(255)); }
     text_draw("ORIGIN", x + 30 + ic + 18, y + h / 2 - text_line_height(30) / 2.0f, 30, 800, WHITE_A(250), 12, 0, ALIGN_LEFT); gfx_offset_pop(); y += h + SB_H * 0.07f * (1 - kb) + 36 * kb;
-    if (KB_H > 0) { float need = 96 + 84 + 108 + 128 + 84 + (G.err[0] ? 60 : 0), over = y + need - (SB_H - KB_H - 24); if (over > 0) y -= over; } } /* the rest above the keyboard (under the mark if it must) */
+    if (KB_H > 0 && !side) { float need = 96 + 84 + 108 + 128 + 84 + (G.err[0] ? 60 : 0), over = y + need - (SB_H - KB_H - 24); if (over > 0) y -= over; } } /* the rest above the keyboard (under the mark if it must) */
   { float k = ease_apply(EASE_OUT, (t - 0.08f) / 0.7f); gfx_offset_push(0, 22 * (1 - k));
     text_draw(T("Sign in"), X, y, 76, 800, WHITE_A(255), -2.2f, W, ALIGN_START); y += 96;
     text_draw(T("Use your Stremio account"), X, y, F_BODY, 500, TXT2, 0, W, ALIGN_START); y += 84; gfx_offset_pop(); }
+  if (side) { X = SB_W * 0.5f + 24; W = SB_W - X - PAD - 8; y = KB_H > 0 ? INS_T + 24 : fmaxf(INS_T + 24, (SB_H - 330) / 2); } /* (the form on the right half: centred, or at the top with the keyboard up) */
   { float k = ease_apply(EASE_OUT, (t - 0.16f) / 0.7f); gfx_offset_push(0, 22 * (1 - k));
     static float rm[2] = { 24, 44 }; float er = 12 + text_line_height(F_SMALL) + 4 + 14; /* the room under a field opens for its error, smoothly */
     for (int i = 0; i < 2; i++) { float tg = G.err[0] && G.errF == i ? er + (i ? 20 : 0) : (i ? 44 : 24); rm[i] += (tg - rm[i]) * clampf(phDt * 16, 0, 1); }
@@ -551,7 +553,7 @@ static void g_draw(void) {
       g_link(X, y + 12, T("Forgot password?"), F_SMALL, ALIGN_START, link_act, 1);
       if (G.err[0] && G.errF == 2) g_err_line(X, y + h + 24, W); }
     gfx_offset_pop(); }
-  if (!typing) { float ly = SB_H - INS_B - 60 - 36; gfx_rect(X, ly - 22, W, 1, WHITE_A(22));
+  if (!typing) { float ly = SB_H - INS_B - 60 - 36; if (side) { X = LX; W = LW; } gfx_rect(X, ly - 22, W, 1, WHITE_A(22)); /* (sideways: under the title, the left half) */
     g_link(X, ly, T("Create account"), F_SMALL, ALIGN_START, link_act, 0); g_link(X + W, ly, T("Not now"), F_SMALL, ALIGN_END, go_act, 1); }
   gfx_opacity_pop();
 }

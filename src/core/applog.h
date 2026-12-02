@@ -24,10 +24,11 @@ void  applog_os_label(char *out, size_t cap); /* "webOS 6.3.1" (or the device), 
 void  applog_heartbeat(int front); /* every pass of the main loop (front: drawing in front, not behind): 15 s without one while in front writes a freeze record */
 void  applog_line(const char *line); /* a line into the log whatever holds stderr now (the Java side's, a library's thread) */
 #endif
-/* the device as named outside the sealed text (the relay's list): an Android phone or tablet never says its model there
-   (the owner's call for 1.2.0); the sealed text still names it for the developer */
+/* the device as named in the reports' headers (the relay's list): an Android phone or tablet says its maker and model
+   (the owner, 2026-12-02), never anything of its owner's */
 #if defined(SB_PHONE) && defined(__ANDROID__)
-#define DEV_LABEL ""
+const char *pplat_device_model(void);
+#define DEV_LABEL pplat_device_model() /* (the maker and model in the reports' headers: the owner, 2026-12-02) */
 #else
 #define DEV_LABEL plat_device_name()
 #endif

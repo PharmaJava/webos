@@ -115,6 +115,7 @@ static int mdns_atv(const unsigned char *m, int len, char *name, int cap) {
     if (strcasestr(nm, "_androidtvremote")) { if (ty == 12) { dns_name(m, len, rd, name, cap, 1); return 1; } if (ty == 33 || ty == 16) { char in[128]; snprintf(in, sizeof in, "%s", nm); char *d = strstr(in, "._androidtvremote"); if (d) { *d = 0; snprintf(name, cap, "%s", in); } return 1; } }
     at = rd + rl; }
   return 0; }
+static char knownIp[16][48], knownId[16][64], knownName[16][96]; static int knownN; /* (the TVs known, copied for the scan on the main thread) */
 static void *scan_thread(void *a) { (void)a;
   pplat_multicast(1);
   int fd = socket(AF_INET, SOCK_DGRAM, 0), rf = socket(AF_INET, SOCK_DGRAM, 0), md = socket(AF_INET, SOCK_DGRAM, 0); unsigned char mq[128]; int mql = mdns_query(mq, 1), ttl0 = 255;
@@ -144,7 +145,7 @@ static void *scan_thread(void *a) { (void)a;
       if (m5 >= 0) sendto(m5, mq5, mq5l, 0, (struct sockaddr *)&mto, sizeof mto); /* (once more: a lost packet) */
       lanBlocked = blocked; if (blocked) fprintf(stderr, "[cast] this phone may not talk to its own network (a VPN app blocks it)\n"); break; } freeifaddrs(ifs); } }
   /* the remembered TVs, asked directly too (a broadcast may not cross every router) */
-  { const cJSON *kn = store_node("castTvs"), *e; if (cJSON_IsArray(kn)) cJSON_ArrayForEach(e, kn) { struct sockaddr_in d; memset(&d, 0, sizeof d); d.sin_family = AF_INET; d.sin_port = htons(RX_PORT); if (inet_pton(AF_INET, js_str(e, "ip", ""), &d.sin_addr) == 1) sendto(rf, "SBORIGIN?", 9, 0, (struct sockaddr *)&d, sizeof d); } }
+  for (int k = 0; k < knownN; k++) { struct sockaddr_in d; memset(&d, 0, sizeof d); d.sin_family = AF_INET; d.sin_port = htons(RX_PORT); if (inet_pton(AF_INET, knownIp[k], &d.sin_addr) == 1) sendto(rf, "SBORIGIN?", 9, 0, (struct sockaddr *)&d, sizeof d); } /* (the TVs known: copied on the main thread as the scan starts; the store is the main thread's alone) */
   double end = now_s() + 3.5, again = now_s() + 1.2; Tv found[16]; int nf = 0;
   while (now_s() < end) { struct pollfd p[4] = { { fd, POLLIN, 0 }, { rf, POLLIN, 0 }, { md, md >= 0 ? POLLIN : 0, 0 }, { m5, m5 >= 0 ? POLLIN : 0, 0 } }; if (now_s() > again) { again = end + 1; sendto(rf, "SBORIGIN?", 9, 0, (struct sockaddr *)&bc, sizeof bc); } if (poll(p, 4, 200) <= 0) continue; /* (a closed one, -1: skipped) */
     for (int s = 0; s < 4; s++) { if (!(p[s].revents & POLLIN)) continue; char buf[2048]; struct sockaddr_in from; socklen_t fl = sizeof from; int n = recvfrom(p[s].fd, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &fl); if (n <= 0) continue; buf[n] = 0;
@@ -164,7 +165,7 @@ static void *scan_thread(void *a) { (void)a;
   pthread_mutex_lock(&mu);
   for (int k = 0; k < nf; k++) { if ((found[k].kind == K_OTHER || !found[k].kind) && !found[k].origin) continue;
     int j; for (j = 0; j < ntv; j++) if (!strcmp(tvs[j].ip, found[k].ip) || (found[k].id[0] && !strcmp(tvs[j].id, found[k].id))) break;
-    if (j == ntv && ntv < 16) { tvs[ntv] = found[k]; tvs[ntv].stAt = now_s(); { const cJSON *kn = store_node("castTvs"), *e; if (cJSON_IsArray(kn)) cJSON_ArrayForEach(e, kn) if (!strcmp(js_str(e, "ip", ""), found[k].ip) || (found[k].id[0] && !strcmp(js_str(e, "id", ""), found[k].id))) { const char *n2 = js_str(e, "name", ""); if (*n2 && strcmp(n2, found[k].ip)) snprintf(tvs[ntv].name, sizeof tvs[ntv].name, "%s", n2); } } ntv++; }
+    if (j == ntv && ntv < 16) { tvs[ntv] = found[k]; tvs[ntv].stAt = now_s(); for (int q = 0; q < knownN; q++) if (!strcmp(knownIp[q], found[k].ip) || (found[k].id[0] && !strcmp(knownId[q], found[k].id))) { const char *n2 = knownName[q]; if (*n2 && strcmp(n2, found[k].ip)) snprintf(tvs[ntv].name, sizeof tvs[ntv].name, "%s", n2); } ntv++; }
     else if (j < ntv) { Tv o = tvs[j]; tvs[j] = found[k]; if (o.name[0] && strcmp(o.name, o.ip)) snprintf(tvs[j].name, sizeof tvs[j].name, "%s", o.name); /* (its name once known stays: never swapped as it comes and goes) */ if (!tvs[j].mac[0]) snprintf(tvs[j].mac, sizeof tvs[j].mac, "%s", o.mac); if (!tvs[j].id[0]) snprintf(tvs[j].id, sizeof tvs[j].id, "%s", o.id); tvs[j].state = o.state == S_OFF ? S_IDLE : o.state; tvs[j].stAt = o.state == S_OFF ? now_s() : o.stAt; snprintf(tvs[j].err, sizeof tvs[j].err, "%s", o.state == S_OFF ? "" : o.err); } }
   for (int j = 0; j < ntv; j++) { int f = 0; for (int k = 0; k < nf; k++) if (!strcmp(tvs[j].ip, found[k].ip) || (found[k].id[0] && !strcmp(tvs[j].id, found[k].id))) f = 1; int keep = j == linkIdx; tvs[j].gone = !f && !keep; if (f) tvs[j].seenAt = now_s(); } /* (only what answered now, and the one connected) */
   fprintf(stderr, "[cast] %d TV(s) answered, %d listed\n", nf, ntv); for (int k = 0; k < ntv; k++) fprintf(stderr, "[cast]  TV %d: %s%s, state %d\n", k + 1, tvs[k].kind == K_LG ? "LG" : tvs[k].kind == K_ANDROID ? "Android TV" : tvs[k].kind == K_SAMSUNG ? "Samsung" : "other", tvs[k].origin ? ", our app answering" : "", tvs[k].state);
@@ -174,7 +175,9 @@ static void scan(void) {
 #ifdef SB_MAC
   if (getenv("SB_CASTFILE")) return; /* (tests/lanfile/e2e.sh: its own TV only, nothing else on the network asked) */
 #endif
-  pthread_mutex_lock(&mu); int go = !scanning; scanning = 1; pthread_mutex_unlock(&mu); if (!go) return; pthread_t th; if (pthread_create(&th, NULL, scan_thread, NULL) == 0) pthread_detach(th); else scanning = 0; }
+  pthread_mutex_lock(&mu); int go = !scanning; scanning = 1; pthread_mutex_unlock(&mu); if (!go) return;
+  { knownN = 0; const cJSON *kn = store_node("castTvs"), *e; if (cJSON_IsArray(kn)) cJSON_ArrayForEach(e, kn) if (knownN < 16) { snprintf(knownIp[knownN], 48, "%s", js_str(e, "ip", "")); snprintf(knownId[knownN], 64, "%s", js_str(e, "id", "")); snprintf(knownName[knownN], 96, "%s", js_str(e, "name", "")); knownN++; } }
+  pthread_t th; if (pthread_create(&th, NULL, scan_thread, NULL) == 0) pthread_detach(th); else scanning = 0; }
 
 /* ---- WebSockets (curl's, found at run time: older curls have none) ---- */
 typedef CURLcode (*WsSend)(CURL *, const void *, size_t, size_t *, curl_off_t, unsigned int);

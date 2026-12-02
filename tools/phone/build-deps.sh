@@ -16,6 +16,10 @@ FL="-ffile-prefix-map=$PRIV=/deps -ffile-prefix-map=$ROOT=/app"   # no local pat
 if [ ! -f "$OUT/lib/libmbedtls.a" ]; then
   echo "== mbedTLS ($ABI)"
   [ -d "$W/mbedtls" ] || { mkdir -p "$W/mbedtls"; tar -xjf "$PRIV/src/mbedtls-3.6.2.tar.bz2" -C "$W/mbedtls" --strip-components 1; }
+  # thread-safe: the app's network workers handshake in parallel, and TLS 1.3's PSA key slots are process-wide; without
+  # this they race (psa_destroy_key -> psa_wipe_key_slot -> abort, seen in 1.2.0 crash reports)
+  python3 "$W/mbedtls/scripts/config.py" -f "$W/mbedtls/include/mbedtls/mbedtls_config.h" set MBEDTLS_THREADING_C
+  python3 "$W/mbedtls/scripts/config.py" -f "$W/mbedtls/include/mbedtls/mbedtls_config.h" set MBEDTLS_THREADING_PTHREAD
   cmake -S "$W/mbedtls" -B "$W/mbedtls-build" "${TC[@]}" -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DMBEDTLS_FATAL_WARNINGS=OFF \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_FLAGS="$FL" -DCMAKE_INSTALL_PREFIX="$OUT" >/dev/null
   cmake --build "$W/mbedtls-build" >/dev/null && cmake --install "$W/mbedtls-build" >/dev/null
