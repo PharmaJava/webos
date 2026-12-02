@@ -31,7 +31,7 @@ rm -f "$ROOT/tizentv/shared/res/StremioOrigin.png"; cp "$ROOT/tizentv/launcher-i
 VER=$(sed -n 's/.*package="[^"]*" version="\([0-9.]*\)".*/\1/p' "$ROOT/tizentv/tizen-manifest.xml")
 printf '%s' "$VER" > "$ROOT/tizentv/res/versao.txt"
 cp "$ROOT/tizentv/silence.wav" "$ROOT/tizentv/res/silence.wav" # (one second of silence: host D plays it shortly after the start, tizentv/hosts/HostNui.cs)
-printf '{"id":"StrOrigTV1.StremioOrigin","version":"%s"}\n' "$VER" > "$ROOT/tizentv/res/appinfo.json"   # the running version, where the app reads it (its art folder's parent): About, the log's header, the update check
+printf '{"id":"StrClaude1.StremioClaude","version":"%s"}\n' "$VER" > "$ROOT/tizentv/res/appinfo.json"   # the running version, where the app reads it (its art folder's parent): About, the log's header, the update check
 
 echo "=== [4/5] Building the .NET side: the hosts, then the picker that packs them ==="
 cd "$ROOT/tizentv"
@@ -56,8 +56,9 @@ if [ -z "$RAW_TPK" ]; then
 fi
 
 echo "=== [5/5] Signing TPK with Developer Certificate ==="
-OUT_TPK="$ROOT/dist/stremio-origin-tizen-$VER.tpk"
-node "$ORIGIN_BUILD/tizen/signer/sign.js" "$RAW_TPK" "$OUT_TPK"
+OUT_TPK="$ROOT/dist/stremio-claude-samsung-$VER.tpk"
+# (Stremio Claude) with the author's signer when there is one; else the package as Tizen.NET.Sdk signed it: Apps2Samsung signs it again for each TV anyway
+if [ -f "$ORIGIN_BUILD/tizen/signer/sign.js" ]; then node "$ORIGIN_BUILD/tizen/signer/sign.js" "$RAW_TPK" "$OUT_TPK"; else cp "$RAW_TPK" "$OUT_TPK"; fi
 
 # the library with its debug data stays out of the package: kept beside it for reading a crash, never shipped
 mkdir -p "$ROOT/dist/dbg"; cp "$ROOT/build/tizen/libstremioorigin.so" "$ROOT/dist/dbg/libstremioorigin-$VER${SB_NETLOG:+-dev}.so"

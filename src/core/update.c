@@ -36,8 +36,11 @@
 #ifndef SB_PKG_PREFIX
 #define SB_PKG_PREFIX SB_APP_ID "_" /* a release file's name before its version (tools/build.sh may set another per target) */
 #endif
-#define UPD_GH "https://api.github.com/repos/stremio-origin/" SB_REPO "/releases?per_page=8"
-#define UPD_MAN "https://stremio-origin.github.io/" SB_REPO "/api/apps/" SB_APP_ID "/manifest.json"
+#ifndef SB_OWNER
+#define SB_OWNER "PharmaJava"   /* (Stremio Claude: our releases, each platform's file among them) */
+#endif
+#define UPD_GH "https://api.github.com/repos/" SB_OWNER "/" SB_REPO "/releases?per_page=30"
+#define UPD_MAN "https://pharmajava.github.io/webos/api/apps/" SB_APP_ID "/manifest.json"
 typedef struct { char ver[24], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
 static struct {
   char cur[24], appinfo[1200]; int read; Rel avail; int has, state; char msg[240]; unsigned serial;
@@ -162,7 +165,7 @@ static void on_releases(int st, const unsigned char *body, size_t len, void *ud)
       if (strncmp(dg->valuestring, "sha256:", 7) || !is_hex64(dg->valuestring + 7)) continue;
       char ver[24]; snprintf(ver, sizeof ver, "%.*s", used, n + pl);
       if (has && ver_cmp(ver, best.ver) <= 0) continue;
-      memset(&best, 0, sizeof best); has = 1; snprintf(best.ver, sizeof best.ver, "%s", ver); snprintf(best.url, sizeof best.url, "%s", du->valuestring); snprintf(best.sha, sizeof best.sha, "%s", dg->valuestring + 7);
+      memset(&best, 0, sizeof best); has = 1; snprintf(best.ver, sizeof best.ver, "%s", ver); snprintf(best.url, sizeof best.url, "%s", du->valuestring); (void)n; /* (Samsung: the release's own file) */ snprintf(best.sha, sizeof best.sha, "%s", dg->valuestring + 7);
       cJSON *b = cJSON_GetObjectItemCaseSensitive(r, "body"); best.nnotes = notes_from(cJSON_IsString(b) ? b->valuestring : NULL, best.notes);
     }
   }
@@ -283,18 +286,13 @@ static const char *pill_badge(void) { return U.kind == 1 ? U.n.badge : U.avail.v
 static float ver_w(void) { return U.kind == 1 ? 0 : 12 + text_width(pill_badge(), 21, 600, 0.2f); }
 static float pill_w(void) { return 92 + text_width(pill_lb(), 23, 600, 0.1f) + ver_w() + 16 + KEY_W + 26; }
 /* Search makes room when it sits beyond the Settings icon (the notice's side), with the notice's own motion */
-float update_search_shift(float searchX, float setX) {
-  if ((U.kind == 0 && !U.has) || U.slide.v <= 0.001f) return 0;
-  int beyond = app_rtl() ? searchX < setX : searchX > setX; if (!beyond) return 0;
-  return (pill_w() - 76) * ease_apply(EASE_ROW, U.slide.v) * (app_rtl() ? -1 : 1);
-}
-void update_pill_draw(float setX) {
+void update_pill_draw(float setX, float y) {
   float a = U.pa.v; if (a <= 0.001f || (U.kind == 0 && !U.has)) return;
   const char *lb = pill_lb(), *ver = pill_badge(); int rtl = app_rtl(), f = U.pf;
   float tw = text_width(lb, 23, 600, 0.1f), vw = ver_w();
   float W = pill_w(), h = 68, y = 16, /* (the bar's pills' height) */ dx = -36 * (1 - ease_apply(EASE_ROW, U.slide.v)) * (rtl ? -1 : 1);
   float x0 = (rtl ? setX + 76 - W : setX) + dx;
-  if (U.pill && a > 0.5f) hit_act(rtl ? x0 : setX + 76, y, W - 76, h, pill_click, 0, 0); /* beside the icon: the icon keeps its own clicks */
+  if (U.pill && a > 0.5f) hit_act(x0, y, W, h, pill_click, 0, 0);
   /* frosted glass, like the sheets: the page behind baked once where the capsule settles, then a light tint over it */
   if (U.glassFor != U.shown) { U.glassFor = U.shown; float xf = rtl ? setX + 76 - W : setX; sglass_bake(&U.glass, xf, y, W, h); }
   gfx_opacity_push(a);
