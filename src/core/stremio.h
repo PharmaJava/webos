@@ -36,6 +36,7 @@ const char *sb_user_email(void);
 const char *sb_user_id(void);
 typedef void (*SbCb)(int ok, const char *err, void *ud);
 void sb_login(const char *email, const char *password, SbCb cb, void *ud);
+void sb_register(const char *email, const char *password, SbCb cb, void *ud); /* (Stremio Claude) a new Stremio account, signed in when made */
 void sb_finish_login(const char *authKey, SbCb cb, void *ud);   /* QR sign-in: fetches the user */
 void sb_logout(void);
 int  sb_session_check(const cJSON *answer); /* an API answer saying the session no longer exists: signed out here (data kept); 1 when it said so */

@@ -90,6 +90,16 @@ void sb_login(const char *email, const char *password, SbCb cb, void *ud) {
   CbBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud;
   net_post_json(STREMIO_API "/api/login", body, on_login, x); free(body);
 }
+/* (Stremio Claude) a new account: Stremio's own register call (its terms and privacy accepted on the page, nothing else), signed in when it answers */
+void sb_register(const char *email, const char *password, SbCb cb, void *ud) {
+  char now[40]; time_t t = time(NULL); struct tm tm; gmtime_r(&t, &tm); strftime(now, sizeof now, "%Y-%m-%dT%H:%M:%S.000Z", &tm);
+  cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "type", "Register"); cJSON_AddStringToObject(o, "email", email); cJSON_AddStringToObject(o, "password", password);
+  cJSON *g = cJSON_AddObjectToObject(o, "gdprConsent"); cJSON_AddBoolToObject(g, "tos", 1); cJSON_AddBoolToObject(g, "privacy", 1); cJSON_AddBoolToObject(g, "marketing", 0);
+  cJSON_AddStringToObject(g, "time", now); cJSON_AddStringToObject(g, "from", "stremio-claude");
+  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+  CbBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud;
+  net_post_json(STREMIO_API "/api/register", body, on_login, x); free(body);
+}
 static void on_user(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud; cJSON *j = st == 200 ? net_json(b) : NULL; const cJSON *r = js_obj(j, "result");
   if (sb_session_check(j)) { sb_session_gone_take(); net_json_free(j); x->cb(0, T("This sign-in has ended. Sign in again"), x->ud); free(x); return; } /* (a key that is no longer good: the sign-in says so) */
