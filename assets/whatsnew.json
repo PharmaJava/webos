@@ -1,6 +1,26 @@
 {
- "version": "1.5.7",
+ "version": "1.6.0",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Stremio Origin 1.2 inside",
+   "text": "Profiles for up to five people that follow your account, Taste and For you, Home Studio, Player Studio, picture subtitles and many fixes."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Each platform in its own look",
+   "text": "Netflix, Disney+, HBO Max, Prime Video and the others open in their own colours and cards."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Wide cards everywhere",
+   "text": "Every row shows each title wide, with its picture and logo."
+  },
+  {
+   "icon": "wn_new",
+   "title": "A child's profile",
+   "text": "In the profile's editor: children's titles only, a daily limit and a bedtime, behind the parent PIN."
+  },
   {
    "icon": "wn_av",
    "title": "Zoom without cutting heads",
