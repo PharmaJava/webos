@@ -1071,7 +1071,6 @@ void app_key(int k, int down, int repeat) {
     if (down && !repeat) { PTR.okKeyAt = 0; app_pointer_button(1, PTR.x, PTR.y); PTR.okKeyAt = NOW; PTR.okPtr = 1; }
     else if (!down) { PTR.okPtr = 0; app_pointer_button(0, PTR.x, PTR.y); }
     return; } /* (the repeats of a held OK: the press is held as the pointer's own) */
-  if (down && k == K_OK && !repeat && !player_open()) ptr_show(); /* Stremio Claude: the wheel pressed brings the pointer out (OK still does its job) */
   if (down && k == K_BACK && !player_open()) { ptr_back_away(); PTR.arrowHid = 1; PTR.arrowAt = NOW; PTR.anchor = 0; } /* Stremio Claude: only Back puts the pointer away (not the arrows) */
   key_core(k, down, repeat);
 }
