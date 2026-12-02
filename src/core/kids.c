@@ -24,7 +24,7 @@
 #define MOVIE_SAFE "&include_adult=false&certification_country=US&certification.lte=PG&without_genres=27,53,80,10752"
 #define TV_SAFE "&include_adult=false&without_genres=80,99,10764,10766,10767,10768"
 
-int kids_on(void) { int id = profiles_active(); return id > 0 && profiles_kids(id); }
+int kids_on(void) { return profiles_kids(profiles_active()); } /* (the person in use is a child's profile) */
 int kids_url(const char *url) { return url && !strncmp(url, PFX, sizeof PFX - 1); }
 
 /* the TV's language and country for TMDB ("es-ES", "ES"); English and the US when it says nothing */

@@ -8,6 +8,15 @@
 /* the local address for url with reqHdrs / respHdrs ("Name: value" lines); 0 when the proxy cannot start (then url) */
 int hproxy_url(const char *url, const char *reqHdrs, const char *respHdrs, char *out, size_t cap);
 
+/* A file the TV plays through here so the app sees its bytes as they pass (the subtitle reader takes its subtitle
+   blocks from them: no second download beside the film). A new local address each call; the tap's ud is held (ref +1)
+   until the address is let go or replaced. open is called per connection with the file offset of its first byte, feed
+   with the bytes in order as they go to the TV, close at its end; all on the proxy's threads */
+typedef struct { void *(*open)(void *ud, long long at); void (*feed)(void *st, const unsigned char *p, long n); void (*close)(void *st); void (*ref)(void *ud, int d); } HpTapOps;
+int  hproxy_tap_url(const char *url, const HpTapOps *ops, void *ud, char *out, size_t cap); /* 0: no proxy (out = url) */
+void hproxy_tap_set(const char *localUrl, const HpTapOps *ops, void *ud); /* the tap given (or replaced) later: the address made before its ud existed */
+void hproxy_tap_off(const char *localUrl);                    /* the tap let go (its ud released); the address still relays */
+
 /* A file whose only sound the TV can't decode, or whose picture is Dolby Vision profile 7, converted on this device
    (libsbdts: video copied, a profile 7 picture as 8.1, the sound as Dolby Digital (Plus) or as it is) and served as local HLS: /h/<id>/index.m3u8 and /h/<id>/<n>.ts, or, for a file without a keyframe index,
    one stream /h/<id>/all.ts?t=<seconds>, or as one plain file with byte ranges, /h/<id>/file.ts. One conversion at a time; calls for the main thread (the work is on threads) */
@@ -22,4 +31,7 @@ void hls_conv_stop(void);
 void hls_conv_ac3_dvb(int on);
 /* 1 (default): the decoded sound goes out as E-AC3 (Dolby Digital Plus), 0 as AC3; read by each hls_conv_start */
 void hls_conv_eac3(int on);
+/* how the conversion kept pace since its start: segments made, their length, the time making them and the part of it
+   spent waiting for the source's bytes (seconds) */
+void hls_conv_pace(int *made, double *len, double *wall, double *reading);
 #endif

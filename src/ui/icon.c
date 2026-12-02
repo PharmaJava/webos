@@ -93,7 +93,9 @@ static unsigned char *rasterise_stroke(Shape *sh, float vb, int px, float sw) {
       int y0 = (int)fmaxf(0, floorf(fminf(ay, by) - edge));
       int x1 = (int)fminf(px, ceilf(fmaxf(ax, bx) + edge));
       int y1 = (int)fminf(px, ceilf(fmaxf(ay, by) + edge));
-      /* Only pixels within the segment's stroke can contribute coverage. */
+      /* only pixels within the segment's stroke can be covered: the coverage falls with the distance, so the highest one
+         kept is the nearest segment's, as before (the same pixels, checked over every icon; Home's first frame on LG 721 to
+         48 ms, from Fares-98's #111) */
       for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
         float X = x + .5f, Y = y + .5f;
         float t = l2 > 0 ? ((X - ax) * dx + (Y - ay) * dy) / l2 : 0;

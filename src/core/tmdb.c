@@ -146,9 +146,9 @@ static cJSON *fetch(const Job *j, int *err, int *none) {
   cJSON *d = tmdb_get(p, j->key, &st);
   if (!d || !js_num(d, "id", 0)) { cJSON_Delete(d); *err = E_NET; return NULL; }
   const char *name = "", *ov = ""; const cJSON *t;
-  /* the region's own words first (es-ES: Spain's), then any of the language's when the region has none */
-  for (int pass = 0; pass < (*rg ? 2 : 1) && (!*name || !*ov); pass++)
-  cJSON_ArrayForEach(t, js_arr(js_obj(d, "translations"), "translations")) { const cJSON *td = js_obj(t, "data"); if (!td || strcmp(js_str(t, "iso_639_1", ""), il) || (pass == 0 && *rg && strcmp(js_str(t, "iso_3166_1", ""), rg))) continue;
+  char home[3] = ""; if (!*rg && il[0] && il[1]) { home[0] = (char)toupper((unsigned char)il[0]); home[1] = (char)toupper((unsigned char)il[1]); home[2] = 0; } /* #126: a language alone ("es") takes its own country's words first (es-ES, not es-MX), then any */
+  for (int pass = *home ? 0 : 1; pass < 2; pass++)
+  cJSON_ArrayForEach(t, js_arr(js_obj(d, "translations"), "translations")) { const cJSON *td = js_obj(t, "data"); if (!td || strcmp(js_str(t, "iso_639_1", ""), il) || (*rg && strcmp(js_str(t, "iso_3166_1", ""), rg)) || (pass == 0 && strcmp(js_str(t, "iso_3166_1", ""), home))) continue;
     if (!*name) { name = js_str(td, "title", ""); if (!*name) name = js_str(td, "name", ""); }
     if (!*ov) ov = js_str(td, "overview", ""); }
   cJSON *v = cJSON_CreateObject(), *gs = cJSON_CreateArray();

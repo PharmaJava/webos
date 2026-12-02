@@ -20,23 +20,23 @@
 #include <string.h>
 #include <time.h>
 
-static struct { int open, sel, warned, id; double used, savedAt; char day[16]; double at; } G;
+static struct { int open, sel, warned; char id[12]; double used, savedAt; char day[16]; double at; } G; /* id: the child's profile counted ("" none) */
 #define GW 820.0f
 #define GH 420.0f
 #define BW 320.0f
 #define BH 76.0f
 
 static void today(char *out, size_t cap) { time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm); strftime(out, cap, "%Y-%m-%d", &tm); }
-static void load(int id) {
-  char k[48], d[16]; snprintf(k, sizeof k, "kidsUsed-%d", id); today(d, sizeof d); const char *v = store_get(k, "");
-  G.id = id; snprintf(G.day, sizeof G.day, "%s", d); G.used = !strncmp(v, d, 10) ? atof(v + 11) : 0; G.warned = 0; }
-static void save(void) { char k[48], v[48]; snprintf(k, sizeof k, "kidsUsed-%d", G.id); snprintf(v, sizeof v, "%s %.0f", G.day, G.used); store_set(k, v); G.savedAt = app_now(); }
-static int extra_min(int id) { char k[48], d[16]; snprintf(k, sizeof k, "kidsExtra-%d", id); today(d, sizeof d); const char *v = store_get(k, ""); return !strncmp(v, d, 10) ? atoi(v + 11) : 0; }
-static void add_extra(int id, int min) { char k[48], d[16], v[48]; snprintf(k, sizeof k, "kidsExtra-%d", id); today(d, sizeof d); snprintf(v, sizeof v, "%s %d", d, extra_min(id) + min); store_set(k, v); store_flush(); }
+static void load(const char *id) {
+  char k[48], d[16]; snprintf(k, sizeof k, "kidsUsed-%s", id); today(d, sizeof d); const char *v = store_get(k, "");
+  snprintf(G.id, sizeof G.id, "%s", id); snprintf(G.day, sizeof G.day, "%s", d); G.used = !strncmp(v, d, 10) ? atof(v + 11) : 0; G.warned = 0; }
+static void save(void) { char k[48], v[48]; snprintf(k, sizeof k, "kidsUsed-%s", G.id); snprintf(v, sizeof v, "%s %.0f", G.day, G.used); store_set(k, v); G.savedAt = app_now(); }
+static int extra_min(const char *id) { char k[48], d[16]; snprintf(k, sizeof k, "kidsExtra-%s", id); today(d, sizeof d); const char *v = store_get(k, ""); return !strncmp(v, d, 10) ? atoi(v + 11) : 0; }
+static void add_extra(const char *id, int min) { char k[48], d[16], v[48]; snprintf(k, sizeof k, "kidsExtra-%s", id); today(d, sizeof d); snprintf(v, sizeof v, "%s %d", d, extra_min(id) + min); store_set(k, v); store_flush(); }
 
 /* 0 still time; 1 the day's time is over; 2 bedtime */
-static int over(int id, double *leftSec) {
-  int lim = profiles_int(id, "limit", 0), bed = profiles_int(id, "bed", 0); *leftSec = 1e9;
+static int over(const char *id, double *leftSec) {
+  int lim = profiles_kids_int(id, "Limit", 0), bed = profiles_kids_int(id, "Bed", 0); *leftSec = 1e9;
   int extra = extra_min(id);
   if (lim > 0) { double left = (lim + extra) * 60.0 - G.used; *leftSec = left; if (left <= 0) return 1; }
   if (bed > 0) { time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm); int now = tm.tm_hour * 60 + tm.tm_min, end = bed + extra;
@@ -47,7 +47,7 @@ static int over(int id, double *leftSec) {
 static void close_gate(void) { if (!G.open) return; G.open = 0; if (app_overlay == &kidsGate) app_overlay = NULL; }
 static void on_more(int ok, void *ud) { (void)ud; if (!ok) return; add_extra(G.id, 30); G.warned = 0; close_gate(); toast(T("Half an hour more"), 2200, NULL); }
 static void choose(int i) {
-  if (i == 0) { close_gate(); app_go(SCR_PROFILES, NULL, 0); return; }
+  if (i == 0) { close_gate(); { extern void whos_open(int manage); whos_open(0); } return; } /* (Who's watching: another profile) */
   pin_ask(PIN_CHECK, T("More time"), on_more, NULL);
 }
 static int key(int k) {
@@ -76,13 +76,13 @@ Screen kidsGate = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
 
 /* every frame: the child's time counted, the notice, the card */
 void kids_tick(float dt) {
-  int id = profiles_active();
-  if (id <= 0 || !profiles_kids(id) || (!profiles_int(id, "limit", 0) && !profiles_int(id, "bed", 0))) { if (G.open) close_gate(); if (G.id && G.id != id) { save(); G.id = 0; } return; }
-  char d[16]; today(d, sizeof d); if (G.id != id || strcmp(G.day, d)) { if (G.id && G.id != id) save(); load(id); }
+  const char *id = profiles_active(); if (!id) id = "";
+  if (!profiles_kids(id) || (!profiles_kids_int(id, "Limit", 0) && !profiles_kids_int(id, "Bed", 0))) { if (G.open) close_gate(); if (G.id[0] && strcmp(G.id, id)) { save(); G.id[0] = 0; } return; }
+  char d[16]; today(d, sizeof d); if (strcmp(G.id, id) || strcmp(G.day, d)) { if (G.id[0] && strcmp(G.id, id)) save(); load(id); }
   if (!G.open) G.used += dt; if (app_now() - G.savedAt > 30) save();
   double left; int why = over(id, &left);
   if (!why && left <= 300 && !G.warned) { G.warned = 1; toast(T("5 minutes of TV left"), 4000, NULL); }
-  if (!why || SCR == SCR_PROFILES || pin_open()) return;
+  { extern int whos_is_open(void); if (!why || whos_is_open() || pin_open()) return; }
   if (!G.open) { if (player_open()) player_close(); G.open = 1; G.sel = 0; G.at = app_now(); app_overlay = &kidsGate; save(); fprintf(stderr, "[kids] time is up (%s)\n", why == 2 ? "bedtime" : "the day's limit"); }
   else if (app_overlay != &kidsGate) app_overlay = &kidsGate;
 }

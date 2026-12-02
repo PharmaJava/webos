@@ -22,7 +22,7 @@ typedef struct { SyncRef r; float score; } RefCand;
 struct SubSync {
   pthread_mutex_t mu; int refs; volatile int cancel, stage; int done; SyncResult res;
   double center, behind, ahead, range; WLine *x, *r; int nx, nr, total; /* bounded copies: times and hashed words */
-  SubQuery q; char cur[1024], curLang[24]; RefCand *c; int nc, ccap; /* another subtitle as the reference: what to look for */
+  SubQuery q; char cur[SB_SUB_URL], curLang[24]; RefCand *c; int nc, ccap; /* another subtitle as the reference: what to look for */
 };
 static void free_r(SubSync *j) { for (int i = 0; i < j->nr; i++) free(j->r[i].w); j->nr = 0; }
 static void release(SubSync *j) {
@@ -365,8 +365,9 @@ static void *ref_main(void *arg) {
     if (a.ok && a.r >= .55 && a.m >= .15) { r.st = SYNC_OK; r.f = a.f; r.d = a.d; r.score = (float)a.r; done = 1; fprintf(stderr, "[sync] clear answer from reference %d\n", tried); break; }
     for (int q2 = 0; q2 < na - 1 && !done; q2++) if (agree(j, &ans[q2], &a)) { const RefAns *w = ans[q2].r >= a.r ? &ans[q2] : &a;
       /* two answers that are each unsure, from one release in two languages (same name, translated from the same timing), are
-         one opinion, not two: they agree with each other whatever their offset from this file is (seen: +45 s on a film that needed none) */
-      if (!ans[q2].ok && !a.ok && name_score(j->c[ans[q2].ci].r.rel, c->r.rel) >= .8f) {
+         one opinion, not two: they agree with each other whatever their offset from this file is (seen: +45 s on a film that needed none).
+         The same name both ways: a short name inside a longer one is another release. From PharmaJava's #117 */
+      if (!ans[q2].ok && !a.ok && j->c[ans[q2].ci].r.rel[0] && c->r.rel[0] && name_score(j->c[ans[q2].ci].r.rel, c->r.rel) >= .8f && name_score(c->r.rel, j->c[ans[q2].ci].r.rel) >= .8f) {
         fprintf(stderr, "[sync] references %d and %d agree, but both are unsure and from the same release: not a second opinion\n", q2 + 1, tried); continue; }
       r.st = SYNC_OK; r.f = w->f; r.d = w->d; r.score = (float)w->r; done = 1; fprintf(stderr, "[sync] references %d and %d agree: %+.2f s x%.4f\n", q2 + 1, tried, w->d, w->f); } }
   if (!done && !j->cancel) { int best = -1, clash = 0; /* the clear answers left: taken when they do not contradict each other */
