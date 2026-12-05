@@ -8,7 +8,7 @@
   "No servers found yet": "Aún no se ha encontrado ningún servidor",
   "Search again": "Buscar de nuevo",
   "Add a server by IP": "Añadir un servidor por IP",
-  "Server IP address (e.g. 192.168.1.20)": "Dirección IP del servidor (p. ej. 192.168.1.20)",
+  "Server IP address (e.g. 192.168.1.x)": "Dirección IP del servidor (p. ej. 192.168.1.x)",
   "Loading…": "Cargando…",
   "The server did not answer. Back to try again": "El servidor no respondió. Pulsa Atrás para volver a intentarlo",
   "This folder is empty": "Esta carpeta está vacía",

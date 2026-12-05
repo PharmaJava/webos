@@ -221,7 +221,7 @@ static void draw(void) {
     key_hint(hx, hy, K_BACK, B.depth == 0 ? T("Close") : T("Back"), WHITE_A(190), rtl); }
   if (B.ipMode) { /* the address: typed with the keyboard under it */
     float bx = SB_W / 2 - 520, by = 300; gfx_rrect(bx - 40, by - 40, 1120, 160 + osk_height() + 40, 28, RGBA(28, 26, 38, 250)); gfx_ring(bx - 40, by - 40, 1120, 160 + osk_height() + 40, 28, 1, WHITE_A(30));
-    text_draw(T("Server IP address (e.g. 192.168.1.20)"), bx, by, 28, 600, WHITE_A(220), 0, 1040, ALIGN_LEFT);
+    text_draw(T("Server IP address (e.g. 192.168.1.x)"), bx, by, 28, 600, WHITE_A(220), 0, 1040, ALIGN_LEFT);
     gfx_rrect(bx, by + 50, 1040, 70, 16, WHITE_A(20)); text_draw(B.ip[0] ? B.ip : "_", bx + 24, by + 50 + 35 - text_line_height(30) / 2.0f, 30, 600, WHITE_A(255), 0, 990, ALIGN_LEFT);
     osk_draw(&B.osk, bx, by + 150, 1040); }
   gfx_opacity_pop();
