@@ -1,14 +1,14 @@
 {
   "id": "tv.stremioorigin.app",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "type": "native",
   "title": "Stremio Claude",
   "appDescription": "Stremio Origin with Films, Series and Anime tabs and a daily Top 10. You bring the account and addons; it ships empty. Unofficial.",
   "iconUri": "https://pharmajava.github.io/webos/icon.png",
   "sourceUrl": "https://github.com/PharmaJava/webos",
   "rootRequired": false,
-  "ipkUrl": "https://pharmajava.github.io/webos/tv.stremioorigin.app_1.6.0_arm.ipk",
+  "ipkUrl": "https://pharmajava.github.io/webos/tv.stremioorigin.app_1.6.1_arm.ipk",
   "ipkHash": {
-    "sha256": "ed167be053221146abd87fcd1a38394d2f51047baa9f9c3d5cc611023f572f25"
+    "sha256": "cf4843d541aa89c27d0cf426d38d837207dc49d88cd02d4c0779b63fb05776ac"
   }
 }
