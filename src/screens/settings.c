@@ -453,7 +453,7 @@ static void ab_tick(void) {
   if (rel) { play_layout(); S.dirty = 1; }
 }
 static void set_val(Setting *o, const char *v, int dir) {
-  if (!strcmp(o->k, "__profAsk")) { int on = !strcmp(v, "true"); if (on != profiles_ask_at_start()) { profiles_set_ask_at_start(on); sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, 0.45f); } return; } /* (kept in the account's list of profiles, not a setting) */
+  if (!strcmp(o->k, "__profAsk")) { int on = !strcmp(v, "true"); if (on != profiles_ask_at_start()) { profiles_set_ask_at_start(on); sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, 0.45f); S.dirty = 1; } return; } /* (kept in the account's list of profiles, not a setting) */ /* (S.dirty: the layout again, so the knob moves at once; it stayed put until Settings was opened again) */
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) { sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, is_switch(o) ? 0.45f : 0.3f); } /* a switch or a choice: its own tone, and the glows feel it */
   if (!strcmp(o->k, "autoBest") && !strcmp(v, "true") && !best_on()) {
     if (best_net_mbps() > 0 && (!best_speed_busy() || best_speed_bg())) { best_caps_probe(NULL, NULL); store_set("autoBest", "true"); S.dirty = 1; return; }
