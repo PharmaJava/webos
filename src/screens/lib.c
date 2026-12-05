@@ -79,7 +79,8 @@ static void load(void) {
     /* (Stremio Claude) a title watched without being added keeps a temporary entry (removed, temp): its progress and its watched mark.
        It shows under In progress and Watched, never under the Library's own lists */
     int hist = 0; if (js_bool(x, "removed", 0)) { const cJSON *hs = js_obj(x, "state");
-      if (!js_bool(x, "temp", 0) || !(js_num(hs, "timesWatched", 0) > 0 || js_num(hs, "flaggedWatched", 0) > 0 || js_num(hs, "timeOffset", 0) > 0)) continue; hist = 1; }
+      int w = js_num(hs, "timesWatched", 0) > 0 || js_num(hs, "flaggedWatched", 0) > 0 || js_str(hs, "watched", "")[0]; /* (Stremio Origin #149: any title watched, in the Library or not) */
+      if (!w && !(js_bool(x, "temp", 0) && js_num(hs, "timeOffset", 0) > 0)) continue; hist = 1; }
     if (!js_str(x, "name", "")[0]) continue;
     LibIt *o = &L.all[L.nall++]; Item *it = &o->it; const cJSON *st = js_obj(x, "state"); o->hist = hist;
     snprintf(it->id, sizeof it->id, "%s", js_str(x, "_id", "")); snprintf(it->type, sizeof it->type, "%s", !strcmp(js_str(x, "type", ""), "series") ? "series" : "movie");
