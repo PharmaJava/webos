@@ -1009,6 +1009,7 @@ int lib_series_watched(const cJSON *l, const cJSON *videos) {
 typedef struct { char id[SB_ID]; unsigned char series, on, known; unsigned lv, mv; long mn; int slot; double asked; } WMemo; /* known: a series' answer made from its episodes (kept while they are fetched again) */
 static void wm_meta(cJSON *m, void *ud) { (void)m; (void)ud; } /* (its arrival moves the metadata cache: the badge is worked out again) */
 static WMemo wMemo[256];
+static const cJSON *videos_cached(const char *id, cJSON **own);
 int lib_item_watched(const Item *it) {
   int series = !strcmp(it->type, "series"); long mn = series ? (long)(time(NULL) / 60) : 0;
   unsigned h = 2166136261u; for (const char *p = it->id; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
@@ -1019,15 +1020,15 @@ int lib_item_watched(const Item *it) {
   if (w->id[0] && w->lv == lv && w->mv == metaVer && w->mn == mn && !strcmp(w->id, it->id) && w->series == series) { if (w->slot >= 0) metaMem[w->slot].use = ++metaUse; return w->on; }
   int same = w->id[0] && !strcmp(w->id, it->id) && w->series == series; if (!same) { w->known = 0; w->asked = 0; }
   cJSON *l = lib_get(it->id); int on = 0, slot = -1;
-  if (l || tw_on()) { if (series) { slot = meta_slot("series", it->id); on = lib_series_watched(l, js_arr(slot >= 0 ? metaMem[slot].meta : NULL, "videos")); /* (not in the library: Trakt's marks alone) */
-      if (slot < 0) { const cJSON *st = l ? js_obj(l, "state") : NULL; /* its episodes not in memory (a card on Home, the show never opened): they are fetched for it, its last answer kept meanwhile */
+  if (l || tw_on()) { if (series) { slot = meta_slot("series", it->id); cJSON *own = NULL; /* (out of memory: its disk copy first, as marking it watched reads: Stremio Origin #148) */
+      on = lib_series_watched(l, slot >= 0 ? js_arr(metaMem[slot].meta, "videos") : videos_cached(it->id, &own)); /* (not in the library: Trakt's marks alone) */
+      if (slot < 0 && !own) { const cJSON *st = l ? js_obj(l, "state") : NULL; /* its episodes nowhere on this phone: they are fetched for it, its last answer kept meanwhile */
         if (st && (js_str(st, "watched", "")[0] || js_arr(st, "watchedEpisodes"))) { double t = (double)time(NULL); if (!w->asked || t - w->asked > 120) { w->asked = t; sb_meta("series", it->id, wm_meta, NULL); } if (w->known) on = w->on; } }
-      else w->known = 1; }
+      else w->known = 1; cJSON_Delete(own); }
     else on = l ? lib_movie_watched(l) : tw_movie(it->id); }
   copy_str(w->id, sizeof w->id, it->id); w->series = (unsigned char)series; w->on = (unsigned char)on; w->lv = lv; w->mv = metaVer; w->mn = mn; w->slot = slot;
   return on;
 }
-static const cJSON *videos_cached(const char *id, cJSON **own);
 /* ---- marking watched by hand: one model for a film, a whole show and an episode (the player's credits use it too) ----
    episode ON : it and every aired episode before it watched (the specials left as they are); the show's place moves
                 to the start of the next aired episode ("Next episode" in Continue Watching), or, nothing next out,
@@ -1130,6 +1131,10 @@ static const cJSON *videos_cached(const char *id, cJSON **own) {
   *own = NULL; cJSON *m = sb_meta_cached("series", id); if (m) return js_arr(m, "videos");
   char ck[SB_ID + 48], mk[SB_ID + 32]; snprintf(mk, sizeof mk, "series_%s", id); meta_ck(ck, sizeof ck, mk); size_t cl; unsigned char *t = cache_read(ck, 0, &cl); if (!t) return NULL;
   *own = cJSON_Parse((const char *)t); free(t); const cJSON *mo = js_obj(*own, "meta"); return js_arr(mo ? mo : *own, "videos");
+}
+int lib_series_meta_known(const char *id) {
+  if (meta_slot("series", id) >= 0) return 1;
+  char ck[SB_ID + 48], mk[SB_ID + 32], cp[1200]; snprintf(mk, sizeof mk, "series_%s", id); meta_ck(ck, sizeof ck, mk); return cache_file(ck, 0, cp, sizeof cp);
 }
 /* one-time fixes for items older builds wrote: the private watched list goes into the shared bitfield, and
    removed:false + temp:true (which every app shows in the Library) becomes the official removed:true + temp:true */
