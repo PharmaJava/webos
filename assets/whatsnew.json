@@ -1,6 +1,11 @@
 {
- "version": "1.6.1",
+ "version": "1.6.2",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Addons your provider blocks",
+   "text": "Cloudflare WARP is built in: when your internet provider blocks an addon (Torrentio during football), it goes through WARP. Settings, Proxy."
+  },
   {
    "icon": "wn_new",
    "title": "The Library knows what you watched",

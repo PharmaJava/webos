@@ -61,5 +61,7 @@
 "Free, from Cloudflare: addons your internet provider blocks go through it, nothing to install": "Gratis, de Cloudflare: los addons que bloquea tu operador pasan por él, sin instalar nada",
 "Connecting…": "Conectando…",
 "Not working": "No funciona",
-"Use it": "Usarlo"
+"Use it": "Usarlo",
+"Addons your provider blocks": "Addons que bloquea tu operador",
+"Cloudflare WARP is built in: when your internet provider blocks an addon (Torrentio during football), it goes through WARP. Settings, Proxy.": "Cloudflare WARP viene incluido: cuando tu operador bloquea un addon (Torrentio durante el fútbol), pasa por WARP. Ajustes, Proxy."
 }
