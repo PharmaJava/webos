@@ -165,6 +165,7 @@ static int px_pick(const char *url, char *out, size_t cap) {
   else if (pxAddr[0] && pxMode == 1) for (int i = 0; i < 16; i++) if (pxHosts[i].until > now && !strcasecmp(pxHosts[i].host, host)) use = 1;
   if (use) snprintf(out, cap, "%s", pxAddr);
   pthread_mutex_unlock(&pxMu); return use; }
+int net_proxy_wanted(const char *url) { char p[200]; return px_pick(url, p, sizeof p); }
 static void px_apply(CURL *c, const char *url) { char p[200]; f_easy_setopt(c, CURLOPT_PROXY, px_pick(url, p, sizeof p) ? p : ""); } /* ("": never the environment's) */
 /* a request that failed as a blocked address fails (a stranger's certificate, a connection cut or never made): with the
    proxy on "when blocked", its address goes through the proxy from now on (3 h); 1 and the proxy's address to try again */

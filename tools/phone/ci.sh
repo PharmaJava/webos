@@ -24,11 +24,12 @@ for ABI in $ABIS; do
 done
 if [ "${ENGINE:-1}" = 1 ]; then for T in $(for a in $ABIS; do case $a in arm64-v8a) echo android-arm64 ;; armeabi-v7a) echo android-armv7 ;; x86_64) echo android-x86_64 ;; esac; done); do echo "::group::torrent engine ($T)"; "$ROOT/tools/build-engine.sh" "$T"; echo "::endgroup::"; done; fi
 if [ "${DOWNLOADS:-1}" = 1 ] && command -v go >/dev/null; then for T in $(for a in $ABIS; do case $a in arm64-v8a) echo android-arm64 ;; armeabi-v7a) echo android-armv7 ;; x86_64) echo android-x86_64 ;; esac; done); do echo "::group::download engine ($T)"; GO="$(command -v go)" "$ROOT/tools/gopeed/build.sh" "$T" || echo "(downloads: not built for $T)"; echo "::endgroup::"; done; fi
+if [ "${WARP:-1}" = 1 ] && command -v go >/dev/null; then for ABI in $ABIS; do echo "::group::Cloudflare WARP ($ABI)"; GO="$(command -v go)" "$ROOT/tools/warp/build.sh" android "$ABI" || echo "(WARP: not built for $ABI)"; echo "::endgroup::"; done; fi
 JNI="$ROOT/android-phone/app/src/main/jniLibs"
 for ABI in $ABIS; do
   mkdir -p "$JNI/$ABI"; rm -f "$JNI/$ABI"/*.so; B="$ROOT/build/phone-$ABI"
   for f in "$B/deps/lib/libSDL2.so" "$B/deps/lib/libcurl.so" "$B/libmain.so"; do cp "$f" "$JNI/$ABI/"; done
-  for f in "$B/libsbengine.so" "$B/libsbdl.so"; do [ -f "$f" ] && cp "$f" "$JNI/$ABI/" || echo "note: no $f"; done
+  for f in "$B/libsbengine.so" "$B/libsbdl.so" "$ROOT/build/android-jni/$ABI/libsbwarp.so"; do [ -f "$f" ] && cp "$f" "$JNI/$ABI/" || echo "note: no $f"; done
 done
 if [ -n "${PHONE_KEYSTORE:-}" ] && [ -f "$PHONE_KEYSTORE" ]; then
   ( umask 077; printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$PHONE_KEYSTORE" "$PHONE_KEYSTORE_PASSWORD" "${PHONE_KEY_ALIAS:-origin}" "$PHONE_KEYSTORE_PASSWORD" > "$PRIV/android/keys/phone.properties" )
