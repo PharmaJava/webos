@@ -25,6 +25,8 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.14.3' }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: tools/warp/go.mod, cache-dependency-path: tools/warp/go.sum }
       - name: NDK
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "cmake;3.22.1" > /dev/null
       - name: The signing key, when the repository has it
@@ -54,11 +56,14 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.14.3' }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: tools/warp/go.mod, cache-dependency-path: tools/warp/go.sum }
       - name: NDK
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "cmake;3.22.1" > /dev/null
       - name: Build for the emulator (x86_64), with the torrent engine
         run: |
           tools/build-engine-android.sh x86_64
+          tools/warp/build.sh android x86_64
           tools/android-deps.sh
           (cd androidtv && gradle --no-daemon -q -PoriginAbis=x86_64 :app:assembleDebug)
       - name: Let the emulator use hardware acceleration
