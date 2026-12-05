@@ -26,5 +26,15 @@
 "Wide cards everywhere": "Cartões horizontais em todo lugar",
 "Every row shows each title wide, with its picture and logo.": "Todas as fileiras mostram cada título na horizontal, com sua imagem e seu logo.",
 "A child's profile": "Perfil infantil",
-"In the profile's editor: children's titles only, a daily limit and a bedtime, behind the parent PIN.": "No editor do perfil: só títulos infantis, um limite diário e uma hora de dormir, com o PIN dos pais."
+"In the profile's editor: children's titles only, a daily limit and a bedtime, behind the parent PIN.": "No editor do perfil: só títulos infantis, um limite diário e uma hora de dormir, com o PIN dos pais.",
+"The Library knows what you watched": "A Biblioteca sabe o que você viu",
+"Watched lists every title you finished, series half-seen are In progress, and Dismiss starts a title over.": "Vistos mostra tudo o que você terminou, as séries pela metade ficam em Em andamento e Dispensar volta um título ao início.",
+"Your home network": "Sua rede de casa",
+"Films, music and pictures from a DLNA server at home (Plex, Jellyfin, Serviio): Settings, General, Home network.": "Filmes, música e fotos de um servidor DLNA de casa (Plex, Jellyfin, Serviio): Ajustes, Geral, Rede de casa.",
+"Trakt and MDBList": "Trakt e MDBList",
+"Unmarking can remove a title from Trakt too, and what you watch can go to your MDBList history.": "Desmarcar pode tirar um título também do Trakt, e o que você assiste pode ir para o seu histórico do MDBList.",
+"Smoother playback": "Reprodução mais fluida",
+"A jump the TV never answers loads the film again, Dolby Vision starts sooner, and embedded subtitles are named better.": "Um salto que a TV não responde carrega o filme de novo, o Dolby Vision começa antes e as legendas embutidas têm nomes melhores.",
+"Fixes from Stremio Origin": "Correções do Stremio Origin",
+"Series you finished count as watched, the library syncs only what changed, and embedded subtitles are named better.": "As séries que você terminou contam como vistas, a biblioteca sincroniza só o que mudou e as legendas embutidas têm nomes melhores."
 }

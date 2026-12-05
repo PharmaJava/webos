@@ -26,5 +26,15 @@
 "Wide cards everywhere": "Tarjetas apaisadas en todas partes",
 "Every row shows each title wide, with its picture and logo.": "Todas las filas muestran cada título apaisado, con su imagen y su logo.",
 "A child's profile": "Perfil infantil",
-"In the profile's editor: children's titles only, a daily limit and a bedtime, behind the parent PIN.": "En el editor del perfil: solo títulos infantiles, un límite diario y una hora de dormir, con el PIN parental."
+"In the profile's editor: children's titles only, a daily limit and a bedtime, behind the parent PIN.": "En el editor del perfil: solo títulos infantiles, un límite diario y una hora de dormir, con el PIN parental.",
+"The Library knows what you watched": "La Biblioteca sabe lo que has visto",
+"Watched lists every title you finished, series half-seen are In progress, and Dismiss starts a title over.": "Vistos muestra todo lo que has terminado, las series a medias están en En progreso y Descartar vuelve un título al principio.",
+"Your home network": "Tu red de casa",
+"Films, music and pictures from a DLNA server at home (Plex, Jellyfin, Serviio): Settings, General, Home network.": "Películas, música y fotos de un servidor DLNA de casa (Plex, Jellyfin, Serviio): Ajustes, General, Red de casa.",
+"Trakt and MDBList": "Trakt y MDBList",
+"Unmarking can remove a title from Trakt too, and what you watch can go to your MDBList history.": "Desmarcar puede quitar un título también de Trakt, y lo que ves puede ir a tu historial de MDBList.",
+"Smoother playback": "Reproducción más fluida",
+"A jump the TV never answers loads the film again, Dolby Vision starts sooner, and embedded subtitles are named better.": "Un salto al que la tele no responde vuelve a cargar la película, Dolby Vision empieza antes y los subtítulos incrustados se nombran mejor.",
+"Fixes from Stremio Origin": "Arreglos de Stremio Origin",
+"Series you finished count as watched, the library syncs only what changed, and embedded subtitles are named better.": "Las series que terminaste cuentan como vistas, la biblioteca sincroniza solo lo que cambia y los subtítulos incrustados se nombran mejor."
 }
