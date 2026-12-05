@@ -2292,7 +2292,7 @@ static void dts_defer_tick(void) {
 static void start_video(void) {
   P.vidAt = now_(); P.started = 1; P.isTrailer = !strcmp(P.type, "other"); P.isHls = strstr(P.url, ".m3u8") != NULL;
   { extern void best_ctx(void); best_ctx(); p2p_storage_ctx(); } /* (the reports' "tv" and "storage" lines, written when they changed: every summary has them) */
-  relay_drop(); if (!P.adopt && !P.isHls && !P.isTrailer && !P.isP2p && !strncmp(P.url, "http", 4) && strncmp(P.url, "http://127.0.0.1", 16) && relay_wanted() && hproxy_tap_url(P.url, NULL, NULL, P.relay, sizeof P.relay)) fprintf(stderr, "[player] through the app's relay (subtitles from the film's own bytes)\n"); else P.relay[0] = 0; P.liveStream = P.hlsVod = 0; liveTok++; for (int i = 0; i < LIVE_RELOADS; i++) liveRe[i] = -1e9;
+  relay_drop(); if (!P.adopt && !P.isHls && !P.isTrailer && !P.isP2p && !strncmp(P.url, "http", 4) && strncmp(P.url, "http://127.0.0.1", 16) && (relay_wanted() || net_proxy_wanted(P.url)) && hproxy_tap_url(P.url, NULL, NULL, P.relay, sizeof P.relay)) fprintf(stderr, "[player] through the app's relay (subtitles from the film's own bytes)\n"); else P.relay[0] = 0; P.liveStream = P.hlsVod = 0; liveTok++; for (int i = 0; i < LIVE_RELOADS; i++) liveRe[i] = -1e9;
   best_caps_probe(NULL, NULL); /* (once: kept) */
   hls_conv_eac3(strcmp(store_get("dtsCodec", "eac3"), "ac3") != 0); /* Settings > Audio > Converted DTS: format */
   video_start_silent(pw_wanted()); /* (to be held for its previews: it loads silent) */

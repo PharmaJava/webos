@@ -24,7 +24,12 @@ static volatile int curMode = 1; static char warpErr[200], dataDir[1024];
 static int warp_wanted(void) { return strcmp(store_root_get("netWarp", "true"), "false") != 0; }
 static void apply(void) { curMode = mode_n(netproxy_mode()); if (warp_wanted() && warpSt == 2) net_proxy_set(WARP_PROXY, curMode); else net_proxy_set(warp_wanted() ? "" : store_root_get("netProxy", ""), curMode); }
 static int warp_run(void *x) { (void)x;
-  char p[1200]; char *base = SDL_GetBasePath(); snprintf(p, sizeof p, "%slibsbwarp.so", base ? base : ""); SDL_free(base);
+  char p[1200];
+#ifdef SB_ANDROID
+  { const char *d = getenv("SB_LIBDIR"); snprintf(p, sizeof p, "%s/libsbwarp.so", d ? d : "."); } /* the APK's native library folder (OriginActivity sets it) */
+#else
+  { char *base = SDL_GetBasePath(); snprintf(p, sizeof p, "%slibsbwarp.so", base ? base : ""); SDL_free(base); }
+#endif
   void *h = dlopen(p, RTLD_NOW | RTLD_LOCAL);
   if (!h) { snprintf(warpErr, sizeof warpErr, "%s", "not in this build"); fprintf(stderr, "[warp] no library: %s\n", dlerror()); warpSt = 3; return 0; }
   int (*st)(const char *, int) = (int (*)(const char *, int))dlsym(h, "SbWarpStart"); char *(*er)(void) = (char *(*)(void))dlsym(h, "SbWarpError");

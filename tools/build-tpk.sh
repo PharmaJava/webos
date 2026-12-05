@@ -26,7 +26,7 @@ if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("
 else rm -f "$ROOT/tizentv/res/art/whatsnew.json"; echo "note: tizentv/whatsnew.json has no items: the package goes without a What's new card"; fi
 # the libraries loaded on demand, the same builds as webOS (ARMv7 soft-float, glibc 2.17): the torrent engine
 # (tools/build-engine.sh webos) and the sound converter (tools/build-ffmpeg.sh webos)
-for l in libsbengine.so libsbdts.so; do if [ -f "$ROOT/build/webos/$l" ]; then cp "$ROOT/build/webos/$l" "$ROOT/tizentv/res/$l"; else rm -f "$ROOT/tizentv/res/$l"; echo "note: no build/webos/$l: the package goes without it"; fi; done
+for l in libsbengine.so libsbdts.so libsbwarp.so; do if [ -f "$ROOT/build/webos/$l" ]; then cp "$ROOT/build/webos/$l" "$ROOT/tizentv/res/$l"; else rm -f "$ROOT/tizentv/res/$l"; echo "note: no build/webos/$l: the package goes without it"; fi; done
 rm -f "$ROOT/tizentv/shared/res/StremioOrigin.png"; cp "$ROOT/tizentv/launcher-icon.png" "$ROOT/tizentv/shared/res/StremioOriginTile.png" # (on its own dark tile: Samsung's launcher lights a chosen app white, and the white ORIGIN under the mark disappeared on it)
 VER=$(sed -n 's/.*package="[^"]*" version="\([0-9.]*\)".*/\1/p' "$ROOT/tizentv/tizen-manifest.xml")
 printf '%s' "$VER" > "$ROOT/tizentv/res/versao.txt"
