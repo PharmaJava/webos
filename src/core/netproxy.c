@@ -26,7 +26,7 @@ static void apply(void) { curMode = mode_n(netproxy_mode()); if (warp_wanted() &
 static int warp_run(void *x) { (void)x;
   char p[1200];
 #ifdef SB_ANDROID
-  { const char *d = getenv("SB_LIBDIR"); snprintf(p, sizeof p, "%s/libsbwarp.so", d ? d : "."); } /* the APK's native library folder (OriginActivity sets it) */
+  { const char *d = getenv("SB_LIBDIR"); if (d) snprintf(p, sizeof p, "%s/libsbwarp.so", d); else snprintf(p, sizeof p, "libsbwarp.so"); } /* the APK's native library folder (the TV's OriginActivity sets it; the phone's loader finds it by name) */
 #else
   { char *base = SDL_GetBasePath(); snprintf(p, sizeof p, "%slibsbwarp.so", base ? base : ""); SDL_free(base); }
 #endif
