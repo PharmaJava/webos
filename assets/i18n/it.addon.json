@@ -26,5 +26,15 @@
 "Wide cards everywhere": "Schede larghe ovunque",
 "Every row shows each title wide, with its picture and logo.": "Ogni riga mostra ogni titolo in largo, con la sua immagine e il suo logo.",
 "A child's profile": "Un profilo bambini",
-"In the profile's editor: children's titles only, a daily limit and a bedtime, behind the parent PIN.": "Nell’editor del profilo: solo titoli per bambini, un limite giornaliero e un orario per andare a letto, con il PIN genitori."
+"In the profile's editor: children's titles only, a daily limit and a bedtime, behind the parent PIN.": "Nell’editor del profilo: solo titoli per bambini, un limite giornaliero e un orario per andare a letto, con il PIN genitori.",
+"The Library knows what you watched": "La Libreria sa cosa hai visto",
+"Watched lists every title you finished, series half-seen are In progress, and Dismiss starts a title over.": "Visti mostra tutto ciò che hai finito, le serie a metà sono in In corso e Ignora riporta un titolo all’inizio.",
+"Your home network": "La tua rete di casa",
+"Films, music and pictures from a DLNA server at home (Plex, Jellyfin, Serviio): Settings, General, Home network.": "Film, musica e foto da un server DLNA di casa (Plex, Jellyfin, Serviio): Impostazioni, Generale, Rete di casa.",
+"Trakt and MDBList": "Trakt e MDBList",
+"Unmarking can remove a title from Trakt too, and what you watch can go to your MDBList history.": "Togliere il segno può rimuovere un titolo anche da Trakt, e ciò che guardi può andare nella tua cronologia MDBList.",
+"Smoother playback": "Riproduzione più fluida",
+"A jump the TV never answers loads the film again, Dolby Vision starts sooner, and embedded subtitles are named better.": "Un salto a cui la TV non risponde ricarica il film, il Dolby Vision parte prima e i sottotitoli incorporati hanno nomi migliori.",
+"Fixes from Stremio Origin": "Correzioni da Stremio Origin",
+"Series you finished count as watched, the library syncs only what changed, and embedded subtitles are named better.": "Le serie finite contano come viste, la libreria sincronizza solo ciò che è cambiato e i sottotitoli incorporati hanno nomi migliori."
 }

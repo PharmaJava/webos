@@ -26,5 +26,15 @@
 "Wide cards everywhere": "Des cartes larges partout",
 "Every row shows each title wide, with its picture and logo.": "Chaque rangée montre chaque titre en large, avec son image et son logo.",
 "A child's profile": "Un profil enfant",
-"In the profile's editor: children's titles only, a daily limit and a bedtime, behind the parent PIN.": "Dans l’éditeur du profil : seulement des titres pour enfants, une limite quotidienne et une heure du coucher, derrière le code parental."
+"In the profile's editor: children's titles only, a daily limit and a bedtime, behind the parent PIN.": "Dans l’éditeur du profil : seulement des titres pour enfants, une limite quotidienne et une heure du coucher, derrière le code parental.",
+"The Library knows what you watched": "La Bibliothèque sait ce que vous avez vu",
+"Watched lists every title you finished, series half-seen are In progress, and Dismiss starts a title over.": "Vus montre tout ce que vous avez fini, les séries à moitié vues sont dans En cours et Ignorer remet un titre au début.",
+"Your home network": "Votre réseau domestique",
+"Films, music and pictures from a DLNA server at home (Plex, Jellyfin, Serviio): Settings, General, Home network.": "Films, musique et photos d’un serveur DLNA à la maison (Plex, Jellyfin, Serviio) : Réglages, Général, Réseau domestique.",
+"Trakt and MDBList": "Trakt et MDBList",
+"Unmarking can remove a title from Trakt too, and what you watch can go to your MDBList history.": "Décocher peut aussi retirer un titre de Trakt, et ce que vous regardez peut aller dans votre historique MDBList.",
+"Smoother playback": "Une lecture plus fluide",
+"A jump the TV never answers loads the film again, Dolby Vision starts sooner, and embedded subtitles are named better.": "Un saut auquel la TV ne répond pas recharge le film, le Dolby Vision démarre plus tôt et les sous-titres intégrés sont mieux nommés.",
+"Fixes from Stremio Origin": "Corrections de Stremio Origin",
+"Series you finished count as watched, the library syncs only what changed, and embedded subtitles are named better.": "Les séries finies comptent comme vues, la bibliothèque ne synchronise que ce qui a changé et les sous-titres intégrés sont mieux nommés."
 }

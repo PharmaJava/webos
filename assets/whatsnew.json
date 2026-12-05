@@ -1,6 +1,26 @@
 {
- "version": "1.6.0",
+ "version": "1.6.1",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "The Library knows what you watched",
+   "text": "Watched lists every title you finished, series half-seen are In progress, and Dismiss starts a title over."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Your home network",
+   "text": "Films, music and pictures from a DLNA server at home (Plex, Jellyfin, Serviio): Settings, General, Home network."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Trakt and MDBList",
+   "text": "Unmarking can remove a title from Trakt too, and what you watch can go to your MDBList history."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Smoother playback",
+   "text": "A jump the TV never answers loads the film again, Dolby Vision starts sooner, and embedded subtitles are named better."
+  },
   {
    "icon": "wn_new",
    "title": "Stremio Origin 1.2 inside",
