@@ -1,6 +1,11 @@
 {
- "version": "1.6.0",
+ "version": "1.6.1",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Fixes from Stremio Origin",
+   "text": "Series you finished count as watched, the library syncs only what changed, and embedded subtitles are named better."
+  },
   {
    "icon": "wn_new",
    "title": "Stremio Origin 1.2 inside",
