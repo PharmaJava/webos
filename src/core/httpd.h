@@ -35,6 +35,8 @@ void httpd_set_trakt_handler(int (*fn)(const char *key));
 int  httpd_addon_link(int since, char *out, size_t cap);
 /* the same for the MDBList page's Save (core/mdblist.c): 1 = MDBList accepted the key */
 void httpd_set_mdblist_handler(int (*fn)(const char *key));
+/* (Stremio Claude) the proxy page's Save (core/netproxy.c): 1 = the proxy answered and it is kept */
+void httpd_set_proxy_handler(int (*fn)(const char *addr));
 /* the torrent server page's Save (core/p2p.c): 1 = an address it takes ("" clears it) */
 void httpd_set_ts_handler(int (*fn)(const char *key));
 #endif

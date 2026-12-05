@@ -31,6 +31,8 @@ void qrcard_show_addon(void (*onClose)(int added, void *ud), void *ud);
 void qrcard_show_trakt(void (*onClose)(int hasKey, void *ud), void *ud);
 /* Settings > Keys > Watched history on MDBList: the MDBList key page */
 void qrcard_show_mdblist(void (*onClose)(int hasKey, void *ud), void *ud);
+/* (Stremio Claude) Settings > Proxy: the proxy's address from the phone */
+void qrcard_show_proxy(void (*onClose)(int has, void *ud), void *ud);
 /* Settings > Playback > Torrent server: its page (this device only) */
 void qrcard_show_tserver(void (*onClose)(void *ud), void *ud);
 #endif
