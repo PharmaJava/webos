@@ -56,5 +56,10 @@
 "When your internet provider blocks an addon (Torrentio, say), the app can reach it through a proxy of your own: a VPN shared on your network, from a phone or a computer.": "Quando il tuo provider blocca un addon (Torrentio, per esempio), l’app può raggiungerlo tramite un tuo proxy: una VPN condivisa sulla tua rete, da un telefono o un computer.",
 "Paste its address and port. socks5:// in front for a SOCKS proxy.": "Incolla indirizzo e porta. socks5:// davanti per un proxy SOCKS.",
 "The proxy didn’t answer.": "Il proxy non ha risposto.",
-"When an addon is blocked: only addresses that don't get through directly go through it, for three hours": "Quando un addon è bloccato: solo gli indirizzi che non passano direttamente vanno tramite lui, per tre ore"
+"When an addon is blocked: only addresses that don't get through directly go through it, for three hours": "Quando un addon è bloccato: solo gli indirizzi che non passano direttamente vanno tramite lui, per tre ore",
+"Cloudflare WARP, built in": "Cloudflare WARP, integrato",
+"Free, from Cloudflare: addons your internet provider blocks go through it, nothing to install": "Gratis, di Cloudflare: gli addon che il tuo provider blocca passano da lui, niente da installare",
+"Connecting…": "Connessione…",
+"Not working": "Non funziona",
+"Use it": "Usalo"
 }
