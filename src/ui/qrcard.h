@@ -29,6 +29,8 @@ void qrcard_show_tmdb(void (*onClose)(int hasKey, void *ud), void *ud);
 void qrcard_show_addon(void (*onClose)(int added, void *ud), void *ud);
 /* Settings > Keys > Ratings and reviews: the Trakt client id page */
 void qrcard_show_trakt(void (*onClose)(int hasKey, void *ud), void *ud);
+/* Settings > Keys > Watched history on MDBList: the MDBList key page */
+void qrcard_show_mdblist(void (*onClose)(int hasKey, void *ud), void *ud);
 /* Settings > Playback > Torrent server: its page (this device only) */
 void qrcard_show_tserver(void (*onClose)(void *ud), void *ud);
 #endif
