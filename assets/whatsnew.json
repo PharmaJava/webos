@@ -1,6 +1,11 @@
 {
- "version": "1.6.2",
+ "version": "1.6.3",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Search works again",
+   "text": "Typing in Search no longer closes the app."
+  },
   {
    "icon": "wn_new",
    "title": "Addons your provider blocks",
