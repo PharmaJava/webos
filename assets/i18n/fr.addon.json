@@ -63,5 +63,7 @@
 "Not working": "Ne marche pas",
 "Use it": "L’utiliser",
 "Addons your provider blocks": "Les addons bloqués par votre opérateur",
-"Cloudflare WARP is built in: when your internet provider blocks an addon (Torrentio during football), it goes through WARP. Settings, Proxy.": "Cloudflare WARP est intégré : quand votre opérateur bloque un addon (Torrentio pendant le foot), il passe par WARP. Réglages, Proxy."
+"Cloudflare WARP is built in: when your internet provider blocks an addon (Torrentio during football), it goes through WARP. Settings, Proxy.": "Cloudflare WARP est intégré : quand votre opérateur bloque un addon (Torrentio pendant le foot), il passe par WARP. Réglages, Proxy.",
+"Search works again": "La recherche fonctionne à nouveau",
+"Typing in Search no longer closes the app.": "Taper dans Recherche ne ferme plus l’app."
 }
