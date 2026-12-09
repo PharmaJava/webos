@@ -11,7 +11,7 @@
 
 #define EVERY (6 * 3600)        /* as the official apps ask */
 #define MAXIDS 100              /* the library's series asked about, newest first */
-#define AHEAD (14 * 86400.0)    /* Upcoming: what airs in the next two weeks */
+static double ahead_sec(void) { int d = atoi(store_get("upcomingDays", "14")); if (d < 7) d = 7; if (d > 90) d = 90; return (double)d * 86400.0; } /* (Stremio Origin PR #165: Upcoming episodes, how far ahead: Settings > Playback) */
 
 static double iso_time(const char *s) { /* "2026-11-02T10:00:00.000Z" -> seconds; 0 when it isn't one */
   if (!s || !*s) return 0; struct tm tm; memset(&tm, 0, sizeof tm);
@@ -42,14 +42,14 @@ static void finish(void) {
   if (!same && N.changed) N.changed();
 }
 static void take(const cJSON *metas, int calendar) {
-  const cJSON *m; double now = (double)time(NULL);
+  const cJSON *m; double now = (double)time(NULL), ahead = ahead_sec();
   cJSON_ArrayForEach(m, metas) {
     const char *id = js_str(m, "id", js_str(m, "imdb_id", "")); if (!*id) continue;
     const cJSON *v; cJSON *keep = calendar ? NULL : cJSON_CreateArray(); double bestR = 0; const cJSON *best = NULL;
     cJSON_ArrayForEach(v, js_arr(m, "videos")) {
       double r = iso_time(js_str(v, "released", js_str(v, "firstAired", ""))); if (r <= 0) continue;
       int s = (int)js_num(v, "season", -1), e = (int)js_num(v, "episode", js_num(v, "number", -1)); if (s < 0 || e < 0) continue;
-      if (calendar) { if (r > now && r <= now + AHEAD && (!best || r < bestR)) { best = v; bestR = r; } continue; } /* the soonest one coming */
+      if (calendar) { if (r > now && r <= now + ahead && (!best || r < bestR)) { best = v; bestR = r; } continue; } /* the soonest one coming */
       if (r > now) continue; /* only what is out */
       cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "id", js_str(v, "id", "")); cJSON_AddNumberToObject(o, "r", r); cJSON_AddNumberToObject(o, "s", s); cJSON_AddNumberToObject(o, "e", e); cJSON_AddItemToArray(keep, o);
     }
@@ -110,8 +110,8 @@ static int cmp_air(const void *a, const void *b) { double x = ((const Item *)a)-
 int notify_upcoming(ItemList *out) {
   memset(out, 0, sizeof *out); cJSON *n = node(); const cJSON *up = n ? cJSON_GetObjectItem(n, "up") : NULL; int m = cJSON_GetArraySize(up); if (m <= 0) return 0;
   out->items = calloc((size_t)m, sizeof(Item)); if (!out->items) return 0;
-  double now = (double)time(NULL); const cJSON *u;
-  cJSON_ArrayForEach(u, up) { double r = js_num(u, "r", 0); if (r <= now || r > now + AHEAD) continue; /* (aired since it was asked: no longer coming) */
+  double now = (double)time(NULL), ahead = ahead_sec(); const cJSON *u;
+  cJSON_ArrayForEach(u, up) { double r = js_num(u, "r", 0); if (r <= now || r > now + ahead) continue; /* (aired since it was asked: no longer coming) */
     const cJSON *l = lib_get(js_str(u, "sid", "")); if (!l || !eligible(l)) continue;
     if (cJSON_GetObjectItemCaseSensitive(store_node("upHide"), js_str(u, "id", ""))) continue; /* dismissed by hand: until the next episode is the one coming */
     Item *it = &out->items[out->n++]; memset(it, 0, sizeof *it);

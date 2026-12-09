@@ -108,7 +108,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 14
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting lookAcc, lookB[6], playBase[19], playS[15], audS[11], lookS[12], langS[44], langOpt, keyS[6], traktS[6], addonS[40], acctS[1], supS[10], dlnaS[1], pxS[4]; /* dlnaS: Home network */
+static Setting lookAcc, lookB[6], playBase[22], playS[18], audS[12], lookS[12], langS[44], langOpt, keyS[6], traktS[6], addonS[40], acctS[1], supS[10], dlnaS[1], pxS[4]; /* dlnaS: Home network */
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 static int speedForAuto; /* 1 when foreground speed test was kicked off by flipping autoBest on (Stremio Claude, from Stremio Origin #125) */
@@ -279,6 +279,7 @@ static void ts_closed(void *ud) { (void)ud; play_layout(); S.dirty = 1; }
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", "true"), "false") != 0, n = 0;
   playS[n++] = playBase[4]; playS[n++] = playBase[17]; playS[n++] = playBase[18]; /* (Stremio Claude: speed test, Incognito) */ if (best_on() && !home_rows_only()) playS[n++] = playBase[15]; /* (Play from Home: under the best stream, while it is on) */ playS[n++] = playBase[1]; /* (picture size, the next episode card and skip intro: in the Player studio, its row above) */ { const TvCaps *tc = best_caps(); if (tc && tc->dv) playS[n++] = playBase[7]; }
+  playS[n++] = playBase[19]; playS[n++] = playBase[20]; playS[n++] = playBase[21]; /* (Stremio Origin PR #165: sleep timer, held seek step, the upcoming window) */
   playS[n++] = playBase[13]; /* torrents: how they connect, where they download, then their USB cache, last */
   ts_row(); playS[n++] = playBase[14];
   iUsb = n; playS[n++] = playBase[5]; /* the USB cache, last */
@@ -291,7 +292,7 @@ static void play_layout(void) {
     for (int i = 0; i < ncat; i++) if (cats[i].opts == lookS) cats[i].prev = "look"; set_count(lookS, n); }
   set_count(traktS, trakt_opts());
   set_count(supS, about_opts());
-  set_count(audS, strcmp(store_get("uiSound", "true"), "false") ? 11 : 10); /* the sound level: its last row, only while the sounds are on */
+  set_count(audS, strcmp(store_get("uiSound", "true"), "false") ? 12 : 11); /* the sound level: its last row, only while the sounds are on */
 }
 static void usb_row(void) {
   Setting *s = &playBase[5]; UsbDrive d; usbSeen = usb_serial();
@@ -316,6 +317,12 @@ static void build(void) {
   set_s(&lookB[3], "trailerPlace", "Where", "Behind Home fills the screen; In the poster grows the poster you rest on", TRP, 2, look_def("trailerPlace")); lookB[3].sub = 1;
   set_s(&playBase[4], "autoBest", "Play the best stream automatically", "", OO, 2, "false");
   set_act(&playBase[17], "__speedtest", "Speed test", "");
+  { static const Opt SLPO[] = { { "0", "Off" }, { "15", "15 min" }, { "30", "30 min" }, { "60", "60 min" }, { "90", "90 min" }, { "120", "120 min" } }; /* (Stremio Origin PR #165) */
+    set_s(&playBase[19], "sleepTimer", "Sleep timer", "The film pauses once this time is up, then the timer turns off", SLPO, 6, "0"); }
+  { static const Opt LSO[] = { { "0", "Automatic" }, { "30", "30 s" }, { "60", "60 s" }, { "85", "85 s" }, { "120", "120 s" } };
+    set_s(&playBase[20], "seekLongStep", "Holding Left or Right", "How far each step jumps while the key is held. Automatic: longer the longer you hold", LSO, 5, "0"); }
+  { static const Opt UPO[] = { { "14", "14 days" }, { "30", "30 days" }, { "60", "60 days" }, { "90", "90 days" } };
+    set_s(&playBase[21], "upcomingDays", "Upcoming episodes", "How far ahead the episodes coming soon are shown", UPO, 4, "14"); }
   set_s(&playBase[18], "incognito", "Incognito mode", "Watch without saving progress, Continue Watching, or Trakt history", OO, 2, "false");
   set_s(&playBase[15], "playFromHome", "Play from Home", "OK on a poster starts it at once; hold OK for its page", OO, 2, "false"); playBase[15].sub = 1;
   /* the HDR picture (player.c hdr_mode), on a TV with Dolby Vision: in place of the old switch, its Off kept as Original */
@@ -339,19 +346,21 @@ static void build(void) {
   { static Opt AUDO[NLANGOPTS]; AUDO[0].v = "orig"; AUDO[0].lb = "Original"; for (int i = 1; i < NLANGOPTS; i++) AUDO[i] = LANG_OPTS[i];
     if (!store_get("audOrigDone", NULL)) { if (strcmp(store_get("enableDefaultAudioTrack", "false"), "true")) store_set("defaultAudioTrack", "orig"); store_set("audOrigDone", "1"); } /* (once: the switch off was the original track) */
     set_s(&audS[0], "defaultAudioTrack", "Default audio language", "", AUDO, NLANGOPTS, "orig"); }
-  set_s(&audS[5], "dtsMode", "DTS sound", "Auto finds out what this TV plays. Convert if you are not sure. Off leaves it to the TV", DTSM, 3, "auto");
+  { static const Opt HIO[] = { { "any", "Any" }, { "nohi", "Without them" }, { "hi", "With them" } }; /* (Stremio Origin PR #165) */
+    set_s(&audS[5], "subsHiPref", "Hearing-impaired subtitles", "When subtitles are chosen by themselves: the ones with sound descriptions (SDH, CC) or without", HIO, 3, "any"); }
+  set_s(&audS[6], "dtsMode", "DTS sound", "Auto finds out what this TV plays. Convert if you are not sure. Off leaves it to the TV", DTSM, 3, "auto");
     /* the converted sound (DTS / TrueHD): how it goes to the TV (player.c dts_meth: File first on a set with no DTS
      decoder, the only way an LG C5 passes it to an eARC receiver as 5.1), as what, and how the stream announces it */
   { static const Opt DTSS[] = { { "auto", "Auto" }, { "file", "File" }, { "hls", "HLS" } };
     if (!strcmp(store_get("dtsStream", "auto"), "ts")) store_set("dtsStream", "auto"); /* (a test build's value) */
-    set_s(&audS[6], "dtsStream", "Converted sound: delivery", "Auto: as a file on TVs with no DTS decoder, so a receiver gets 5.1. HLS if a film doesn't start", DTSS, 3, "auto"); }
+    set_s(&audS[7], "dtsStream", "Converted sound: delivery", "Auto: as a file on TVs with no DTS decoder, so a receiver gets 5.1. HLS if a film doesn't start", DTSS, 3, "auto"); }
   { static const Opt DCOD[] = { { "eac3", "Dolby Digital Plus" }, { "ac3", "Dolby Digital" } };
-    set_s(&audS[7], "dtsCodec", "Converted sound: format", "What DTS and TrueHD become: both 5.1", DCOD, 2, "eac3"); }
+    set_s(&audS[8], "dtsCodec", "Converted sound: format", "What DTS and TrueHD become: both 5.1", DCOD, 2, "eac3"); }
   { static const Opt DSIG[] = { { "dvb", "DVB" }, { "atsc", "ATSC" } };
-    set_s(&audS[8], "dtsSignal", "Converted sound: signalling", "How the stream announces the sound: DVB (Europe and most of the world) or ATSC (North America, Korea)", DSIG, 2, "dvb"); }
-  set_s(&audS[9], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "true");
+    set_s(&audS[9], "dtsSignal", "Converted sound: signalling", "How the stream announces the sound: DVB (Europe and most of the world) or ATSC (North America, Korea)", DSIG, 2, "dvb"); }
+  set_s(&audS[10], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "true");
   { int v = atoi(store_get("uiSoundVol", "10")); if (v > 40) store_set("uiSoundVol", "40"); else if (v % 5 || v < 5) { char b[8]; snprintf(b, sizeof b, "%d", v < 5 ? 5 : (v + 2) / 5 * 5); store_set("uiSoundVol", b); } } /* (a level from before, or a phone's: the nearest one here, 40 at most) */
-  set_s(&audS[10], "uiSoundVol", "Interface sound level", "Of the TV\xe2\x80\x99s volume", UIVOL, 8, "10"); audS[10].sub = 1; /* (under the sounds, while they are on: play_layout) */
+  set_s(&audS[11], "uiSoundVol", "Interface sound level", "Of the TV\xe2\x80\x99s volume", UIVOL, 8, "10"); audS[11].sub = 1; /* (under the sounds, while they are on: play_layout) */
   set_s(&lookAcc, "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, look_def("accent")); /* first, right under its picture */
   set_s(&lookB[1], "clockFormat", "Clock", "24-hour or 12-hour time, everywhere the app shows it", CLOCKO, 2, look_def("clockFormat"));
   set_s(&lookB[2], "spoilers", "Spoilers", "", SPOILO, 3, look_def("spoilers")); /* the episodes not watched yet: their stills blurred, and their descriptions too if asked */
@@ -375,7 +384,7 @@ static void build(void) {
     { "General", "Playback", "set_play", "Best stream, next episode, torrents", NULL, playS, 6, 0 }, /* (the counts: play_layout) */
     { "General", home_rows_only() ? "Arrange rows" : "Home Studio", "pf_edit", "", "hdemo", NULL, 0, 0, 2 }, /* (the tab itself opens it, on Home; its page, the studio playing) */
     { "General", "Player Studio", "ps_picture", "", "pdemo", NULL, 0, 0, 1 }, /* (the tab itself opens it; its page, the studio playing) */
-    { "General", "Audio and subtitles", "set_aud", "Audio and subtitle languages, DTS, interface sounds", NULL, audS, 11, 0 }, /* (how subtitles look: Player Studio) */
+    { "General", "Audio and subtitles", "set_aud", "Audio and subtitle languages, DTS, interface sounds", NULL, audS, 12, 0 }, /* (how subtitles look: Player Studio) */
     { "General", "Home network", "set_net", "Films, music and pictures from DLNA servers on your network", NULL, dlnaS, 1, 0 }, /* (screens/dlnabrowse.c) */
     { "General", "Appearance", "set_look", "Accent colour, screensaver, clock, trailers", "look", lookS, 6, 0 }, /* (only where Home cannot be customised whole: Home Studio holds all of it) */
     { "Account and system", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
