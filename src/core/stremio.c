@@ -497,6 +497,9 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     Uint32 tq2 = SDL_GetTicks(); if (!same && !fresh) r->cb(l, 0, r->ud); else itemlist_free(l);
     if (getenv("SB_SLOWLOG")) fprintf(stderr, "[cat] %d metas, %d kept: list %u ms, slim %u ms, page %u ms (%s)\n", cJSON_GetArraySize(metas), r->n, tq1 - tq0, tq2 - tq1, SDL_GetTicks() - tq2, same ? "same" : fresh ? "fresh copy shown" : "new");
     free(txt);
+  } else if (st >= 200 && st < 300 && j && r->cachedJson) { /* (Stremio Origin #164 / #94: a valid answer with no list clears a kept copy, Live Now say, instead of showing it again) */
+    cache_write(r->key, (const unsigned char *)"[]", 2);
+    ItemList *l = calloc(1, sizeof *l); l->items = calloc(1, sizeof(Item)); l->total = 0; r->cb(l, 0, r->ud);
   } else if (!r->cachedJson) { if (!metas) { char h[96] = ""; const char *p = strstr(r->url, "://"); if (p) { p += 3; size_t k = strcspn(p, "/:?"); if (k > 90) k = 90; memcpy(h, p, k); h[k] = 0; } fprintf(stderr, "[catalog] %s answered %d with no list\n", h, st); } /* (the host only: an address carries an addon's private settings) */
     ItemList *l = calloc(1, sizeof *l); l->items = calloc(1, sizeof(Item)); l->total = metas ? 0 : -1; r->cb(l, 0, r->ud); } /* no answer at all: -1 */
   net_json_free(j); free(r->cachedJson); free(r);
