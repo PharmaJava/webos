@@ -784,6 +784,13 @@ static const char *aud_want(void) { const char *al = js_str(show_pref(), "al", N
 static void auto_sub_(void);
 static void auto_sub(void) { inAuto = 1; auto_sub_(); inAuto = 0; } /* (what set_emb_sub parks from here is the app's own choice) */
 static int picWait; /* (the automatic choice waits for the picture decoders to be looked for: tried again then) */
+/* (Stremio Origin PR #165) the subtitles chosen by themselves: with or without the hearing-impaired lines (SDH, CC), as asked */
+static int sub_is_hi(const char *s) {
+  if (!s || !*s) return 0;
+  return strcasestr(s, "sdh") || strcasestr(s, "hearing") || strcasestr(s, "closed caption") || strcasestr(s, "[hi]") || strcasestr(s, "(hi)") || strcasestr(s, ".hi.") || strcasestr(s, "_hi_") || strcasestr(s, " cc") || strcasestr(s, "[cc]") || strcasestr(s, "(cc)");
+}
+static int sub_hi_pref(void) { const char *v = store_get("subsHiPref", "any"); return !strcmp(v, "nohi") ? 1 : !strcmp(v, "hi") ? 2 : 0; } /* 0 any, 1 without, 2 with */
+static int sub_hi_ok(int isHi, int pass) { int p = sub_hi_pref(); if (!p || pass > 0) return 1; return p == 1 ? !isHi : isHi; } /* (the second pass: any, so a language is never lost to the preference) */
 static void auto_sub_(void) {
   if (P.autoSubDone || strcmp(P.curSub, "off")) return;
   const cJSON *sp = show_pref(); const char *pk = js_str(sp, "sk", ""), *pn = js_str(sp, "sn", "");
@@ -800,12 +807,13 @@ static void auto_sub_(void) {
   int txt = 0; for (int j = 0; j < P.nEmb && j < 16; j++) if (embKind[j] == 1 || embKind[j] == 2) txt = 1; /* (a picture track chosen by itself only where the file has no text one, and once the TV lists it: as before they were listed) */
   if (!strcmp(pk, "emb") && *pn) for (int pt = 0; pt < 2; pt++) for (int j = 0; j < P.nEmb; j++) if (lang_match(P.emb[j].lang, w) && !strcmp(P.emb[j].name, pn) && (want_forced() || !P.emb[j].forced || pt) && (j >= 16 || embKind[j] != 3 ? !pt : pt && (pics_ours(j) || !P.dts.conv) && !(P.emb[j].idx >= 0 && P.emb[j].idx < 32 && (P.picGaveUp >> P.emb[j].idx & 1)))) { P.autoSubDone = 1; set_emb_sub(P.emb[j].idx); return; } /* the same track by its name */
   int fo = want_forced(), em = -1;
-  for (int j = 0; j < P.nEmb; j++) if ((j >= 16 || embKind[j] != 3 || (!txt && !(P.emb[j].idx >= 0 && P.emb[j].idx < 32 && (P.picGaveUp >> P.emb[j].idx & 1)) && (pics_ours(j) || (!P.dts.conv && (tv_has_text(P.emb[j].idx) || pics_lg())))) /* (LG: chosen now, the TV handed it once it lists it, let go after 10 s if it never does; a conversion moves it here) */) && lang_match(P.emb[j].lang, w) && (!fo || emb_forced(&P.emb[j])) && (em < 0 || (emb_comm(&P.emb[em]) && !emb_comm(&P.emb[j])) || (emb_comm(&P.emb[em]) == emb_comm(&P.emb[j]) && !fo && emb_forced(&P.emb[em]) && !emb_forced(&P.emb[j])))) em = j; /* (a commentary track only when nothing else is there) */ /* (All subtitles: a full track over a forced one, flagged or only named so: an anime's "Songs & Signs" listed first showed no dialogue) */
+  for (int hiP = 0; hiP < 2 && em < 0; hiP++)
+    for (int j = 0; j < P.nEmb; j++) if (sub_hi_ok(sub_is_hi(P.emb[j].name), hiP) && (j >= 16 || embKind[j] != 3 || (!txt && !(P.emb[j].idx >= 0 && P.emb[j].idx < 32 && (P.picGaveUp >> P.emb[j].idx & 1)) && (pics_ours(j) || (!P.dts.conv && (tv_has_text(P.emb[j].idx) || pics_lg())))) /* (LG: chosen now, the TV handed it once it lists it, let go after 10 s if it never does; a conversion moves it here) */) && lang_match(P.emb[j].lang, w) && (!fo || emb_forced(&P.emb[j])) && (em < 0 || (emb_comm(&P.emb[em]) && !emb_comm(&P.emb[j])) || (emb_comm(&P.emb[em]) == emb_comm(&P.emb[j]) && !fo && emb_forced(&P.emb[em]) && !emb_forced(&P.emb[j])))) em = j; /* (a commentary track only when nothing else is there) */ /* (All subtitles: a full track over a forced one, flagged or only named so: an anime's "Songs & Signs" listed first showed no dialogue) */
   if (em >= 0) { P.autoSubDone = 1; set_emb_sub(P.emb[em].idx); return; } /* embedded wins: it is in sync with the file */
   if (!P.embKnown && !P.embWaitOver) { if (!P.embWaitAt) P.embWaitAt = now_() + 8; return; } /* the file's own tracks get 8 s to show up first */
-  for (int pass = 0; pass < 2; pass++) { /* the variant asked for first (Brazilian for Brazilian, European for European), then any */
-    for (int i = 0; i < P.nExt; i++) if (lang_match(P.ext[i].lang, w) && (!fo || P.ext[i].forced) && (pass || variant_ok(P.ext[i].lang, w))) { P.autoSubDone = 1; set_ext_sub(1, &P.ext[i]); sync_auto_arm(); return; }
-    for (int i = 0; i < P.nAdx; i++) if (lang_match(P.adx[i].lang, w) && (!fo || P.adx[i].forced) && (pass || variant_ok(P.adx[i].lang, w))) { P.autoSubDone = 1; set_ext_sub(2, &P.adx[i]); sync_auto_arm(); return; } }
+  for (int hiP = 0; hiP < 2; hiP++) for (int pass = 0; pass < 2; pass++) { /* the variant asked for first (Brazilian for Brazilian, European for European), then any; the hearing-impaired preference before either */
+    for (int i = 0; i < P.nExt; i++) if (lang_match(P.ext[i].lang, w) && (!fo || P.ext[i].forced) && sub_hi_ok(sub_is_hi(P.ext[i].name) || sub_is_hi(P.ext[i].rel) || sub_is_hi(P.ext[i].label), hiP) && (pass || variant_ok(P.ext[i].lang, w))) { P.autoSubDone = 1; set_ext_sub(1, &P.ext[i]); sync_auto_arm(); return; }
+    for (int i = 0; i < P.nAdx; i++) if (lang_match(P.adx[i].lang, w) && (!fo || P.adx[i].forced) && sub_hi_ok(sub_is_hi(P.adx[i].name) || sub_is_hi(P.adx[i].rel) || sub_is_hi(P.adx[i].label), hiP) && (pass || variant_ok(P.adx[i].lang, w))) { P.autoSubDone = 1; set_ext_sub(2, &P.adx[i]); sync_auto_arm(); return; } }
   if (*pk && !P.extLoading && !P.adxLoading && *want_sub() && !lang_match(w, want_sub())) { /* this show's language not in this episode, every list in: the settings' */
     fprintf(stderr, "[subs] no %s for this show here: the settings' %s\n", w, want_sub()); pk = ""; pn = ""; w = want_sub(); goto again; }
 }
@@ -1550,7 +1558,8 @@ static double seekStartAt; static Tween seekK; static double stripT = -1, stripF
 static void seek_by(int dir) {
   if (live_bcast()) return; /* a broadcast: no moving in it (its window is the TV's, not ours) */
   double d = dur(); if (d <= 0) return; double n = now_(); int step = atoi(store_get("seekStep", "10")); if (!step) step = 10;
-  P.rep = (n - P.lastKeyAt < 0.4 && dir == P.seekDir) ? P.rep + 1 : 0; P.lastKeyAt = n; P.seekDir = dir; step *= P.rep < 4 ? 1 : P.rep < 10 ? 3 : 6;
+  P.rep = (n - P.lastKeyAt < 0.4 && dir == P.seekDir) ? P.rep + 1 : 0; P.lastKeyAt = n; P.seekDir = dir;
+  { int ls = atoi(store_get("seekLongStep", "0")); if (P.rep >= 4 && ls > 0) step = ls; else step *= P.rep < 4 ? 1 : P.rep < 10 ? 3 : 6; } /* (Stremio Origin PR #165: held Left/Right, a step of its own if one is set) */
 #ifdef SB_PHONE
   step = atoi(store_get("seekStep", "10")); if (!step) step = 10; /* a phone: the step chosen in the settings for every tap (taps add up, no speeding) */
 #endif
@@ -2438,6 +2447,11 @@ static void dts_defer_tick(void) {
   if (listed && dv7_convert("known before loading")) return;
   video_load(play_url());
 }
+/* (Stremio Origin PR #165) Sleep timer (Settings > Playback): the film paused once the time is up, counted from when it was
+   chosen (an episode starting after it does not start it again), or at the end of the episode; then off again */
+static double sleepAt; static char sleepVal[8];
+static void sleep_follow(void) { const char *v = store_get("sleepTimer", "0"); if (!strcmp(v, sleepVal)) return; snprintf(sleepVal, sizeof sleepVal, "%s", v); int m = atoi(v); sleepAt = m > 0 ? now_() + m * 60.0 : 0; }
+static void sleep_done(const char *why) { sleepAt = 0; store_set("sleepTimer", "0"); snprintf(sleepVal, sizeof sleepVal, "0"); toast(why, 3500, NULL); fprintf(stderr, "[sleep] %s\n", why); }
 static void start_video(void) {
   P.vidAt = now_(); P.started = 1; P.isTrailer = !strcmp(P.type, "other"); P.isHls = strstr(P.url, ".m3u8") != NULL;
   { extern void best_ctx(void); best_ctx(); p2p_storage_ctx(); } /* (the reports' "tv" and "storage" lines, written when they changed: every summary has them) */
@@ -3119,6 +3133,8 @@ void player_tick(float dt) {
   { static double last = -9; static int was; double d = dur(); double f = P.seekT >= 0 ? P.seekT : P.hvOn && d > 0 ? P.hvP * d : -1; int on = f >= 0; /* the remote's scrub, or the pointer over the bar: its pictures first (told as it moves) */
     if (on != was || (on && fabs(f - last) > 0.4)) { sp_focus(f, 0); last = f; was = on; } }
 #endif
+  sleep_follow();
+  if (sleepAt > 0 && now_() >= sleepAt && P.started && !paused()) { video_pause(); save_progress(1); show_osd(0); sleep_done(T("Sleep timer: playback paused")); }
   if (P.started && now_() - P.posTick >= 1.0) { P.posTick = now_(); double t = video_time(), b = video_buffered_end(); if (t > 0) P.lastPos = t;
     if (mkv) mkv_set_pos(mkv, t, b > t ? b - t : -1);
     if (mkv && !P.isTrailer) prevspike_tick(mkv, vs == VID_PLAYING && P.live, t, b > t ? b - t : -1); /* (SB_PREVSPIKE only: seek previews measured) */
