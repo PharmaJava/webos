@@ -149,15 +149,8 @@ static int screensaverHeld(void) { return S.mediaId[0] && !S.ended && !S.error; 
 /* ---- the video plane on webOS 3/4 ---- */
 /* the plain window: once the frame's size is known it goes as a custom window with the whole frame as its source (the
    form a letterboxed film is measured to show in on these sets), before that as a plain one */
-/* (#92: centered pillarboxed/letterboxed playback counts as full-screen for LG's screensaver, while partial UI rects like poster trailers do not) */
-static int is_fitted_full(int x, int y, int w, int h) {
-  if (x == 0 && y == 0 && w == 1920 && h == 1080) return 1;
-  if (x == 0 && w == 1920 && y > 0 && h > 0 && abs((1080 - h) - 2 * y) <= 2) return 1;
-  if (y == 0 && h == 1080 && x > 0 && w > 0 && abs((1920 - w) - 2 * x) <= 2) return 1;
-  return 0;
-}
 static int acb_window(const PlaneReq *q, long *task, const char **how) {
-  SDL_Rect d = to_plane(q->wx, q->wy, q->ww, q->wh); int full = is_fitted_full(q->wx, q->wy, q->ww, q->wh);
+  SDL_Rect d = to_plane(q->wx, q->wy, q->ww, q->wh); int full = q->wx == 0 && q->wy == 0 && q->ww == 1920 && q->wh == 1080;
   pthread_mutex_lock(&mu); int fw = S.w, fh = S.h; pthread_mutex_unlock(&mu);
   plane_rule();
   if (plane_new && fw > 0 && fh > 0 && acbCustomWindow && !noCrop) { *how = "whole frame"; int r = acbCustomWindow(acb, 0, 0, fw, fh, d.x, d.y, d.w, d.h, full, task); if (r) return r;
@@ -231,9 +224,7 @@ static void apply_plane_now(const PlaneReq *q) { /* the window or the crop, now 
   if (expWin[0]) {
     SDL_Rect org = { 0, 0, S.w > 0 ? S.w : 1920, S.h > 0 ? S.h : 1080 };
     if (q->csx >= 0 && sdlExpCrop) { SDL_Rect src = { q->csx, q->csy, q->csw, q->csh }, dst = to_surface(q->cdx, q->cdy, q->cdw, q->cdh); if (sdlExpCrop(expWin, &org, &src, &dst)) return; plane_no_crop(); }
-    /* (#92: on webOS 5+ exported window, give the TV the full screen for fitted Original playback so it keeps aspect ratio with bars and suppresses the OLED screensaver) */
-    SDL_Rect dst = is_fitted_full(q->wx, q->wy, q->ww, q->wh) ? to_surface(0, 0, 1920, 1080) : to_surface(q->wx, q->wy, q->ww, q->wh);
-    if (sdlExpSet) sdlExpSet(expWin, &org, &dst); /* the whole frame as the source, never NULL (some TVs drop the Wayland connection) */
+    SDL_Rect dst = to_surface(q->wx, q->wy, q->ww, q->wh); if (sdlExpSet) sdlExpSet(expWin, &org, &dst); /* the whole frame as the source, never NULL (some TVs drop the Wayland connection) */
     return;
   }
   if (!acb || !S.mediaId[0]) return;
