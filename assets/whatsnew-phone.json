@@ -1,6 +1,11 @@
 {
- "version": "1.6.3",
+ "version": "1.6.4",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "From Stremio Origin's new pull requests",
+   "text": "A sleep timer, subtitles with or without hearing-impaired lines, their saved sync per film, and films that start sooner."
+  },
   {
    "icon": "wn_new",
    "title": "Search works again",
