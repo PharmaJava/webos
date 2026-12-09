@@ -430,8 +430,8 @@ static void start_load(void) {
   uj[uo] = 0;
   int n = snprintf(payload, sizeof payload, "{\"payload\":{%s\"option\":{\"useSeekableRanges\":true,\"appId\":\"%s\",\"bufferControl\":{\"userBufferCtrl\":false},\"windowId\":\"%s\"}},\"uri\":\"%s\",\"type\":\"media\"}", tr, SB_APP_ID, win, uj);
   if (*c || n >= (int)sizeof payload) { pthread_mutex_lock(&mu); S.st = VID_ERROR; S.error = 1; snprintf(S.err, sizeof S.err, "address too long"); pthread_mutex_unlock(&mu); return; }
-  { const char *q = strpbrk(url, "?#"); int ul = q ? (int)(q - url) : (int)strlen(url); if (ul > 160) ul = 160;
-    fprintf(stderr, "[video] load %s%.*s (win=%s)\n", *tr ? "HLS " : "", ul, url, win); } /* (#161: log transport & scrubbed URI) */
+  { const char *h = strstr(url, "://"); h = h ? h + 3 : url; int hl = (int)strcspn(h, "/:?#"); if (hl > 80) hl = 80;
+    fprintf(stderr, "[video] load %s%.*s (win=%s)\n", *tr ? "HLS from " : "from ", hl, h, win); } /* (Stremio Origin #164: how it is loaded; the host only, as everywhere: a path can carry a debrid key) */
   if (expWin[0]) apply_plane(); /* the exported window gets its frame and place before the load */
   if (!call("load", payload, on_load, (void *)(uintptr_t)mine)) { pthread_mutex_lock(&mu); S.st = VID_ERROR; S.error = 1; snprintf(S.err, sizeof S.err, "no media service"); pthread_mutex_unlock(&mu); }
 }
