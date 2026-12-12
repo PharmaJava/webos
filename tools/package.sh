@@ -15,6 +15,7 @@ if [ -f "$ROOT/build/webos/libsbdts.so" ] && ! grep -q sbd_prev_get "$ROOT/build
 if [ -f "$ROOT/build/webos/libsbwarp.so" ]; then cp "$ROOT/build/webos/libsbwarp.so" "$STAGE/app/"; else echo "note: no build/webos/libsbwarp.so (tools/warp/build.sh): no built-in WARP"; fi  # (Stremio Claude)
 if [ -f "$ROOT/build/webos/libsbdts.so" ]; then cp "$ROOT/build/webos/libsbdts.so" "$STAGE/app/"; else echo "note: no build/webos/libsbdts.so (tools/build-ffmpeg.sh webos): DTS-only files will play without sound"; fi
 cp "$ROOT"/assets/{icon.png,logo.png,splashicon.png,splashbg.jpg,cacert.pem,whatsnew.json,awards.json} "$ROOT"/assets/icons*.json "$STAGE/app/assets/"
+if [ -s "$ROOT/assets/anime.tsv" ]; then cp "$ROOT/assets/anime.tsv" "$STAGE/app/assets/"; fi  # (#179: the optional anime title index, docs/anime-search.md)
 cp "$ROOT"/pkg/icon.png "$ROOT"/pkg/largeIcon.png "$ROOT"/pkg/bgImage.png "$ROOT"/pkg/launchSplash.png "$ROOT"/pkg/imageForRecents.png "$STAGE/app/" # (bgImage / imageForRecents: the launcher's enlarged and recent tiles; made by tools/launcher_art.py)
 cp -R "$ROOT/assets/fonts" "$ROOT/assets/i18n" "$ROOT/assets/sounds" "$ROOT/assets/guide" "$ROOT/assets/flags" "$ROOT/assets/avatars" "$STAGE/app/assets/"
 [ -d "$ROOT/third_party/licenses" ] && cp -R "$ROOT/third_party/licenses" "$STAGE/app/licenses" || true
