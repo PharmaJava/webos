@@ -191,8 +191,8 @@ static void up_done(UpJob *u) {
   ItemList *l = u->l; int k = 0; double now = (double)time(NULL), from = now - 2 * 86400, to = now + 40 * 86400;
   for (int i = 0; i < l->n; i++) if (l->items[i].airAt >= from && l->items[i].airAt <= to) l->items[k++] = l->items[i];
   l->n = k; l->total = k; qsort(l->items, (size_t)l->n, sizeof(Item), by_day);
-  char today[16], names[300] = ""; time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm); strftime(today, sizeof today, "%Y-%m-%d", &tm); int nt = 0;
-  for (int i = 0; i < l->n; i++) { time_t a = (time_t)l->items[i].airAt; struct tm b; localtime_r(&a, &b); char d[16]; strftime(d, sizeof d, "%Y-%m-%d", &b);
+  char today[16], names[300] = ""; time_t t = time(NULL); struct tm tm; app_localtime(t, &tm); strftime(today, sizeof today, "%Y-%m-%d", &tm); int nt = 0;
+  for (int i = 0; i < l->n; i++) { time_t a = (time_t)l->items[i].airAt; struct tm b; app_localtime(a, &b); char d[16]; strftime(d, sizeof d, "%Y-%m-%d", &b);
     if (!strcmp(d, today) && nt < 3) { size_t m = strlen(names); snprintf(names + m, sizeof names - m, "%s%s", nt ? ", " : "", l->items[i].name); nt++; } }
   char key[24]; snprintf(key, sizeof key, "premToast-%c", u->r->type[0]);
   extern int player_open(void);
