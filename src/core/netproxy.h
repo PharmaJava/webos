@@ -2,6 +2,7 @@
    Kept for the whole account on this TV (store_root); the address comes from the phone page (core/httpd.c "/proxy") */
 #pragma once
 void        netproxy_load(void);            /* at start, after net_init: what was kept, and the phone page's handler */
+int         netproxy_submit(const char *addr); /* any thread (it tries the proxy: seconds): tidied and checked, then kept by netproxy_take; 0 when not a proxy or it didn't answer */
 int         netproxy_take(void);            /* main thread: an address sent from the phone kept (1 when one came) */
 const char *netproxy_addr(void);            /* "" when none */
 const char *netproxy_mode(void);            /* "auto" (only when blocked), "always" or "off" */
