@@ -55,6 +55,7 @@ static int on_sent(const char *in) {
   if (strstr(a, "://") && strncmp(a, "http://", 7) && strncmp(a, "socks5://", 9) && strncmp(a, "socks5h://", 10) && strncmp(a, "socks4://", 9)) return 0;
   if (!net_proxy_check(a)) return 0;
   pthread_mutex_lock(&mu); snprintf(sent, sizeof sent, "%s", a); hasSent = 1; pthread_mutex_unlock(&mu); return 1; }
+int netproxy_submit(const char *addr) { return addr && on_sent(addr); } /* (the phone: an address pasted in its own Settings) */
 int netproxy_take(void) {
   char a[200]; int got = 0; pthread_mutex_lock(&mu); if (hasSent) { snprintf(a, sizeof a, "%s", sent); hasSent = 0; got = 1; } pthread_mutex_unlock(&mu);
   if (!got) return 0; store_root_set("netProxy", a); apply(); gen++; fprintf(stderr, "[net] a proxy kept\n"); return 1; }

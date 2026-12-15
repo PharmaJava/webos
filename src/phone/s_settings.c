@@ -34,6 +34,7 @@ void board_invalidate(void); /* (the phone's Home: rows built again on its next 
 #include "core/live.h"
 #include "ui/face.h"
 #include "screens/whos.h"
+#include "core/netproxy.h"
 
 typedef struct { const char *v, *lb; } Opt;
 const uint32_t *settings_accent_rgb(int i); /* core/app.c */
@@ -58,7 +59,7 @@ static const Opt VOL[] __attribute__((unused)) = { { "10", "10%" }, { "20", "20%
 static const Opt ACCENTS[] = { { "logo", "From the logo" }, { "adaptive", "From the artwork" }, { "purple", "Purple" }, { "violet", "Violet" }, { "fuchsia", "Fuchsia" }, { "pink", "Pink" }, { "rose", "Rose" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "gold", "Gold" }, { "lime", "Lime" }, { "green", "Green" }, { "emerald", "Emerald" }, { "teal", "Teal" }, { "cyan", "Cyan" }, { "sky", "Sky" }, { "blue", "Blue" }, { "indigo", "Indigo" }, { "lavender", "Lavender" }, { "plum", "Plum" }, { "magenta", "Magenta" }, { "coral", "Coral" }, { "peach", "Peach" }, { "sand", "Sand" }, { "olive", "Olive" }, { "mint", "Mint" }, { "ocean", "Ocean" }, { "slate", "Slate" }, { "graphite", "Graphite" } };
 #define N(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
-enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_N };
+enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_NET, P_N };
 typedef struct { int page; Scroll v[P_N]; int pickKey; const Opt *pickOpts; int pickN; char code[8]; double codeAt; int syncing; } St;
 static St S;
 static float rowY;
@@ -552,6 +553,39 @@ static float rows_page(float y) {
   arYOk = 1;
   return arTop + arN * AR_UH + 30; }
 
+/* ---- (Stremio Claude) Proxy, as on the TV: Cloudflare WARP built in (on by default), or a proxy of the person's own
+   pasted here, for addons the internet provider blocks (Torrentio during football); when it is used; and a way to remove
+   it. Kept for the whole app (store_root: every profile), the same keys as the TV's ---- */
+static const Opt PXM[] = { { "auto", "When an addon is blocked" }, { "always", "Always" }, { "off", "Off" } };
+static volatile int pxChecking; static int pxSeenGen = -1;
+static int px_check_run(void *ud) { char *a = ud; int ok = netproxy_submit(a); free(a); pxChecking = ok ? 2 : 3; return 0; } /* (it tries the proxy: off the drawing thread) */
+static void px_paste(int a, int b) { (void)a; (void)b; if (pxChecking == 1) return; char *c = SDL_GetClipboardText();
+  if (!c || !*c) { toast(T("Paste its address and port. socks5:// in front for a SOCKS proxy."), 2600, NULL); SDL_free(c); return; }
+  char *cp = strdup(c); SDL_free(c); if (!cp) return; pxChecking = 1; toast(T("Connecting\xe2\x80\xa6"), 1400, NULL);
+  SDL_Thread *t = SDL_CreateThread(px_check_run, "pxcheck", cp); if (t) SDL_DetachThread(t); else { free(cp); pxChecking = 0; } }
+static void px_poll(void) { netproxy_take(); if (pxSeenGen < 0) pxSeenGen = (int)netproxy_generation();
+  if (pxChecking >= 2) { if (pxChecking == 3) toast(T("The proxy didn\xe2\x80\x99t answer."), 2400, NULL); pxChecking = 0; }
+  if ((int)netproxy_generation() != pxSeenGen) { pxSeenGen = (int)netproxy_generation(); toast(T("Addons blocked here now go through your proxy"), 2200, NULL); } }
+static void px_warp(int a, int b) { (void)a; (void)b; netproxy_set_warp(!netproxy_warp()); pplat_haptic(); }
+static void px_mode_pick(int i) { if (i >= 0 && i < N(PXM)) netproxy_set_mode(PXM[i].v); }
+static void px_mode(int a, int b) { (void)a; (void)b; const char *ls[3]; int c = 0; for (int i = 0; i < N(PXM); i++) { ls[i] = T(PXM[i].lb); if (!strcmp(PXM[i].v, netproxy_mode())) c = i; } choices_open(T("Use the proxy"), ls, N(PXM), c, px_mode_pick); }
+static void px_off(int a, int b) { (void)a; (void)b; netproxy_clear(); toast(T("The proxy is gone"), 2000, NULL); }
+static float net_page(float y) {
+  px_poll(); const char *ad = netproxy_addr(); int w = netproxy_warp(), ws = netproxy_warp_state();
+  text_draw_wrapped(T("When your internet provider blocks an addon (Torrentio, say), the app can reach it through a proxy of your own: a VPN shared on your network, from a phone or a computer."), PAD + 12, y, SB_W - 2 * PAD - 24, 5, F_SMALL, 500, TXT3, 0, ALIGN_START, 30);
+  y += text_wrap_count(T("When your internet provider blocks an addon (Torrentio, say), the app can reach it through a proxy of your own: a VPN shared on your network, from a phone or a computer."), SB_W - 2 * PAD - 24, 5, F_SMALL, 500, 0) * 30 + 26;
+  /* WARP: its switch, and how it stands */
+  { char sub[260]; if (w && ws == 3) snprintf(sub, sizeof sub, "%s: %s", T("Not working"), netproxy_warp_error()); else if (w && ws == 1) snprintf(sub, sizeof sub, "%s", T("Connecting\xe2\x80\xa6")); else snprintf(sub, sizeof sub, "%s", T("Free, from Cloudflare: addons your internet provider blocks go through it, nothing to install"));
+    grp(y, 1); rres = 124; rowSubOk = 1; row_base(y, NULL, 0, T("Cloudflare WARP, built in"), sub, RH); switch_draw(gx + gw - 26 - 82, y + RH / 2 - 23, w); hit_act(gx, y, gw, RH, px_warp, 0, 0); y = grp_end(); }
+  /* a proxy of their own: pasted from the clipboard (tried before it is kept), when it is used, and a way out */
+  grp(y, ad[0] ? 3 : 1);
+  { const char *at = strrchr(ad, '@'), *sch = strstr(ad, "://"); static char shown[220]; if (at) snprintf(shown, sizeof shown, "%.*s%s", sch && sch < at ? (int)(sch + 3 - ad) : 0, ad, at + 1); else snprintf(shown, sizeof shown, "%s", ad); ad = ad[0] ? shown : ad; } /* (its name and password never on screen) */
+  rowSubOk = 1; act_row(y, "st_link", TINT_BLUE, ad[0] ? T("Proxy address") : T("Add a proxy"), ad[0] ? ad : T("Paste its address and port. socks5:// in front for a SOCKS proxy."), px_paste, 0); y += RH;
+  if (ad[0]) { const char *lb = netproxy_mode(); for (int k = 0; k < N(PXM); k++) if (!strcmp(PXM[k].v, lb)) lb = T(PXM[k].lb);
+    float vw = value_room(lb, 600); row_base(y, NULL, 0, T("Use the proxy"), NULL, RH); text_draw(lb, gx + gw - 26 - 32 - 8, y + RH / 2 - text_line_height(vpx) / 2.0f, vpx, 600, ACC2, 0, vw + 1, ALIGN_END); icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100)); hit_act(gx, y, gw, RH, px_mode, 0, 0); y += RH;
+    rowSubOk = 1; row_base(y, "st_out", TINT_RED, T("Remove the proxy"), T("Everything goes straight to the internet again"), RH); hit_act(gx, y, gw, RH, px_off, 0, 0); y += RH; }
+  y = grp_end();
+  return y + 40; }
 static float main_list(float y) {
       const cJSON *u = store_node("user"); int in = sb_signed_in(); (void)u;
       if (profiles_on()) { const Profile *p = profiles_get(profiles_active()); char nm[64] = ""; if (p) profiles_short(p->name, nm, sizeof nm); grp(y, 1); face_row(y, p, T("Profiles"), nm, page_act, P_PROF); y = grp_end(); } /* (who is watching, first) */
@@ -562,8 +596,9 @@ static float main_list(float y) {
       y += head(y, T("Screens")); grp(y, 2);
       nav_row(y, "st_look", TINT_PURPLE, T("Appearance"), T("Accent colour"), P_LOOK); y += RH;
       { const char *cur = store_get("uiLang", "auto"); nav_row(y, "st_lang", TINT_TEAL, T("Language"), !strcmp(cur, "auto") ? T("Auto") : i18n_lang_name(cur), P_LANG); } y = grp_end();
-      int sup = welcome_support_url()[0] != 0, gh = welcome_github_url()[0] != 0; y += head(y, T("Account and system")); grp(y, 3);
+      int sup = welcome_support_url()[0] != 0, gh = welcome_github_url()[0] != 0; y += head(y, T("Account and system")); grp(y, 4);
       { char n[16]; snprintf(n, sizeof n, "%d", sb_addon_on_count()); nav_row(y, "st_addon", TINT_PINK, T("Addons"), T1("{n} on", "n", n), P_ADDONS); y += RH; }
+      nav_row(y, "set_net", TINT_TEAL, T("Proxy"), T("When your internet provider blocks an addon"), P_NET); y += RH; /* (Stremio Claude: Cloudflare WARP or a proxy of their own, as on the TV) */
       { int ts = scrobble_state(); nav_row(y, "trakt", RGB(0x64, 0x38, 0xd0), "Trakt", ts == TRAKT_LINKED ? (scrobble_user()[0] ? scrobble_user() : T("Connected")) : NULL, P_TRAKT); y += RH; }
       { const char *av = update_avail(); nav_row(y, "st_about", av ? TINT_GREEN : TINT_GREY, T("About"), av ? T1("Version {v} is available", "v", av) : T("Version, updates, logs and support"), P_ABOUT); if (av) gfx_circle(gx + gw - 26 - 32 - 22, y + RH / 2, 8, RGB(0x34, 0xc7, 0x59)); } /* (a newer version out: its green dot, beside the row that installs it) */
       y = grp_end();
@@ -662,6 +697,7 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       break;
     case P_DL: title = T("Downloads"); y = dl_page(y); break;
     case P_TRAKT: title = "Trakt"; y = trakt_page(y); break;
+    case P_NET: title = T("Proxy"); y = net_page(y); break;
     case P_AUDIO: title = T("Audio"); break; /* (gone: its one row is in Playback) */
     case P_PROF: title = T("Profiles"); y = prof_page(y); break;
     case P_ROWS: title = T("Arrange rows"); y = rows_page(y); break;
