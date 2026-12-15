@@ -45,7 +45,7 @@ static void ago(char *out, size_t cap, int days) { time_t t = time(NULL) - (time
 static void def(CatalogDef *d, const char *title, const char *type, const char *path, const char *key, int skip, int top10) {
   memset(d, 0, sizeof *d); snprintf(d->title, sizeof d->title, "%s", title); snprintf(d->type, sizeof d->type, "%s", type);
   snprintf(d->url, sizeof d->url, "tmdbk:%s", path); snprintf(d->path, sizeof d->path, "%s", d->url); snprintf(d->key, sizeof d->key, "%s", key); d->skip = skip; d->top10 = top10;
-  { const PlatTheme *t = !strncmp(key, "p", 1) && cur.id ? platform_theme(cur.id) : NULL; if (t && t->wide && !top10) d->wide = 1; } } /* (a platform's page: its own card shape) */
+  { const PlatTheme *t = key[0] == 'p' && key[1] >= '0' && key[1] <= '9' && cur.id ? platform_theme(cur.id) : NULL; if (t && t->wide && !top10) d->wide = 1; } } /* (a platform's page, p<id>_: its own card shape; never Home's row of badges, plat_row) */
 
 
 /* ---- without a TMDB key: the same platforms from the free Streaming Catalogs addon (no key, by country) ---- */

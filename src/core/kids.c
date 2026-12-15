@@ -220,6 +220,10 @@ static void on_up(int st, const unsigned char *body, size_t len, void *ud) {
 static void on_list(int st, const unsigned char *body, size_t len, void *ud) { (void)len; KReq *r = ud; ItemList *l = parse(st == 200 ? body : NULL, r, NULL); r->cb(l, 0, r->ud); free(r); }
 static void on_page(int st, const unsigned char *body, size_t len, void *ud) { (void)len; KReq *r = ud; int more = 0; ItemList *l = st == 200 ? parse(body, r, &more) : NULL; r->pcb(l, more, r->ud); free(r); }
 
+/* (Stremio Claude) the platforms without a TMDB key: the table written as TMDB would answer it and read back (answered on a later frame) */
+static unsigned offline_platforms(NetCb cb, void *ud) {
+  extern int platforms_offline_json(char *out, size_t cap); char js[3000], fp[1300]; platforms_offline_json(js, sizeof js); snprintf(fp, sizeof fp, "%s/platforms-offline.json", plat_data_dir());
+  FILE *f = fopen(fp, "w"); if (!f) return 0; fputs(js, f); fclose(f); return net_file(fp, cb, ud); }
 /* f/: a search kept to children's titles; p/: the platforms; u/: the premieres; s/: the Surprise me badge alone */
 static const char *tmdb_path(const char *url, int *filter) { const char *p = url + sizeof PFX - 1; *filter = !strncmp(p, "f/", 2); return *filter || !strncmp(p, "p/", 2) || !strncmp(p, "u/", 2) || !strncmp(p, "s/", 2) ? p + 1 : p; }
 static void surprise_item(Item *it) { memset(it, 0, sizeof *it); snprintf(it->id, sizeof it->id, "surp:"); snprintf(it->type, sizeof it->type, "platform"); snprintf(it->name, sizeof it->name, "%s", T("Surprise me")); snprintf(it->description, sizeof it->description, "%s", T("One good title for tonight, by mood")); }
@@ -307,14 +311,13 @@ void kids_fetch(const char *url, const char *type, int n, void (*cb)(ItemList *,
   if (!strncmp(raw, "s/", 2)) { ItemList *l = calloc(1, sizeof *l); l->items = calloc(1, sizeof(Item)); surprise_item(&l->items[0]); l->n = l->total = 1; cb(l, 0, ud); return; }
   if (!strncmp(raw, "r/", 2) || !strncmp(raw, "b/", 2)) { foryou_fetch(raw, n, cb, ud); return; } /* (For you, Because you watched) */
   KReq *r = calloc(1, sizeof *r); snprintf(r->type, sizeof r->type, "%s", type); r->max = n > 0 ? n : 20; r->cb = cb; r->ud = ud;
+  if (!strcmp(raw, "o/")) { if (!offline_platforms(on_list, r)) { ItemList *l = calloc(1, sizeof *l); l->items = calloc(1, sizeof(Item)); l->total = -1; free(r); cb(l, 0, ud); } return; } /* (Stremio Claude: Home's row of platforms without a TMDB key; it was sent to TMDB, which has no key to answer with, and the row stayed hidden) */
   const char *p = tmdb_path(url, &r->filter);
   if (!tmdb_request(p, !strncmp(raw, "u/", 2) ? on_up : on_list, r)) { ItemList *l = calloc(1, sizeof *l); l->items = calloc(1, sizeof(Item)); l->total = -1; free(r); cb(l, 0, ud); }
 }
 void kids_page(const char *url, const char *type, int skip, void (*cb)(ItemList *, int, void *), void *ud) {
   KReq *r = calloc(1, sizeof *r); snprintf(r->type, sizeof r->type, "%s", type); r->max = 40; r->pcb = cb; r->ud = ud;
-  if (!strcmp(url + sizeof PFX - 1, "o/")) { /* (Stremio Claude) the platforms without a TMDB key: the table, written and read back (answered on a later frame) */
-    extern int platforms_offline_json(char *out, size_t cap); char js[3000], fp[1300]; platforms_offline_json(js, sizeof js); snprintf(fp, sizeof fp, "%s/platforms-offline.json", plat_data_dir());
-    FILE *f = fopen(fp, "w"); if (f) { fputs(js, f); fclose(f); } if (!f || !net_file(fp, on_page, r)) { free(r); cb(NULL, 0, ud); } return; }
+  if (!strcmp(url + sizeof PFX - 1, "o/")) { if (!offline_platforms(on_page, r)) { free(r); cb(NULL, 0, ud); } return; } /* (Stremio Claude) the platforms without a TMDB key */
   char path[600]; const char *p = tmdb_path(url, &r->filter); snprintf(path, sizeof path, "%s&page=%d", p, skip / 20 + 1);
   if (!tmdb_request(path, on_page, r)) { free(r); cb(NULL, 0, ud); }
 }
