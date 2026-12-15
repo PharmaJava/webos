@@ -517,7 +517,6 @@ static void tick(float dt) {
   if (S.livePending && app_now() >= S.liveAt) { S.livePending = 0; live(); }
   if (S.catPending && app_now() >= S.catAt) { S.catPending = 0; cat_go(); }
   if (S.staged && S.topDone && S.firstAt > 0 && app_now() - S.firstAt >= 0.9) merge(); /* (a slow catalog never holds the rest back) */
-  { int k = 0; for (int i = 0; i < S.ngh; i++) if (app_now() - S.gh[i].goneAt < 0.2) S.gh[k++] = S.gh[i]; S.ngh = k; }
   load_more();
   phone_tick(); kbd_open_tick();
   int act = !topNav.active;
