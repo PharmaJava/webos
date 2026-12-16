@@ -200,3 +200,5 @@ int plat_panel_lines(void) {
 }
 
 /* Home's editor on Samsung: the whole Customise Home, as on LG (board.c's home_rows_only() stays 0; Settings opens it, so a remote without yellow reaches it too) */
+int plat_tz_offset_min(void) { return PLAT_TZ_UNKNOWN; } /* (Stremio Claude: the system's own zone is the one its clock means: the C library's local time is right here) */
+void plat_text_input_start(void) { SDL_StartTextInput(); } /* (Stremio Claude: only webOS 6's SDL needs the compositor's queue emptied first) */
