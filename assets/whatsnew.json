@@ -1,6 +1,11 @@
 {
- "version": "1.6.5",
+ "version": "1.6.6",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Kids profiles, only for children",
+   "text": "A child's profile now sees only children's films and series on Home and in Search, also without a TMDB key. Live TV and For you stay off."
+  },
   {
    "icon": "wn_new",
    "title": "The platforms are back on Home",
