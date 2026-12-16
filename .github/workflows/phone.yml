@@ -74,7 +74,7 @@ jobs:
 
   release:
     needs: [build, emulator]
-    if: needs.build.outputs.signed == '1' && github.event_name == 'workflow_dispatch'   # (published by hand, once a build is tried)
+    if: needs.build.outputs.signed == '1' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/phone'))   # (by hand, or a push to phone once the build and the emulator passed, as Android TV's on main; a version already published is left as it is)
     runs-on: ubuntu-latest
     permissions:
       contents: write
