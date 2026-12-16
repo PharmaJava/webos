@@ -13,6 +13,7 @@
 #include "core/scrobble.h"
 #include "core/trakt.h"
 #include "core/app.h"
+#include "core/kids.h"
 #include "platform/plat.h"
 #include <SDL2/SDL.h>
 #include <pthread.h>
@@ -418,7 +419,7 @@ static void fill_item(Item *it, const Pick *p) {
   sb_fill_item(it, m, p->ty == 's' ? "series" : "movie"); cJSON_Delete(m); }
 static int lib_watched_now(const char *id) { cJSON *l = lib_get(id); const cJSON *s = js_obj(l, "state"); return js_num(s, "overallTimeWatched", 0) > 5 * 60000.0 || js_num(s, "timesWatched", 0) > 0; }
 int taste_row(ItemList *out, int max) {
-  memset(out, 0, sizeof *out); if (!SB_TASTE_ROW) return 0; TasteMoment M; taste_moment(&M); out->items = calloc((size_t)max + 1, sizeof(Item)); if (!out->items) return 0;
+  memset(out, 0, sizeof *out); if (!SB_TASTE_ROW || kids_on()) return 0; /* (Stremio Claude: a child's profile sees children's titles only, never these picks) */ TasteMoment M; taste_moment(&M); out->items = calloc((size_t)max + 1, sizeof(Item)); if (!out->items) return 0;
   int mood = M.chosen > TMD_FORYOU && M.chosen < TMD_MORE ? M.chosen : 0;
   /* For you: a specific call's title first */
   if (!mood && M.call == 1) { ItemList cw; if (lib_cw_items(&cw) > 0) for (int i = 0; i < cw.n && !out->n; i++) { if (strcmp(cw.items[i].type, "series") || taste_hidden(cw.items[i].id) || strcmp(cw.items[i].id, callId)) continue; out->items[out->n++] = cw.items[i]; } itemlist_clear(&cw); }
@@ -475,7 +476,7 @@ static void *sim_worker(void *a) {
   if (fc.n) { pthread_mutex_lock(&gmu); cJSON *sv = tg_save(&g, 1500); char *t = cJSON_PrintUnformatted(sv); cJSON_Delete(sv); if (t) { cache_write(graph_key(), (const unsigned char *)t, strlen(t)); free(t); } pthread_mutex_unlock(&gmu); }
   fprintf(stderr, "[taste] more like this: %d requests, %d titles\n", fc.n, s->np); tg_free(&g); __sync_synchronize(); s->done = 1; return NULL; }
 void taste_similar(const char *type, const char *id, TasteSimCb cb, void *ud) {
-  if (!SB_TASTE_MORE || !id || !imdb_id(id) || !tmdb_has_key()) { cb(NULL, ud); return; }
+  if (!SB_TASTE_MORE || !id || !imdb_id(id) || !tmdb_has_key() || kids_on()) { cb(NULL, ud); return; }
   int slot = -1; for (int i = 0; i < 4; i++) if (!sims[i]) { slot = i; break; } if (slot < 0) { cb(NULL, ud); return; }
   SimJob *s = calloc(1, sizeof *s); snprintf(s->type, sizeof s->type, "%s", type ? type : "movie"); snprintf(s->id, sizeof s->id, "%s", id); s->cb = cb; s->ud = ud; s->tierv = tier();
   s->seeds = calloc(2001, sizeof(TasteSeed)); const cJSON *m; cJSON_ArrayForEach(m, marks()) if (s->nseeds < 2000 && m->string && js_num(m, "m", 0) == 1) { snprintf(s->seeds[s->nseeds].id, 16, "%s", m->string); s->seeds[s->nseeds].w = -3; s->nseeds++; }
