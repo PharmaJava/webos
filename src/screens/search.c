@@ -252,10 +252,10 @@ static void merge(void) {
       return;
     }
     int n = build(out); char pu[512]; for (int i = 0; i < n && i < 12; i++) { sb_poster_of(&out[i], pu, sizeof pu); if (pu[0]) img_prefetch(pu, 236, 354); } /* (the posters on their way in reading order, before they show) */
-    S.staged = 0; show(out, n);
+    S.staged = 0; show(out, n); fprintf(stderr, "[search] %d shown first, %d in view\n", n, S.visible);
   }
   fill_batch();
-  int n = S.items.n;
+  int n = S.items.n; { static int lastN = -1; if (n != lastN) { lastN = n; fprintf(stderr, "[search] %d title(s), %d in view (tab %d)\n", n, S.visible, S.tab); } }
   S.final = all; S.loading = !S.final;
   int failed = all && S.topFail; for (int c = 0; c < S.ncat; c++) failed = failed && S.catFail[c]; S.allFailed = failed && !n; /* every source failed: said in the hint line, never as a card */
   if (S.phone && n && SCR == SCR_SEARCH) { S.phone = 0; S.zone = S.visible ? 2 : 3; S.ri = 0; topNav.active = 0; } /* typed on the phone: the results take the focus */
@@ -335,10 +335,11 @@ static void on_cat(ItemList *l, int more, void *ud) {
   uintptr_t t = (uintptr_t)ud; int c = (int)(t & 31);
   if ((unsigned)(t >> 5) != (S.tok & 0x7ffffff) || c >= S.ncat) { itemlist_free(l); return; }
   S.catFail[c] = !l || l->total < 0;
+  fprintf(stderr, "[search] catalog %d answered %d title(s)%s\n", c, l ? l->n : -1, more ? ", more" : ""); /* (counts only, never the words) */
   if (l) {
     mark_anime(c, l);
     S.page[c].offset = l->n;
-    S.page[c].more = S.defs[c].skip && l->n && more != 0;
+    S.page[c].more = !kids_on() && S.defs[c].skip && l->n && more != 0;
     S.cat[c] = *l; free(l);
   }
   S.exhausted = 0; S.catDone[c] = 1;
@@ -410,7 +411,12 @@ static void live(void) {
 }
 static void cat_go(void) {
   fprintf(stderr, "[search] a query of %d character(s) in %d catalog(s)\n", (int)strlen(S.q), S.ncat);
-  for (int c = 0; c < S.ncat; c++) sb_catalog_page(&S.defs[c], 0, on_cat, (void *)(uintptr_t)(((uintptr_t)(S.tok & 0x7ffffff) << 5) | (uintptr_t)c));
+  for (int c = 0; c < S.ncat; c++) {
+    void *ud = (void *)(uintptr_t)(((uintptr_t)(S.tok & 0x7ffffff) << 5) | (uintptr_t)c);
+    /* (Stremio Claude) a child's profile searches its own catalogs whole, as before #179: they answer no pages (no more to load) */
+    if (kids_on()) sb_catalog_url(S.defs[c].url, S.defs[c].type, 40, on_cat, ud);
+    else sb_catalog_page(&S.defs[c], 0, on_cat, ud);
+  }
   merge();
 }
 /* the QR for typing on the phone, and what arrives from it (asked only while Search is up) */
