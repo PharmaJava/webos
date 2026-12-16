@@ -309,3 +309,5 @@ int video_draws_pictures(void) { return 1; }
 /* the TV's link kept while the app is out of sight (cast.c: on while linked, off after 20 min with nothing playing): the
    cast service stays in the foreground, its notification paused, or Android freezes the app and the TV loses the phone */
 void pplat_cast_link(int on) { JNIEnv *e = env(); jmethodID m = sm(e, "castLink", "(Z)V"); if (m) { (*e)->CallStaticVoidMethod(e, cls(e), m, (jboolean)(on != 0)); if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e); } }
+int plat_tz_offset_min(void) { return PLAT_TZ_UNKNOWN; } /* (Stremio Claude: the system's own zone is the one its clock means: the C library's local time is right here) */
+void plat_text_input_start(void) { SDL_StartTextInput(); } /* (Stremio Claude: only webOS 6's SDL needs the compositor's queue emptied first) */

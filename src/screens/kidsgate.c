@@ -26,7 +26,7 @@ static struct { int open, sel, warned; char id[12]; double used, savedAt; char d
 #define BW 320.0f
 #define BH 76.0f
 
-static void today(char *out, size_t cap) { time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm); strftime(out, cap, "%Y-%m-%d", &tm); }
+static void today(char *out, size_t cap) { time_t t = time(NULL); struct tm tm; app_localtime(t, &tm); strftime(out, cap, "%Y-%m-%d", &tm); }
 static void load(const char *id) {
   char k[48], d[16]; snprintf(k, sizeof k, "kidsUsed-%s", id); today(d, sizeof d); const char *v = store_get(k, "");
   snprintf(G.id, sizeof G.id, "%s", id); snprintf(G.day, sizeof G.day, "%s", d); G.used = !strncmp(v, d, 10) ? atof(v + 11) : 0; G.warned = 0; }
@@ -39,7 +39,7 @@ static int over(const char *id, double *leftSec) {
   int lim = profiles_kids_int(id, "Limit", 0), bed = profiles_kids_int(id, "Bed", 0); *leftSec = 1e9;
   int extra = extra_min(id);
   if (lim > 0) { double left = (lim + extra) * 60.0 - G.used; *leftSec = left; if (left <= 0) return 1; }
-  if (bed > 0) { time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm); int now = tm.tm_hour * 60 + tm.tm_min, end = bed + extra;
+  if (bed > 0) { time_t t = time(NULL); struct tm tm; app_localtime(t, &tm); int now = tm.tm_hour * 60 + tm.tm_min, end = bed + extra;
     if (now >= end || now < 6 * 60) return 2; double left = (end - now) * 60.0 - tm.tm_sec; if (left < *leftSec) *leftSec = left; }
   return 0;
 }

@@ -333,8 +333,8 @@ static void build(void) {
   usb_row();
   /* the subtitle languages, beside the audio one (how subtitles look: Player Studio) */
   set_s(&audS[1], "subsLang", "Default subtitles", "Chosen by itself when a film starts", LANG_OPTS, NLANGOPTS, "eng");
-  { static const Opt SM[] = { { "all", "All subtitles" }, { "forced", "Forced only" } }; /* (PR #50: forced tracks are the lines in another language and the signs) */
-    set_s(&audS[2], "subsMode", "Subtitle preference", "Forced only: just the lines in another language and the signs, from a forced track", SM, 2, "all"); }
+  { static const Opt SM[] = { { "smart", "Smart (Forced on matching audio)" }, { "all", "All subtitles" }, { "forced", "Forced only" } }; /* (smart: forced when audio matches subtitle language, full otherwise; strict priority File -> Addons -> OpenSubtitles) */
+    set_s(&audS[2], "subsMode", "Subtitle preference", "Smart picks forced subtitles when audio matches your language, and full subtitles otherwise (File → Addons → OpenSubtitles)", SM, 3, "smart"); }
   { static const Opt SF[] = { { "all", "All" }, { "def", "Default language only" }, { "def+eng", "Default + English" }, { "eng", "English" }, { "eng,fre,gre", "English, French, Greek" }, { "eng,spa", "English, Spanish" }, { "eng,ara", "English, Arabic" }, { "eng,heb", "English, Hebrew" }, { "eng,ger", "English, German" }, { "eng,ita", "English, Italian" }, { "eng,por", "English, Portuguese" }, { "eng,tur", "English, Turkish" }, { "eng,dut", "English, Dutch" }, { "eng,pol", "English, Polish" }, { "eng,rum", "English, Romanian" }, { "eng,rus", "English, Russian" } }; /* (#162) */
     set_s(&audS[3], "subsTrayFilter", "Subtitles shown", "Filter the subtitle tray to only chosen languages", SF, (int)(sizeof SF / sizeof SF[0]), "all"); }
   { static const Opt SA[] = { { "auto", "Auto" }, { "center", "Center" }, { "left", "Left" }, { "right", "Right" } }; /* (#127) */
