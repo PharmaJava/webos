@@ -24,6 +24,7 @@
 #include "platform/plat.h"
 #include <pthread.h>
 #include "core/stremio.h"
+#include "core/kids.h"
 #include "screens/player.h"
 #include <strings.h>
 #include <math.h>
@@ -405,7 +406,7 @@ static void live(void) {
   S.catAt = app_now() + 0.25; S.catPending = 1;
   anime_start();
   sb_suggest(p, on_sug, (void *)(uintptr_t)S.tok);
-  if (strlen(p) >= 3) { char enc[200], path[400]; urlenc(p, enc, sizeof enc); snprintf(path, sizeof path, "/search/collection?query=%s&language=%s&page=1", enc, i18n_meta_lang()); if (tmdb_request(path, on_coll, (void *)(uintptr_t)S.tok)) S.collDone = 0; }
+  if (strlen(p) >= 3 && !kids_on()) { /* (Stremio Claude: a child's profile, no collections: they are for everyone) */ char enc[200], path[400]; urlenc(p, enc, sizeof enc); snprintf(path, sizeof path, "/search/collection?query=%s&language=%s&page=1", enc, i18n_meta_lang()); if (tmdb_request(path, on_coll, (void *)(uintptr_t)S.tok)) S.collDone = 0; }
 }
 static void cat_go(void) {
   fprintf(stderr, "[search] a query of %d character(s) in %d catalog(s)\n", (int)strlen(S.q), S.ncat);

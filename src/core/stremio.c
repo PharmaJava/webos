@@ -591,7 +591,7 @@ int sb_search_defs(const char *q, CatalogDef *out, int max) {
       addon_extra_add(ex, sizeof ex, "search", q); def_set(&out[n], js_str(cat, "name", ""), ctype, path, ex, addon_cat_extra(cat, "skip", NULL, NULL, NULL), ""); def_q(&out[n], aq); n++; } }
   /* no addon that searches (signed out: none installed; or every one switched off): Cinemeta's own, as Home and Discover
      fall back to it (its suggestions came, and a search then asked nobody: a blank page) */
-  if (!n) { const char *ty[2] = { "movie", "series" }; for (int i = 0; i < 2 && n < max; i++) { char ex[300] = "", path[200], key[16]; addon_extra_add(ex, sizeof ex, "search", q); snprintf(path, sizeof path, CINEMETA "/catalog/%s/top", ty[i]); snprintf(key, sizeof key, "sc_%d", i);
+  if (!n && !kids_on()) { /* (Stremio Claude: Cinemeta's search is for everyone, never a child's profile) */ const char *ty[2] = { "movie", "series" }; for (int i = 0; i < 2 && n < max; i++) { char ex[300] = "", path[200], key[16]; addon_extra_add(ex, sizeof ex, "search", q); snprintf(path, sizeof path, CINEMETA "/catalog/%s/top", ty[i]); snprintf(key, sizeof key, "sc_%d", i);
       def_set(&out[n++], i ? "Series" : "Movies", ty[i], path, ex, 1, key); } }
   for (int i = 0; i < n; i++) copy_str(out[i].search, sizeof out[i].search, q);
   return n;

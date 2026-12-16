@@ -1,5 +1,5 @@
 {
- "version": "1.6.6",
+ "version": "1.6.7",
  "items": [
   {
    "icon": "wn_new",
@@ -20,6 +20,11 @@
    "icon": "wn_new",
    "title": "Fixes",
    "text": "The clock no longer runs an hour ahead on some TVs (bedtime and the daily limit too), and the system keyboard in Search no longer closes the app on webOS 6."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Kids profiles, only for children",
+   "text": "A child's profile now sees only children's films and series on Home and in Search, also without a TMDB key. Live TV and For you stay off."
   },
   {
    "icon": "wn_new",
@@ -55,11 +60,6 @@
    "icon": "wn_new",
    "title": "Trakt and MDBList",
    "text": "Unmarking can remove a title from Trakt too, and what you watch can go to your MDBList history."
-  },
-  {
-   "icon": "wn_new",
-   "title": "Smoother playback",
-   "text": "A jump the TV never answers loads the film again, Dolby Vision starts sooner, and embedded subtitles are named better."
   }
  ]
 }
