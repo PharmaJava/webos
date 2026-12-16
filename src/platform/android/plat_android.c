@@ -3,6 +3,7 @@
    before SDL starts, and turns the remote's keys SDL does not know (the colour keys, channel up/down, Play and Pause
    alone) into ones it does: F1-F4, Page Up/Down, Play/Pause and Break. Everything the app writes stays in that same
    private folder. */
+#include <SDL2/SDL.h>
 #include "platform/plat.h"
 #include "platform/mem.h"
 #include "core/keys.h"
@@ -126,3 +127,5 @@ void plat_mem_self(int *rssMb, int *swapMb) {
   char line[128]; long kb; while (fgets(line, sizeof line, f)) { if (sscanf(line, "VmRSS: %ld kB", &kb) == 1) *rssMb = (int)(kb / 1024); else if (sscanf(line, "VmSwap: %ld kB", &kb) == 1) *swapMb = (int)(kb / 1024); }
   fclose(f);
 }
+void plat_text_input_start(void) { SDL_StartTextInput(); } /* (Stremio Claude: only webOS 6's SDL needs the compositor's queue emptied first) */
+int plat_tz_offset_min(void) { return PLAT_TZ_UNKNOWN; } /* (Stremio Claude: the system's own zone is the one its clock means: the C library's local time is right here) */
