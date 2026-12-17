@@ -6,18 +6,20 @@ jobs:
     steps:
       - run: |
           UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
-          q() { echo "--- $1"; curl -sS -A "$UA" -H 'content-type: application/json' https://apis.justwatch.com/graphql --data-binary "$2" | head -c ${3:-1800}; echo; }
-          for u in https://www.netflix.com/tudum/top10/spain https://www.netflix.com/tudum/top10/spain/tv; do echo "=== $u"; curl -sS -L -A "$UA" -o /tmp/n.html -w "%{http_code} %{size_download}\n" "$u"; grep -o 'tt[0-9]\{6,9\}' /tmp/n.html | head -3; python3 - <<'P'
+          q() { echo "--- $1"; curl -sS -A "$UA" -H 'content-type: application/json' https://apis.justwatch.com/graphql --data-binary "$2" | head -c ${3:-1500}; echo; }
+          for s in IMDB_SCORE TMDB_POPULARITY RELEASE_YEAR RANDOM; do q "sort $s" '{"query":"query{popularTitles(country:ES,first:3,sortBy:'$s',filter:{packages:[\"nfx\"],objectTypes:[MOVIE]}){edges{node{content(country:ES,language:\"es\"){title}}}}}"}' 400; done
+          q newmovie '{"query":"query{newTitles(country:ES,date:\"2026-12-12\",first:5,filter:{packages:[\"prv\"],objectTypes:[MOVIE]}){edges{node{... on Movie{content(country:ES,language:\"es\"){title externalIds{imdbId}}}}}}}"}' 800
+          q newshow '{"query":"query{newTitles(country:ES,date:\"2026-12-12\",first:5,filter:{packages:[\"prv\"],objectTypes:[SHOW]}){edges{node{... on Season{show{content(country:ES,language:\"es\"){title externalIds{imdbId}}}} ... on Show{content(country:ES,language:\"es\"){title}}}}}}"}' 800
+          q search '{"query":"query($a:String!,$b:String!){x0:popularTitles(country:ES,first:1,filter:{searchQuery:$a,packages:[\"nfx\"],objectTypes:[MOVIE]}){edges{node{content(country:ES,language:\"es\"){title externalIds{imdbId}}}}} x1:popularTitles(country:ES,first:1,filter:{searchQuery:$b,objectTypes:[SHOW]}){edges{node{content(country:ES,language:\"es\"){title externalIds{imdbId}}}}}}","variables":{"a":"Bad Day","b":"Stranger Things"}}' 800
+          q excl '{"query":"query{popularTitles(country:ES,first:3,filter:{packages:[\"dnp\"],genres:[\"fml\"],excludeGenres:[\"hrr\"],ageCertifications:[\"APTA\",\"7\"]}){edges{node{objectType content(country:ES,language:\"es\"){title ageCertification}}}}}"}' 800
+          q genres '{"query":"query{genres{shortName translation(language:\"es\")}}"}' 2500
+          q chartshow '{"query":"query{streamingCharts(country:ES,first:10,filter:{category:DAILY_POPULARITY_SAME_CONTENT_TYPE,objectType:SHOW,packages:[\"mxx\"]}){edges{streamingChartInfo{rank} node{... on Show{content(country:ES,language:\"es\"){title externalIds{imdbId}}}}}}}"}' 1500
+          q chartcats '{"query":"query{streamingCharts(country:ES,first:3,filter:{category:DAILY_POPULARITY,objectType:MOVIE,packages:[\"prv\"]}){edges{streamingChartInfo{rank} node{id}}}}"}' 600
+          for u in https://www.netflix.com/tudum/top10/spain/tv https://www.netflix.com/tudum/top10/mexico https://www.netflix.com/tudum/top10/united-states https://www.netflix.com/tudum/top10/united-kingdom/tv https://www.netflix.com/tudum/top10/es/spain; do echo "=== $u"; curl -sS -L -A "$UA" -o /tmp/n.html -w "%{http_code} %{size_download} %{url_effective}\n" "$u"; python3 - <<'P'
           import re;h=open('/tmp/n.html',encoding='utf-8',errors='replace').read()
-          print(re.findall(r'<(?:td|span|button)[^>]*class="[^"]*title[^"]*"[^>]*>([^<]{2,80})<',h)[:25])
-          i=h.find('Proxies'); print(h[max(0,i-1500):i+600] if i>0 else 'no Proxies')
+          print(re.findall(r'<h2[^>]*><span>([^<]*)',h)[:3])
+          lis=re.findall(r'<li data-entity-id="(top10-[^"]*)".*?background-image:url\(([^)]*)\).*?alt="([^"]*)"',h)
+          print(len(lis)); [print(x[0],x[2],x[1][:60]) for x in lis[:12]]
+          i=h.find('data-uia="top10-table"'); print('table at',i)
           P
           done
-          q pk '{"query":"query{packages(country:ES,platform:WEB){shortName clearName technicalName packageId}}"}' 5000
-          q charts '{"query":"query{streamingCharts(country:ES,first:10,filter:{category:DAILY_POPULARITY_SAME_CONTENT_TYPE,objectType:MOVIE,packages:[\"nfx\"]}){edges{streamingChartInfo{rank trend daysInTop10} node{... on Movie{content(country:ES,language:\"es\"){title externalIds{imdbId}}}}}}}"}'
-          q charts2 '{"query":"query{streamingCharts(country:ES,first:10,filter:{objectType:MOVIE,packages:[\"nfx\"]}){edges{streamingChartInfo{rank} node{id}}}}"}'
-          q trend '{"query":"query{popularTitles(country:ES,first:5,sortBy:TRENDING,filter:{packages:[\"nfx\"],objectTypes:[SHOW]}){edges{node{content(country:ES,language:\"es\"){title externalIds{imdbId}}}}}}"}'
-          q new '{"query":"query{newTitles(country:ES,date:\"2026-12-16\",first:5,filter:{packages:[\"nfx\"]}){edges{node{... on Movie{content(country:ES,language:\"es\"){title externalIds{imdbId}}} ... on Season{show{content(country:ES,language:\"es\"){title externalIds{imdbId}}}}}}}}"}'
-          q badsort '{"query":"query{popularTitles(country:ES,first:1,sortBy:XXX){totalCount}}"}'
-          q badcat '{"query":"query{streamingCharts(country:ES,first:1,filter:{category:XXX}){totalCount}}"}'
-          q full '{"query":"query{popularTitles(country:ES,first:2,filter:{packages:[\"dnp\"],objectTypes:[MOVIE],genres:[\"ani\"]}){edges{node{id content(country:ES,language:\"es\"){title shortDescription originalReleaseYear runtime ageCertification posterUrl backdrops{backdropUrl} clips{externalId} scoring{imdbScore} genres{shortName}}}}}}"}' 3000
