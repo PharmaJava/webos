@@ -120,7 +120,7 @@ static int style_shown(void);
 static int LY(const Row *r) { return r->home ? style_shown() : 0; } /* (the layout drawn: it changes while the page has dipped out) */
 /* a row drawn with 16:9 cards: Continue Watching and Upcoming (wide), and a catalog whose addon gives landscape art
    (posterShape "landscape", #116: lcat), except in Cinema, whose catalogs are 16:9 already in their own way */
-#define WIDE(r) ((r)->wide || (!(r)->round && !(r)->grid && LY(r) != LY_CINEMA)) /* (Stremio Claude: every row of cards 16:9, its art and the title's logo; round badges and grids as they are; Cinema's own) */
+#define WIDE(r) ((r)->wide || (!(r)->round && !(r)->grid && !((r)->def.top10 && platform_top10_poster((r)->def.key)) && LY(r) != LY_CINEMA)) /* (1.7.0: a platform's Top 10 with posters, as its app draws it) */ /* (Stremio Claude: every row of cards 16:9, its art and the title's logo; round badges and grids as they are; Cinema's own) */
 #define BL(px) ((px) * 0.97f) /* a line's baseline below its top (Inter) */
 #define CI_W 336.0f    /* Cinema: every card 16:9, 5 and a peek across */
 #define CI_H 189.0f
@@ -828,7 +828,16 @@ static void ci_desc_fit(const char *d, int *px, float *w, float *lh, int *n) { *
 #define CL_ART 120.0f
 static float play_h(int px);
 static int play_pill(Board *b);
-static float cl_desc_room(Board *b) { float metaH = text_line_height(META_PX) > 34 ? text_line_height(META_PX) : 34, top = HERO_Y + 14 + CL_ART + 20 + metaH + 12;
+/* (Stremio Claude 1.7.0) a platform's Top 10 title: the hero says its place, as Netflix does ("TOP 10" and "No. 2 in series in Spain today") */
+#define T10_H 50.0f
+static const char *hero_t10(const Board *b) { if (b->kind != 5 || b->rowIdx < 0 || b->rowIdx >= b->n) return ""; const Row *r = &b->rows[b->rowIdx];
+  if (!r->def.top10 || r->col < 0 || r->col >= r->items.n || strcmp(r->items.items[r->col].id, b->view.id)) return ""; return platform_top10_line(r->def.key, r->col + 1); }
+static void t10_draw(const char *line, float x, float y, int align) {
+  int rtl = align == ALIGN_RIGHT; float s = 42, bx = rtl ? x - s : x; gfx_rrect(bx, y, s, s, 5, ACC | 0xff000000u);
+  text_draw("TOP", bx + s / 2, y + 3, 13, 800, WHITE_A(255), 0.8f, 0, ALIGN_CENTER); text_draw("10", bx + s / 2, y + 14, 23, 900, WHITE_A(255), -0.5f, 0, ALIGN_CENTER);
+  text_draw(line, rtl ? bx - 16 : bx + s + 16, y + (s - text_line_height(28)) / 2, 28, 700, WHITE_A(255), -0.2f, HERO_W - s - 16, align); }
+#define BADGE_DY(b) ((b)->kind == 5 ? 78.0f : 0.0f) /* (Stremio Claude: a platform's page: its hero under the platform's name, never under its badge) */
+static float cl_desc_room(Board *b) { float metaH = text_line_height(META_PX) > 34 ? text_line_height(META_PX) : 34, top = HERO_Y + 14 + BADGE_DY(b) + CL_ART + 20 + metaH + 12 + (hero_t10(b)[0] ? T10_H : 0);
   return (play_pill(b) ? rows_top(b) - 18 - play_h(26) - 12 : rows_top(b) - 14) - top; }
 static void cl_desc_fit(const char *d, float room, int *px, float *lh, int *n, const char **txt) { static const int P[3] = { 27, 24, 22 }; *txt = d; *n = 0; *px = 27; *lh = 27 * 1.45f; if (!d[0]) return;
   for (int i = 0; i < 3; i++) { float l = P[i] * 1.45f; int maxL = (int)(room / l); if (maxL < 1) continue; int m = text_wrap_count(d, HERO_W, maxL + 1, P[i], 400, 0); if (m <= maxL) { *px = P[i]; *lh = l; *n = m; return; } }
@@ -1153,7 +1162,7 @@ static void hero_draw(Board *b) {
   if (a <= 0.001f) return;
   if (st == LY_CINEMA) { gfx_offset_push(0, ry); ci_info(b, a * ra, ta, ma); gfx_offset_pop(); return; }
   gfx_opacity_push(a * ra); gfx_offset_push(0, ry);
-  int rtl = app_rtl(); float x = rtl ? SB_W - HERO_X : HERO_X, y = HERO_Y + 14; /* (Home's Classic hero: a little further from the top bar's pills, its three lines still fit above the rows) */ int align = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
+  int rtl = app_rtl(); float x = rtl ? SB_W - HERO_X : HERO_X, y = HERO_Y + 14 + BADGE_DY(b); /* (Home's Classic hero: a little further from the top bar's pills, its three lines still fit above the rows) */ int align = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   /* Classic: from under the top bar's pills down */
   float nameW = HERO_W; int namePx = 76, nameN = 2;
   HeroView *v = &b->view; HeroLay *hl = hero_lay(b); float lw, lh; GLuint lt;
@@ -1192,7 +1201,8 @@ static void hero_draw(Board *b) {
   /* the pill: always in one place, just over the rows at the hero's edge, whatever the title's logo, line or words (it
      never moves as the focus moves); the description takes the lines left above it */
   int pl = play_pill(b); float pTop = rows_top(b) - 18 - play_h(26);
-  y += 20; meta_draw_p(&hl->mp, x, y, WHITE_A(255), align); y += metaH;
+  y += 20; { const char *tl = hero_t10(b); if (tl[0]) { t10_draw(tl, x, y, align); y += T10_H; } } /* (a platform's Top 10: its place first) */
+  meta_draw_p(&hl->mp, x, y, WHITE_A(255), align); y += metaH;
   y += 12; { int px, n; float lh2; const char *dt; cl_desc_fit(v->desc, cl_desc_room(b), &px, &lh2, &n, &dt); if (n > 0) text_draw_wrapped(dt, x, y, nameW, n, px, 400, WHITE_A(204), 0, align, lh2); } /* (whole, as large as it fits above the pill) */ /* (Classic: as many lines as fit above the pill) */
   if (pl) { gfx_opacity_pop(); play_line(b, &b->viewIt, x, pTop, 26, ta, align); gfx_opacity_push(ma); }
   gfx_opacity_pop();
@@ -1608,13 +1618,21 @@ static int ed_i(const char *key);
 /* Stremio Claude: a Top 10's rank on its card, a big white figure on the lower left with a soft dark edge so it reads on any poster */
 /* Top 10 (Stremio Claude), as Netflix shows it: the rank as a huge number beside the poster, as tall as the card,
    dark with a grey outline, narrowed so two digits fit; the poster comes over its edge. Drawn before the card. */
-static void rank_draw(int n, float x, float cy, float cw, float ch) {
-  char t[4]; snprintf(t, sizeof t, "%d", n); int px = (int)(ch * 1.1f), rtl = app_rtl();
+static void rank_draw(int n, float x, float cy, float cw, float ch, int style) {
+  char t[4]; snprintf(t, sizeof t, "%d", n); int px = (int)(ch * 1.1f), rtl = app_rtl(); if (ch < 330) px = (int)(ch * 1.18f); /* (a wide card: the figure as tall as it, a little more) */
   float edge = rtl ? x + cw - cw * 0.05f : x + cw * 0.05f, ty = cy + ch - px * 1.08f, sx = n >= 10 ? 0.34f : 0.56f; /* (the number's edge under the poster) */
   gfx_scale_push(sx, 1, edge, cy + ch / 2);
   int al = rtl ? ALIGN_LEFT : ALIGN_RIGHT; float w = 5.0f / sx; /* (the outline as thick across as down, once narrowed) */
-  for (int k = 0; k < 16; k++) { float a = k * 0.3927f; text_draw(t, edge + cosf(a) * w, ty + sinf(a) * 5.0f, px, 900, RGB(0x72, 0x72, 0x78), -px * 0.06f, 0, al); }
-  text_draw(t, edge, ty, px, 900, RGB(0x10, 0x10, 0x14), -px * 0.06f, 0, al);
+  if (style == RANK_SOLID) { /* (Prime Video, Disney+, Apple TV+: a solid white figure, a soft shadow under it) */
+    for (int k = 0; k < 12; k++) { float a = k * 0.5236f; text_draw(t, edge + cosf(a) * w * 1.6f + 6 / sx, ty + sinf(a) * 8.0f + 6, px, 900, BLACK_A(26), -px * 0.06f, 0, al); }
+    text_draw(t, edge, ty, px, 900, RGB(0xf4, 0xf6, 0xfa), -px * 0.06f, 0, al); }
+  else if (style == RANK_ACCENT) { /* (HBO Max, Movistar Plus+, the others: the figure in the platform's own colour, a light edge) */
+    uint32_t a = acc_light() | 0xff000000u;
+    for (int k = 0; k < 16; k++) { float g = k * 0.3927f; text_draw(t, edge + cosf(g) * w * 0.6f, ty + sinf(g) * 3.0f, px, 900, WHITE_A(150), -px * 0.06f, 0, al); }
+    text_draw(t, edge, ty, px, 900, a, -px * 0.06f, 0, al); }
+  else { /* Netflix: dark with a grey outline */
+    for (int k = 0; k < 16; k++) { float a = k * 0.3927f; text_draw(t, edge + cosf(a) * w, ty + sinf(a) * 5.0f, px, 900, RGB(0x72, 0x72, 0x78), -px * 0.06f, 0, al); }
+    text_draw(t, edge, ty, px, 900, RGB(0x10, 0x10, 0x14), -px * 0.06f, 0, al); }
   gfx_scale_pop();
 }
 /* a row of Home (Arrange rows draws them itself, smaller: ov_draw) */
@@ -1657,7 +1675,7 @@ static void row_draw0(Board *b, Row *r, int ri, float y, int near, float rowA) {
     if (i == ti || (active && i == r->col)) continue; /* the focused card is drawn last, over its neighbours as it grows (the trailer's card too) */
     if (mfa < 1) gfx_opacity_push(mfa); /* (a card new to the row fades in as the rest glide) */
     int hold; const CardPrep *cp = row_prep(r, i, load, &hold, NULL); unsigned long long lk = lift_key(r, i);
-    if (r->def.top10) rank_draw(i + 1, x, cy, cw, ch); /* (Stremio Claude: the Top 10's figure, before the card) */
+    if (r->def.top10) rank_draw(i + 1, x, cy, cw, ch, platform_rank_style(r->def.key)); /* (Stremio Claude: the Top 10's figure, before the card) */
     float cr = badge(r) ? cw / 2 : CARD_R * RK(r); if (tDim > 0.001f) gfx_opacity_push(1 - 0.55f * tDim); /* (a trailer in a poster: the cards around it step back, the dark page through them) */ lift_begin(lk, 0, 0, x, cy, cw, ch, cr); /* (the one the focus just left settles back) */
     card_at(r, &r->items.items[i], cp, x, cy, cw, ch, !hold && (load || near), 0, 0);
     if (melt > 0.01f && mkRow == r && mkCol == i) playing_mark(x, cy, ch, melt); /* (the focus has moved on: it fades where it was) */
@@ -1682,7 +1700,7 @@ static void row_draw0(Board *b, Row *r, int ri, float y, int near, float rowA) {
     int hold; const CardPrep *cp = row_prep(r, r->col, 1, &hold, NULL);
     float fa = ra * (1 - 0.15f * melt) * (1 - 0.55f * tDim); if (fa < 1) gfx_opacity_push(fa); /* the card whose trailer plays stays clear (.85) while the rest melts */
     float hp = app_hold_progress(); unsigned long long lk = lift_key(r, r->col);
-    if (r->def.top10) rank_draw(r->col + 1, x, cy, cw, ch);
+    if (r->def.top10) rank_draw(r->col + 1, x, cy, cw, ch, platform_rank_style(r->def.key));
     float cr = badge(r) ? cw / 2 : CARD_R * RK(r); lift_begin(lk, !ly, hp, x, cy, cw, ch, cr); /* (the layouts: no lift, a ring) */
     card_at(r, &r->items.items[r->col], cp, x, cy, cw, ch, 1, 1, 0);
     if (ED.rest.v > 0.003f && b->kind == 0) st_rest_ring(x, cy, cw, ch, cr, ly != 0); /* (the studio closing: its quiet ring growing back into the focus) */

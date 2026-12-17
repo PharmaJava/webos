@@ -11,6 +11,7 @@
 #include "core/i18n.h"
 #include "core/app.h"
 #include "core/store.h"
+#include "core/jwrank.h"
 #include "screens/surprise.h"
 #include "platform/plat.h"
 #include "screens/detail.h"
@@ -599,6 +600,7 @@ static void kids_query(const char *raw, const char *type, void (*cb)(ItemList *,
 
 void kids_fetch(const char *url, const char *type, int n, void (*cb)(ItemList *, int, void *), void *ud) {
   const char *raw = url + sizeof PFX - 1;
+  if (jw_handles(raw)) { jw_fetch(raw, type, n, cb, ud); return; } /* (Stremio Claude: a platform's real lists, from Netflix and JustWatch) */
   if (!strncmp(raw, "s/", 2)) { ItemList *l = calloc(1, sizeof *l); l->items = calloc(1, sizeof(Item)); surprise_item(&l->items[0]); l->n = l->total = 1; cb(l, 0, ud); return; }
   if (!strncmp(raw, "r/", 2) || !strncmp(raw, "b/", 2)) { foryou_fetch(raw, n, cb, ud); return; } /* (For you, Because you watched) */
   if (!strncmp(raw, "l/", 2)) { cb(kt_list(raw[2] == 's', 0, n > 0 && n > 40 ? n : 40, NULL), 0, ud); return; } /* (Stremio Claude: the children's titles known here) */
@@ -612,6 +614,7 @@ void kids_fetch(const char *url, const char *type, int n, void (*cb)(ItemList *,
 void kids_page(const char *url, const char *type, int skip, void (*cb)(ItemList *, int, void *), void *ud) {
   KReq *r = calloc(1, sizeof *r); snprintf(r->type, sizeof r->type, "%s", type); r->max = 40; r->pcb = cb; r->ud = ud;
   { const char *raw = url + sizeof PFX - 1;
+    if (jw_handles(raw)) { free(r); cb(NULL, 0, ud); return; } /* (one page each) */
     if (!strncmp(raw, "l/", 2)) { int more = 0; ItemList *l = kt_list(raw[2] == 's', skip, 40, &more); free(r); cb(l, more, ud); return; }
     if (!strncmp(raw, "q/", 2)) { free(r); cb(NULL, 0, ud); return; }
     if (!strncmp(raw, "c/", 2)) { char u[300]; cm_url(raw, skip, u, sizeof u); r->max = 50; if (skip >= 500 || !net_get(u, on_cm_page, r)) { free(r); cb(NULL, 0, ud); } return; } }
