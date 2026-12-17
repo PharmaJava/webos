@@ -6,8 +6,18 @@ jobs:
     steps:
       - run: |
           UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
-          for u in https://flixpatrol.com/top10/netflix/spain/ https://flixpatrol.com/top10/amazon-prime/spain/ https://flixpatrol.com/top10/disney/spain/ https://flixpatrol.com/top10/hbo-max/spain/; do
-            echo "=== $u"; curl -sS -L -A "$UA" -o /tmp/p.html -w "%{http_code} %{size_download}\n" "$u"; grep -o '<h[23][^>]*>[^<]*' /tmp/p.html | head -20; grep -o 'href="/title/[^"]*"[^>]*>[^<]*' /tmp/p.html | head -25; done
-          echo "=== netflix tsv"; curl -sS -L -A "$UA" -o /tmp/n.tsv -w "%{http_code} %{size_download}\n" https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv; head -3 /tmp/n.tsv; grep -P '^Spain' /tmp/n.tsv | head -3
-          echo "=== justwatch"; curl -sS -A "$UA" -H 'content-type: application/json' -o /tmp/j.json -w "%{http_code}\n" https://apis.justwatch.com/graphql -d '{"query":"query($c:Country!,$l:Language!){popularTitles(country:$c,first:5,sortBy:POPULAR,filter:{packages:[\"nfx\"],objectTypes:[MOVIE]}){edges{node{objectType content(country:$c,language:$l){title originalReleaseYear externalIds{imdbId tmdbId}}}}}}","variables":{"c":"ES","l":"es"}}'; head -c 1500 /tmp/j.json; echo
-          curl -sS -A "$UA" -H 'content-type: application/json' https://apis.justwatch.com/graphql -d '{"query":"{__type(name:\"Query\"){fields{name args{name}}}}"}' | head -c 4000; echo
+          q() { echo "--- $1"; curl -sS -A "$UA" -H 'content-type: application/json' https://apis.justwatch.com/graphql --data-binary "$2" | head -c ${3:-1800}; echo; }
+          for u in https://www.netflix.com/tudum/top10/spain https://www.netflix.com/tudum/top10/spain/tv; do echo "=== $u"; curl -sS -L -A "$UA" -o /tmp/n.html -w "%{http_code} %{size_download}\n" "$u"; grep -o 'tt[0-9]\{6,9\}' /tmp/n.html | head -3; python3 - <<'P'
+          import re;h=open('/tmp/n.html',encoding='utf-8',errors='replace').read()
+          print(re.findall(r'<(?:td|span|button)[^>]*class="[^"]*title[^"]*"[^>]*>([^<]{2,80})<',h)[:25])
+          i=h.find('Proxies'); print(h[max(0,i-1500):i+600] if i>0 else 'no Proxies')
+          P
+          done
+          q pk '{"query":"query{packages(country:ES,platform:WEB){shortName clearName technicalName packageId}}"}' 5000
+          q charts '{"query":"query{streamingCharts(country:ES,first:10,filter:{category:DAILY_POPULARITY_SAME_CONTENT_TYPE,objectType:MOVIE,packages:[\"nfx\"]}){edges{streamingChartInfo{rank trend daysInTop10} node{... on Movie{content(country:ES,language:\"es\"){title externalIds{imdbId}}}}}}}"}'
+          q charts2 '{"query":"query{streamingCharts(country:ES,first:10,filter:{objectType:MOVIE,packages:[\"nfx\"]}){edges{streamingChartInfo{rank} node{id}}}}"}'
+          q trend '{"query":"query{popularTitles(country:ES,first:5,sortBy:TRENDING,filter:{packages:[\"nfx\"],objectTypes:[SHOW]}){edges{node{content(country:ES,language:\"es\"){title externalIds{imdbId}}}}}}"}'
+          q new '{"query":"query{newTitles(country:ES,date:\"2026-12-16\",first:5,filter:{packages:[\"nfx\"]}){edges{node{... on Movie{content(country:ES,language:\"es\"){title externalIds{imdbId}}} ... on Season{show{content(country:ES,language:\"es\"){title externalIds{imdbId}}}}}}}}"}'
+          q badsort '{"query":"query{popularTitles(country:ES,first:1,sortBy:XXX){totalCount}}"}'
+          q badcat '{"query":"query{streamingCharts(country:ES,first:1,filter:{category:XXX}){totalCount}}"}'
+          q full '{"query":"query{popularTitles(country:ES,first:2,filter:{packages:[\"dnp\"],objectTypes:[MOVIE],genres:[\"ani\"]}){edges{node{id content(country:ES,language:\"es\"){title shortDescription originalReleaseYear runtime ageCertification posterUrl backdrops{backdropUrl} clips{externalId} scoring{imdbScore} genres{shortName}}}}}}"}' 3000
