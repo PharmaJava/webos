@@ -836,7 +836,8 @@ static void t10_draw(const char *line, float x, float y, int align) {
   int rtl = align == ALIGN_RIGHT; float s = 42, bx = rtl ? x - s : x; gfx_rrect(bx, y, s, s, 5, ACC | 0xff000000u);
   text_draw("TOP", bx + s / 2, y + 3, 13, 800, WHITE_A(255), 0.8f, 0, ALIGN_CENTER); text_draw("10", bx + s / 2, y + 14, 23, 900, WHITE_A(255), -0.5f, 0, ALIGN_CENTER);
   text_draw(line, rtl ? bx - 16 : bx + s + 16, y + (s - text_line_height(28)) / 2, 28, 700, WHITE_A(255), -0.2f, HERO_W - s - 16, align); }
-static float cl_desc_room(Board *b) { float metaH = text_line_height(META_PX) > 34 ? text_line_height(META_PX) : 34, top = HERO_Y + 14 + CL_ART + 20 + metaH + 12 + (hero_t10(b)[0] ? T10_H : 0);
+#define BADGE_DY(b) ((b)->kind == 5 ? 78.0f : 0.0f) /* (Stremio Claude: a platform's page: its hero under the platform's name, never under its badge) */
+static float cl_desc_room(Board *b) { float metaH = text_line_height(META_PX) > 34 ? text_line_height(META_PX) : 34, top = HERO_Y + 14 + BADGE_DY(b) + CL_ART + 20 + metaH + 12 + (hero_t10(b)[0] ? T10_H : 0);
   return (play_pill(b) ? rows_top(b) - 18 - play_h(26) - 12 : rows_top(b) - 14) - top; }
 static void cl_desc_fit(const char *d, float room, int *px, float *lh, int *n, const char **txt) { static const int P[3] = { 27, 24, 22 }; *txt = d; *n = 0; *px = 27; *lh = 27 * 1.45f; if (!d[0]) return;
   for (int i = 0; i < 3; i++) { float l = P[i] * 1.45f; int maxL = (int)(room / l); if (maxL < 1) continue; int m = text_wrap_count(d, HERO_W, maxL + 1, P[i], 400, 0); if (m <= maxL) { *px = P[i]; *lh = l; *n = m; return; } }
@@ -1161,7 +1162,7 @@ static void hero_draw(Board *b) {
   if (a <= 0.001f) return;
   if (st == LY_CINEMA) { gfx_offset_push(0, ry); ci_info(b, a * ra, ta, ma); gfx_offset_pop(); return; }
   gfx_opacity_push(a * ra); gfx_offset_push(0, ry);
-  int rtl = app_rtl(); float x = rtl ? SB_W - HERO_X : HERO_X, y = HERO_Y + 14; /* (Home's Classic hero: a little further from the top bar's pills, its three lines still fit above the rows) */ int align = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
+  int rtl = app_rtl(); float x = rtl ? SB_W - HERO_X : HERO_X, y = HERO_Y + 14 + BADGE_DY(b); /* (Home's Classic hero: a little further from the top bar's pills, its three lines still fit above the rows) */ int align = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   /* Classic: from under the top bar's pills down */
   float nameW = HERO_W; int namePx = 76, nameN = 2;
   HeroView *v = &b->view; HeroLay *hl = hero_lay(b); float lw, lh; GLuint lt;
