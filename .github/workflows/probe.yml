@@ -1,0 +1,13 @@
+name: probe
+on: { push: { branches: [claude/practical-planck-eo2l4k] } }
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
+          for u in https://flixpatrol.com/top10/netflix/spain/ https://flixpatrol.com/top10/amazon-prime/spain/ https://flixpatrol.com/top10/disney/spain/ https://flixpatrol.com/top10/hbo-max/spain/; do
+            echo "=== $u"; curl -sS -L -A "$UA" -o /tmp/p.html -w "%{http_code} %{size_download}\n" "$u"; grep -o '<h[23][^>]*>[^<]*' /tmp/p.html | head -20; grep -o 'href="/title/[^"]*"[^>]*>[^<]*' /tmp/p.html | head -25; done
+          echo "=== netflix tsv"; curl -sS -L -A "$UA" -o /tmp/n.tsv -w "%{http_code} %{size_download}\n" https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv; head -3 /tmp/n.tsv; grep -P '^Spain' /tmp/n.tsv | head -3
+          echo "=== justwatch"; curl -sS -A "$UA" -H 'content-type: application/json' -o /tmp/j.json -w "%{http_code}\n" https://apis.justwatch.com/graphql -d '{"query":"query($c:Country!,$l:Language!){popularTitles(country:$c,first:5,sortBy:POPULAR,filter:{packages:[\"nfx\"],objectTypes:[MOVIE]}){edges{node{objectType content(country:$c,language:$l){title originalReleaseYear externalIds{imdbId tmdbId}}}}}}","variables":{"c":"ES","l":"es"}}'; head -c 1500 /tmp/j.json; echo
+          curl -sS -A "$UA" -H 'content-type: application/json' https://apis.justwatch.com/graphql -d '{"query":"{__type(name:\"Query\"){fields{name args{name}}}}"}' | head -c 4000; echo
