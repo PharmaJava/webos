@@ -1012,8 +1012,41 @@ static int crumbClick; /* (the next OK is the pointer's click: the breadcrumb sa
 static struct { int on; float x, y; Hit hv; int hasHv; float hx, hy; double movedAt; int down, downAct; Hit act; double okKeyAt, clickAt, wheelAt; int eatUp, eatOk, arrowHid; double arrowAt; int anchor; float ax, ay; double tremAt; int dirty; double activeAt; int tvHid, okPtr; } PTR;
 __attribute__((weak)) int plat_pointer_can_hide(void) { return 1; }
 __attribute__((weak)) int plat_has_color_keys(void) { return 1; } /* the remote has red and green keys: the top bar's rim marks (Android TV asks its input devices) */
-static int ptrFilm; /* (Stremio Claude) the pointer out over the film: the wheel brought it, Back puts it away */
+/* ptrFilm (above): (Stremio Claude) the pointer out over the film: the wheel brought it, Back puts it away */
 static void ptr_show(void) { PTR.arrowHid = 0; PTR.activeAt = NOW; if (PTR.tvHid) { PTR.tvHid = 0; plat_pointer_visible(1); } if (PTR.on) return; PTR.on = 1; PTR.hasHv = 0; }
+/* ---- the app's own arrow (Stremio Claude, "hotfix suegro"): on Samsung a mouse or a keyboard's trackpad moves the app's
+   pointer, but the TV draws no cursor over a native app, so the app draws its own: a white arrow with a dark rim at
+   the pointer's tip, gone 5 s after the hand stops and back with the next movement. Elsewhere the TV draws its own */
+__attribute__((weak)) int plat_draws_pointer(void) { return 0; }
+static double ptrSeenAt; /* the last movement, click or wheel of a real pointer */
+static int arrow_inside(const float (*v)[2], int n, float x, float y) { int c = 0;
+  for (int i = 0, j = n - 1; i < n; j = i++) if ((v[i][1] > y) != (v[j][1] > y) && x < (v[j][0] - v[i][0]) * (y - v[i][1]) / (v[j][1] - v[i][1]) + v[i][0]) c = !c; return c; }
+static float arrow_edge(const float (*v)[2], int n, float x, float y) { float best = 1e9f;
+  for (int i = 0, j = n - 1; i < n; j = i++) { float ax = v[j][0], ay = v[j][1], bx = v[i][0], by = v[i][1], dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+    float t = l > 0 ? ((x - ax) * dx + (y - ay) * dy) / l : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; float ex = ax + t * dx - x, ey = ay + t * dy - y, d = sqrtf(ex * ex + ey * ey); if (d < best) best = d; }
+  return best; }
+#define ARROW_W 30
+#define ARROW_H 46
+static GLuint arrow_tex(void) { static GLuint t; static int made; if (made) return t; made = 1;
+  /* the classic arrow, its tip at (2, 2) of the picture, 3 px a unit */
+  static const float U[7][2] = { { 0, 0 }, { 0, 13.5f }, { 3.2f, 10.6f }, { 5.6f, 15.6f }, { 7.6f, 14.7f }, { 5.3f, 9.8f }, { 9.5f, 9.8f } };
+  float v[7][2]; for (int i = 0; i < 7; i++) { v[i][0] = 2 + U[i][0] * 2.8f; v[i][1] = 2 + U[i][1] * 2.8f; }
+  unsigned char *px = calloc((size_t)ARROW_W * ARROW_H, 4); if (!px) return 0;
+  for (int y = 0; y < ARROW_H; y++) for (int x = 0; x < ARROW_W; x++) { float fill = 0, rim = 0;
+      for (int sy = 0; sy < 4; sy++) for (int sx = 0; sx < 4; sx++) { float fx = x + (sx + .5f) / 4, fy = y + (sy + .5f) / 4; int in = arrow_inside((const float (*)[2])v, 7, fx, fy); float d = arrow_edge((const float (*)[2])v, 7, fx, fy);
+        if (in && d > 1.6f) fill += 1; else if (in || d < 1.2f) rim += 1; }
+      fill /= 16; rim /= 16; float a = fill + rim; unsigned char *o = px + ((size_t)y * ARROW_W + x) * 4;
+      if (a > 0) { int g = (int)(255 * fill / a + .5f); o[0] = o[1] = o[2] = (unsigned char)g; o[3] = (unsigned char)(255 * (a > 1 ? 1 : a) + .5f); } }
+  t = gfx_tex_create(px, ARROW_W, ARROW_H, 4, 1); free(px); return t; }
+static int ptrFilm;
+void app_pointer_draw(void) {
+  if (!plat_draws_pointer() || !ptrSeenAt) return;
+  if (!PTR.on && !(player_open() && ptrFilm)) return; /* (put away: Back, an arrow key, the film playing) */
+  double still = NOW - ptrSeenAt; if (still > 5.4) return; float a = still > 5 ? (float)((5.4 - still) / 0.4) : 1;
+  GLuint t = arrow_tex(); if (!t) return;
+  gfx_image(t, PTR.x - 2 + 1.5f, PTR.y - 2 + 2.5f, ARROW_W, ARROW_H, 0, RGBA(0, 0, 0, (int)(90 * a)), 0, 0, 1, 1); /* (a soft shadow under it) */
+  gfx_image(t, PTR.x - 2, PTR.y - 2, ARROW_W, ARROW_H, 0, RGBA(255, 255, 255, (int)(255 * a)), 0, 0, 1, 1);
+}
 static void ptr_hide(void) { if (!PTR.on) return; PTR.on = 0; PTR.hasHv = 0; }
 /* put away: the app's pointer only. The TV's own cursor is never disabled here (issue #89): on many webOS SDLs (4.5,
    10.x) SDL_ShowCursor(SDL_DISABLE) also stops every motion and CURSOR_SHOW from reaching the app, so ptr_show() never
@@ -1054,10 +1087,10 @@ static void ptr_frame(void) { if (!player_open()) ptrFilm = 0; if (player_open()
   if (!d || !d->focus || (PTR.hasHv && hit_same(d, &PTR.hv))) return;
   if (PTR.movedAt && now - PTR.movedAt < PTR_SETTLE) { PTR.dirty = 1; return; } /* the page is still moving under the pointer */
   d->focus(d->a, d->b); ptr_keep(d); }
-void app_pointer_move(float x, float y) { if (x == PTR.x && y == PTR.y) return; PTR.x = x; PTR.y = y;
+void app_pointer_move(float x, float y) { if (x == PTR.x && y == PTR.y) return; ptrSeenAt = NOW; PTR.x = x; PTR.y = y;
   if (player_open()) { if (!ptrFilm) { ptr_hush(); return; } extern void player_ptr(int type, float x, float y); player_ptr(0, x, y); return; } /* (over the film: the controls follow it) */ if (ptr_tremor(NOW)) return; ptr_show(); idle_touch_by("pointer moved"); PTR.dirty = 1; }
 void app_pointer_button(int down, float x, float y) {
-  double now = NOW; PTR.x = x; PTR.y = y;
+  double now = NOW; ptrSeenAt = now; PTR.x = x; PTR.y = y;
   if (saver_on()) return; /* the screensaver covers the page: nothing under it is pressed */
   if (down) { ptr_show(); idle_touch();
     if (PTR.okKeyAt && now - PTR.okKeyAt < PTR_DEDUPE) { PTR.eatUp = 1; return; } /* the OK key of this same press came first */
@@ -1077,7 +1110,7 @@ void app_pointer_button(int down, float x, float y) {
   const Hit *d = hit_at(x, y); if (d && hit_same(d, &PTR.act)) PTR.act.act(PTR.act.a, PTR.act.b); /* released on it: its own action */
 }
 /* the wheel = the Up/Down arrows (Left/Right for a sideways wheel), one per notch; it leaves the pointer out */
-void app_pointer_wheel(float dx, float dy) { double now = NOW; if (saver_on()) return; if (!player_open()) ptr_show();
+void app_pointer_wheel(float dx, float dy) { double now = NOW; ptrSeenAt = now; if (saver_on()) return; if (!player_open()) ptr_show();
   if (player_open()) { if (!ptrFilm) { ptrFilm = 1; PTR.on = 0; ptr_show(); extern void player_ptr(int type, float x, float y); player_ptr(0, PTR.x, PTR.y); fprintf(stderr, "[ptr] out over the film\n"); } return; } /* (Stremio Claude: the wheel over a film brings the pointer out) */ if (now - PTR.wheelAt < PTR_WHEEL || (!dx && !dy)) return; PTR.wheelAt = now; idle_touch(); int k = dy > 0 ? K_UP : dy < 0 ? K_DOWN : dx > 0 ? K_RIGHT : K_LEFT; key_core(app_mirror_key(k), 1, 0); key_core(k, 0, 0); }
 void app_pointer_system(int show) { if (!show) return; if (player_open()) { if (!ptrFilm) ptr_hush(); return; } ptr_show(); PTR.dirty = 1; } /* (Stremio Origin #134: what it points at, at once) Stremio Claude: the TV says the remote moved: it comes back, after Back too; the TV's "hidden" is not followed */
 void app_key(int k, int down, int repeat) {

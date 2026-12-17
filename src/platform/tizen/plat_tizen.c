@@ -194,6 +194,8 @@ int plat_luna_send(const char *uri, const char *payload) {
 void plat_pointer_visible(int on) {
   (void)on;
 }
+/* (hotfix suegro) a mouse or a keyboard's trackpad on a Samsung TV: the TV draws no cursor over the app, the app draws its own arrow */
+int plat_draws_pointer(void) { return 1; }
 
 int plat_panel_lines(void) {
   return 1080;

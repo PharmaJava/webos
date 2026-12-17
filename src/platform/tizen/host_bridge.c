@@ -27,6 +27,7 @@
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <dlfcn.h>
+#include <stdint.h>
 #include <fcntl.h>
 #include <locale.h>
 #include <pthread.h>
@@ -37,6 +38,7 @@
 #include <unistd.h>
 
 #define SBH_API __attribute__((visibility("default")))
+static void mouse_watch(void); /* (hotfix suegro, below) */
 
 extern int main(int argc, char **argv);
 
@@ -221,6 +223,7 @@ SBH_API int sb_host_init(const char *art, const char *data, int w, int h) {
   if (rc) { snprintf(B.err, sizeof B.err, "the app's thread could not start (%d)", rc); sbh_trace("fail", B.err); return -1; }
   pthread_detach(th);
   sbh_trace("init", "the app's thread started");
+  mouse_watch(); /* (hotfix suegro) */
   return 0;
 }
 
@@ -311,6 +314,51 @@ SBH_API void sb_host_key(const char *name, int down) {
   SDL_Event e; memset(&e, 0, sizeof e);
   e.type = down ? SDL_KEYDOWN : SDL_KEYUP; e.key.state = down ? SDL_PRESSED : SDL_RELEASED; e.key.keysym.sym = k;
   SDL_PushEvent(&e);
+}
+
+/* ---- hotfix suegro: a mouse, or a keyboard with a trackpad, plugged into the TV. Every host (A to D) is a DALi
+   application, whose window gets the pointer through Ecore; the hosts passed on keys only, so the pointer never
+   reached the app. Ecore's own mouse events are watched here, beside the host's (passed on to it too, never taken),
+   and given to the app as SDL's: its pointer then works as LG's Magic Remote does (point, click, the wheel scrolls;
+   the right button is Back). Looked up by name (dlsym): a set without them simply has no pointer, as before */
+typedef uintptr_t EcWin;
+typedef struct { EcWin window, root_window, event_window; unsigned int timestamp, modifiers; int same_screen; int x, y; } EcMove;
+typedef struct { EcWin window, root_window, event_window; unsigned int timestamp, modifiers, buttons, double_click, triple_click; int same_screen; int x, y; } EcButton;
+typedef struct { EcWin window, root_window, event_window; unsigned int timestamp, modifiers; int same_screen; int direction, z; int x, y; } EcWheel;
+static int *evMove, *evDown, *evUp, *evWheel;
+static float ptr_sx(int x) { return (float)x * 1920.0f / (B.w > 0 ? B.w : 1920); }
+static float ptr_sy(int y) { return (float)y * 1080.0f / (B.h > 0 ? B.h : 1080); }
+static unsigned char on_mouse(void *data, int type, void *ev) {
+  (void)data; if (!ev || !B.begun || B.ended || type <= 0) return 1;
+  if (!((evMove && type == *evMove) || (evDown && type == *evDown) || (evUp && type == *evUp) || (evWheel && type == *evWheel))) return 1; /* (every other event: not ours) */
+  static int said; if (!said) { said = 1; sbh_trace("note", "a mouse or trackpad moved"); fprintf(stderr, "[pointer] a mouse or trackpad: its events reach the app\n"); }
+  SDL_Event e; memset(&e, 0, sizeof e);
+  if (evMove && type == *evMove) { const EcMove *m = ev; e.type = SDL_MOUSEMOTION; e.motion.x = (int)ptr_sx(m->x); e.motion.y = (int)ptr_sy(m->y); if (!e.motion.x && !e.motion.y) e.motion.x = 1; SDL_PushEvent(&e); }
+  else if ((evDown && type == *evDown) || (evUp && type == *evUp)) { const EcButton *b = ev; int down = evDown && type == *evDown;
+    if (b->buttons == 3) { sb_host_key("XF86Back", down); return 1; } /* the right button (a two-finger tap): Back */
+    if (b->buttons != 1) return 1;
+    e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP; e.button.button = SDL_BUTTON_LEFT; e.button.state = down ? SDL_PRESSED : SDL_RELEASED; e.button.clicks = 1;
+    e.button.x = (int)ptr_sx(b->x); e.button.y = (int)ptr_sy(b->y); SDL_PushEvent(&e); }
+  else if (evWheel && type == *evWheel) { const EcWheel *w = ev; if (!w->z) return 1;
+    e.type = SDL_MOUSEWHEEL; if (w->direction) e.wheel.x = w->z > 0 ? 1 : -1; else e.wheel.y = w->z > 0 ? -1 : 1; /* (Ecore: z > 0 is down; SDL: y > 0 is up) */
+    SDL_PushEvent(&e); }
+  return 1; /* ECORE_CALLBACK_PASS_ON: the host sees it too */
+}
+/* watched as a filter, which sees each event before any handler: the host's handlers may keep one to themselves */
+static unsigned char mouse_filter(void *data, void *loopData, int type, void *ev) { (void)loopData; on_mouse(data, type, ev); return 1; /* (kept: the host gets it too) */ }
+static void *(*ecFilterAdd)(void *(*)(void *), unsigned char (*)(void *, void *, int, void *), void (*)(void *, void *), const void *);
+static void mouse_watch_now(void *unused) {
+  (void)unused; void *f = ecFilterAdd(NULL, mouse_filter, NULL, NULL);
+  fprintf(stderr, "[pointer] watching the mouse: %s (event types %d %d %d %d)\n", f ? "yes" : "refused", evMove ? *evMove : -1, evDown ? *evDown : -1, evUp ? *evUp : -1, evWheel ? *evWheel : -1);
+}
+static void mouse_watch(void) {
+  void *in = dlopen("libecore_input.so.1", RTLD_NOW | RTLD_GLOBAL), *ec = dlopen("libecore.so.1", RTLD_NOW | RTLD_GLOBAL);
+  if (!in || !ec) { fprintf(stderr, "[pointer] no Ecore here: no mouse (%s)\n", dlerror()); return; }
+  evMove = dlsym(in, "ECORE_EVENT_MOUSE_MOVE"); evDown = dlsym(in, "ECORE_EVENT_MOUSE_BUTTON_DOWN"); evUp = dlsym(in, "ECORE_EVENT_MOUSE_BUTTON_UP"); evWheel = dlsym(in, "ECORE_EVENT_MOUSE_WHEEL");
+  *(void **)&ecFilterAdd = dlsym(ec, "ecore_event_filter_add");
+  void (*async)(void (*)(void *), void *) = NULL; *(void **)&async = dlsym(ec, "ecore_main_loop_thread_safe_call_async");
+  if (!ecFilterAdd || !async || !evMove || !evDown || !evUp) { fprintf(stderr, "[pointer] Ecore's mouse events not found: no mouse\n"); return; }
+  async(mouse_watch_now, NULL); /* (on the host's own loop, whichever thread calls init: the event types are set up by then) */
 }
 
 /* The TV's own keyboard, shown by the host: 1 while the app asks for typed text (Search's keyboard button turns the
