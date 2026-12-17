@@ -1,0 +1,199 @@
+From 41661b3356e954e0540fdc9b36408349ab541b3b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 21:27:16 +0000
+Subject: [PATCH] Samsung hotfix "suegro": a mouse or a keyboard's trackpad
+ works, with the app's own arrow
+
+The hosts passed on remote keys only, so a mouse plugged into the TV never reached the
+app. host_bridge.c watches Ecore's mouse events (an event filter, beside the host's
+handlers, nothing taken from them) and hands them on as SDL's: point, click, the wheel
+scrolls, the right button is Back. The TV draws no cursor over a native app, so the app
+draws its own arrow on Samsung (gone 5 s after the hand stops).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XExgfsch2nZcZZLC4JGTv2
+---
+ src/core/app.c                   | 41 ++++++++++++++++++++++++---
+ src/main.c                       |  2 +-
+ src/platform/tizen/host_bridge.c | 48 ++++++++++++++++++++++++++++++++
+ src/platform/tizen/plat_tizen.c  |  2 ++
+ 4 files changed, 88 insertions(+), 5 deletions(-)
+
+diff --git a/src/core/app.c b/src/core/app.c
+index 6d064d7..a4e75d4 100644
+--- a/src/core/app.c
++++ b/src/core/app.c
+@@ -1012,8 +1012,41 @@ static int crumbClick; /* (the next OK is the pointer's click: the breadcrumb sa
+ static struct { int on; float x, y; Hit hv; int hasHv; float hx, hy; double movedAt; int down, downAct; Hit act; double okKeyAt, clickAt, wheelAt; int eatUp, eatOk, arrowHid; double arrowAt; int anchor; float ax, ay; double tremAt; int dirty; double activeAt; int tvHid, okPtr; } PTR;
+ __attribute__((weak)) int plat_pointer_can_hide(void) { return 1; }
+ __attribute__((weak)) int plat_has_color_keys(void) { return 1; } /* the remote has red and green keys: the top bar's rim marks (Android TV asks its input devices) */
+-static int ptrFilm; /* (Stremio Claude) the pointer out over the film: the wheel brought it, Back puts it away */
++/* ptrFilm (above): (Stremio Claude) the pointer out over the film: the wheel brought it, Back puts it away */
+ static void ptr_show(void) { PTR.arrowHid = 0; PTR.activeAt = NOW; if (PTR.tvHid) { PTR.tvHid = 0; plat_pointer_visible(1); } if (PTR.on) return; PTR.on = 1; PTR.hasHv = 0; }
++/* ---- the app's own arrow (Stremio Claude, "hotfix suegro"): on Samsung a mouse or a keyboard's trackpad moves the app's
++   pointer, but the TV draws no cursor over a native app, so the app draws its own: a white arrow with a dark rim at
++   the pointer's tip, gone 5 s after the hand stops and back with the next movement. Elsewhere the TV draws its own */
++__attribute__((weak)) int plat_draws_pointer(void) { return 0; }
++static double ptrSeenAt; /* the last movement, click or wheel of a real pointer */
++static int arrow_inside(const float (*v)[2], int n, float x, float y) { int c = 0;
++  for (int i = 0, j = n - 1; i < n; j = i++) if ((v[i][1] > y) != (v[j][1] > y) && x < (v[j][0] - v[i][0]) * (y - v[i][1]) / (v[j][1] - v[i][1]) + v[i][0]) c = !c; return c; }
++static float arrow_edge(const float (*v)[2], int n, float x, float y) { float best = 1e9f;
++  for (int i = 0, j = n - 1; i < n; j = i++) { float ax = v[j][0], ay = v[j][1], bx = v[i][0], by = v[i][1], dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
++    float t = l > 0 ? ((x - ax) * dx + (y - ay) * dy) / l : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; float ex = ax + t * dx - x, ey = ay + t * dy - y, d = sqrtf(ex * ex + ey * ey); if (d < best) best = d; }
++  return best; }
++#define ARROW_W 30
++#define ARROW_H 46
++static GLuint arrow_tex(void) { static GLuint t; static int made; if (made) return t; made = 1;
++  /* the classic arrow, its tip at (2, 2) of the picture, 3 px a unit */
++  static const float U[7][2] = { { 0, 0 }, { 0, 13.5f }, { 3.2f, 10.6f }, { 5.6f, 15.6f }, { 7.6f, 14.7f }, { 5.3f, 9.8f }, { 9.5f, 9.8f } };
++  float v[7][2]; for (int i = 0; i < 7; i++) { v[i][0] = 2 + U[i][0] * 2.8f; v[i][1] = 2 + U[i][1] * 2.8f; }
++  unsigned char *px = calloc((size_t)ARROW_W * ARROW_H, 4); if (!px) return 0;
++  for (int y = 0; y < ARROW_H; y++) for (int x = 0; x < ARROW_W; x++) { float fill = 0, rim = 0;
++      for (int sy = 0; sy < 4; sy++) for (int sx = 0; sx < 4; sx++) { float fx = x + (sx + .5f) / 4, fy = y + (sy + .5f) / 4; int in = arrow_inside((const float (*)[2])v, 7, fx, fy); float d = arrow_edge((const float (*)[2])v, 7, fx, fy);
++        if (in && d > 1.6f) fill += 1; else if (in || d < 1.2f) rim += 1; }
++      fill /= 16; rim /= 16; float a = fill + rim; unsigned char *o = px + ((size_t)y * ARROW_W + x) * 4;
++      if (a > 0) { int g = (int)(255 * fill / a + .5f); o[0] = o[1] = o[2] = (unsigned char)g; o[3] = (unsigned char)(255 * (a > 1 ? 1 : a) + .5f); } }
++  t = gfx_tex_create(px, ARROW_W, ARROW_H, 4, 1); free(px); return t; }
++static int ptrFilm;
++void app_pointer_draw(void) {
++  if (!plat_draws_pointer() || !ptrSeenAt) return;
++  if (!PTR.on && !(player_open() && ptrFilm)) return; /* (put away: Back, an arrow key, the film playing) */
++  double still = NOW - ptrSeenAt; if (still > 5.4) return; float a = still > 5 ? (float)((5.4 - still) / 0.4) : 1;
++  GLuint t = arrow_tex(); if (!t) return;
++  gfx_image(t, PTR.x - 2 + 1.5f, PTR.y - 2 + 2.5f, ARROW_W, ARROW_H, 0, RGBA(0, 0, 0, (int)(90 * a)), 0, 0, 1, 1); /* (a soft shadow under it) */
++  gfx_image(t, PTR.x - 2, PTR.y - 2, ARROW_W, ARROW_H, 0, RGBA(255, 255, 255, (int)(255 * a)), 0, 0, 1, 1);
++}
+ static void ptr_hide(void) { if (!PTR.on) return; PTR.on = 0; PTR.hasHv = 0; }
+ /* put away: the app's pointer only. The TV's own cursor is never disabled here (issue #89): on many webOS SDLs (4.5,
+    10.x) SDL_ShowCursor(SDL_DISABLE) also stops every motion and CURSOR_SHOW from reaching the app, so ptr_show() never
+@@ -1054,10 +1087,10 @@ static void ptr_frame(void) { if (!player_open()) ptrFilm = 0; if (player_open()
+   if (!d || !d->focus || (PTR.hasHv && hit_same(d, &PTR.hv))) return;
+   if (PTR.movedAt && now - PTR.movedAt < PTR_SETTLE) { PTR.dirty = 1; return; } /* the page is still moving under the pointer */
+   d->focus(d->a, d->b); ptr_keep(d); }
+-void app_pointer_move(float x, float y) { if (x == PTR.x && y == PTR.y) return; PTR.x = x; PTR.y = y;
++void app_pointer_move(float x, float y) { if (x == PTR.x && y == PTR.y) return; ptrSeenAt = NOW; PTR.x = x; PTR.y = y;
+   if (player_open()) { if (!ptrFilm) { ptr_hush(); return; } extern void player_ptr(int type, float x, float y); player_ptr(0, x, y); return; } /* (over the film: the controls follow it) */ if (ptr_tremor(NOW)) return; ptr_show(); idle_touch_by("pointer moved"); PTR.dirty = 1; }
+ void app_pointer_button(int down, float x, float y) {
+-  double now = NOW; PTR.x = x; PTR.y = y;
++  double now = NOW; ptrSeenAt = now; PTR.x = x; PTR.y = y;
+   if (saver_on()) return; /* the screensaver covers the page: nothing under it is pressed */
+   if (down) { ptr_show(); idle_touch();
+     if (PTR.okKeyAt && now - PTR.okKeyAt < PTR_DEDUPE) { PTR.eatUp = 1; return; } /* the OK key of this same press came first */
+@@ -1077,7 +1110,7 @@ void app_pointer_button(int down, float x, float y) {
+   const Hit *d = hit_at(x, y); if (d && hit_same(d, &PTR.act)) PTR.act.act(PTR.act.a, PTR.act.b); /* released on it: its own action */
+ }
+ /* the wheel = the Up/Down arrows (Left/Right for a sideways wheel), one per notch; it leaves the pointer out */
+-void app_pointer_wheel(float dx, float dy) { double now = NOW; if (saver_on()) return; if (!player_open()) ptr_show();
++void app_pointer_wheel(float dx, float dy) { double now = NOW; ptrSeenAt = now; if (saver_on()) return; if (!player_open()) ptr_show();
+   if (player_open()) { if (!ptrFilm) { ptrFilm = 1; PTR.on = 0; ptr_show(); extern void player_ptr(int type, float x, float y); player_ptr(0, PTR.x, PTR.y); fprintf(stderr, "[ptr] out over the film\n"); } return; } /* (Stremio Claude: the wheel over a film brings the pointer out) */ if (now - PTR.wheelAt < PTR_WHEEL || (!dx && !dy)) return; PTR.wheelAt = now; idle_touch(); int k = dy > 0 ? K_UP : dy < 0 ? K_DOWN : dx > 0 ? K_RIGHT : K_LEFT; key_core(app_mirror_key(k), 1, 0); key_core(k, 0, 0); }
+ void app_pointer_system(int show) { if (!show) return; if (player_open()) { if (!ptrFilm) ptr_hush(); return; } ptr_show(); PTR.dirty = 1; } /* (Stremio Origin #134: what it points at, at once) Stremio Claude: the TV says the remote moved: it comes back, after Back too; the TV's "hidden" is not followed */
+ void app_key(int k, int down, int repeat) {
+diff --git a/src/main.c b/src/main.c
+index 5da3c94..9d74869 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -448,7 +448,7 @@ int main(int argc, char **argv) {
+         for (int i = 0; i < benchCalls; i++) { gfx_rrect(40 + (i % 40) * 46, 600 + (i / 40) * 46, 40, 40, 8, RGB(160, 80, 60)); gfx_flush(); } /* many calls */
+         { extern void bench_uniform(int, int, int); static int nu = -1; if (nu < 0) nu = getenv("SB_BENCHUNI") ? atoi(getenv("SB_BENCHUNI")) : 0; if (nu) { int dw, dh; SDL_GL_GetDrawableSize(win, &dw, &dh); bench_uniform(nu, dw, dh); } }
+         if (getenv("SB_BENCHBIG")) for (int i = 0; i < atoi(getenv("SB_BENCHBIG")); i++) { gfx_rect(0, 0, SB_W, SB_H, RGBA(20, 20, 40, 120)); gfx_flush(); } } /* full-screen layers */
+-      else { app_draw(); splash_draw(); app_clock_top(); castlink_draw(); nerds_draw(); if (getenv("SB_FONTCARD")) { extern void player_dev_fontcard(int k); player_dev_fontcard(atoi(getenv("SB_FONTCARD"))); } } }
++      else { app_draw(); splash_draw(); app_clock_top(); castlink_draw(); nerds_draw(); { extern void app_pointer_draw(void); app_pointer_draw(); } /* (the app's own arrow, last: over everything; Samsung only) */ if (getenv("SB_FONTCARD")) { extern void player_dev_fontcard(int k); player_dev_fontcard(atoi(getenv("SB_FONTCARD"))); } } }
+     Uint32 tB = SDL_GetTicks(); static double accTick, accDraw, accEnd, accPump; accTick += tA - tCpu0; accDraw += tB - tA;
+     if (getenv("SB_STATS")) { char fs[96]; snprintf(fs, sizeof fs, "%d fps  %d calls  %d quads  %d MB", fps, gfx_draw_calls(), gfx_quads(), img_used_mb()); text_draw(fs, 1870, 1030, 22, 500, WHITE_A(120), 0, 0, ALIGN_RIGHT); }
+     gfx_end();
+diff --git a/src/platform/tizen/host_bridge.c b/src/platform/tizen/host_bridge.c
+index 88642dd..41d3353 100644
+--- a/src/platform/tizen/host_bridge.c
++++ b/src/platform/tizen/host_bridge.c
+@@ -27,6 +27,7 @@
+ #include <EGL/egl.h>
+ #include <GLES2/gl2.h>
+ #include <dlfcn.h>
++#include <stdint.h>
+ #include <fcntl.h>
+ #include <locale.h>
+ #include <pthread.h>
+@@ -37,6 +38,7 @@
+ #include <unistd.h>
+ 
+ #define SBH_API __attribute__((visibility("default")))
++static void mouse_watch(void); /* (hotfix suegro, below) */
+ 
+ extern int main(int argc, char **argv);
+ 
+@@ -221,6 +223,7 @@ SBH_API int sb_host_init(const char *art, const char *data, int w, int h) {
+   if (rc) { snprintf(B.err, sizeof B.err, "the app's thread could not start (%d)", rc); sbh_trace("fail", B.err); return -1; }
+   pthread_detach(th);
+   sbh_trace("init", "the app's thread started");
++  mouse_watch(); /* (hotfix suegro) */
+   return 0;
+ }
+ 
+@@ -313,6 +316,51 @@ SBH_API void sb_host_key(const char *name, int down) {
+   SDL_PushEvent(&e);
+ }
+ 
++/* ---- hotfix suegro: a mouse, or a keyboard with a trackpad, plugged into the TV. Every host (A to D) is a DALi
++   application, whose window gets the pointer through Ecore; the hosts passed on keys only, so the pointer never
++   reached the app. Ecore's own mouse events are watched here, beside the host's (passed on to it too, never taken),
++   and given to the app as SDL's: its pointer then works as LG's Magic Remote does (point, click, the wheel scrolls;
++   the right button is Back). Looked up by name (dlsym): a set without them simply has no pointer, as before */
++typedef uintptr_t EcWin;
++typedef struct { EcWin window, root_window, event_window; unsigned int timestamp, modifiers; int same_screen; int x, y; } EcMove;
++typedef struct { EcWin window, root_window, event_window; unsigned int timestamp, modifiers, buttons, double_click, triple_click; int same_screen; int x, y; } EcButton;
++typedef struct { EcWin window, root_window, event_window; unsigned int timestamp, modifiers; int same_screen; int direction, z; int x, y; } EcWheel;
++static int *evMove, *evDown, *evUp, *evWheel;
++static float ptr_sx(int x) { return (float)x * 1920.0f / (B.w > 0 ? B.w : 1920); }
++static float ptr_sy(int y) { return (float)y * 1080.0f / (B.h > 0 ? B.h : 1080); }
++static unsigned char on_mouse(void *data, int type, void *ev) {
++  (void)data; if (!ev || !B.begun || B.ended || type <= 0) return 1;
++  if (!((evMove && type == *evMove) || (evDown && type == *evDown) || (evUp && type == *evUp) || (evWheel && type == *evWheel))) return 1; /* (every other event: not ours) */
++  static int said; if (!said) { said = 1; sbh_trace("note", "a mouse or trackpad moved"); fprintf(stderr, "[pointer] a mouse or trackpad: its events reach the app\n"); }
++  SDL_Event e; memset(&e, 0, sizeof e);
++  if (evMove && type == *evMove) { const EcMove *m = ev; e.type = SDL_MOUSEMOTION; e.motion.x = (int)ptr_sx(m->x); e.motion.y = (int)ptr_sy(m->y); if (!e.motion.x && !e.motion.y) e.motion.x = 1; SDL_PushEvent(&e); }
++  else if ((evDown && type == *evDown) || (evUp && type == *evUp)) { const EcButton *b = ev; int down = evDown && type == *evDown;
++    if (b->buttons == 3) { sb_host_key("XF86Back", down); return 1; } /* the right button (a two-finger tap): Back */
++    if (b->buttons != 1) return 1;
++    e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP; e.button.button = SDL_BUTTON_LEFT; e.button.state = down ? SDL_PRESSED : SDL_RELEASED; e.button.clicks = 1;
++    e.button.x = (int)ptr_sx(b->x); e.button.y = (int)ptr_sy(b->y); SDL_PushEvent(&e); }
++  else if (evWheel && type == *evWheel) { const EcWheel *w = ev; if (!w->z) return 1;
++    e.type = SDL_MOUSEWHEEL; if (w->direction) e.wheel.x = w->z > 0 ? 1 : -1; else e.wheel.y = w->z > 0 ? -1 : 1; /* (Ecore: z > 0 is down; SDL: y > 0 is up) */
++    SDL_PushEvent(&e); }
++  return 1; /* ECORE_CALLBACK_PASS_ON: the host sees it too */
++}
++/* watched as a filter, which sees each event before any handler: the host's handlers may keep one to themselves */
++static unsigned char mouse_filter(void *data, void *loopData, int type, void *ev) { (void)loopData; on_mouse(data, type, ev); return 1; /* (kept: the host gets it too) */ }
++static void *(*ecFilterAdd)(void *(*)(void *), unsigned char (*)(void *, void *, int, void *), void (*)(void *, void *), const void *);
++static void mouse_watch_now(void *unused) {
++  (void)unused; void *f = ecFilterAdd(NULL, mouse_filter, NULL, NULL);
++  fprintf(stderr, "[pointer] watching the mouse: %s (event types %d %d %d %d)\n", f ? "yes" : "refused", evMove ? *evMove : -1, evDown ? *evDown : -1, evUp ? *evUp : -1, evWheel ? *evWheel : -1);
++}
++static void mouse_watch(void) {
++  void *in = dlopen("libecore_input.so.1", RTLD_NOW | RTLD_GLOBAL), *ec = dlopen("libecore.so.1", RTLD_NOW | RTLD_GLOBAL);
++  if (!in || !ec) { fprintf(stderr, "[pointer] no Ecore here: no mouse (%s)\n", dlerror()); return; }
++  evMove = dlsym(in, "ECORE_EVENT_MOUSE_MOVE"); evDown = dlsym(in, "ECORE_EVENT_MOUSE_BUTTON_DOWN"); evUp = dlsym(in, "ECORE_EVENT_MOUSE_BUTTON_UP"); evWheel = dlsym(in, "ECORE_EVENT_MOUSE_WHEEL");
++  *(void **)&ecFilterAdd = dlsym(ec, "ecore_event_filter_add");
++  void (*async)(void (*)(void *), void *) = NULL; *(void **)&async = dlsym(ec, "ecore_main_loop_thread_safe_call_async");
++  if (!ecFilterAdd || !async || !evMove || !evDown || !evUp) { fprintf(stderr, "[pointer] Ecore's mouse events not found: no mouse\n"); return; }
++  async(mouse_watch_now, NULL); /* (on the host's own loop, whichever thread calls init: the event types are set up by then) */
++}
++
+ /* The TV's own keyboard, shown by the host: 1 while the app asks for typed text (Search's keyboard button turns the
+    app's text input on; the app's start turns it off, so this follows what is asked and nothing else) */
+ SBH_API int sb_host_text_wanted(void) { return B.begun && !B.ended && B.presents > 0 && SDL_IsTextInputActive() ? 1 : 0; }
+diff --git a/src/platform/tizen/plat_tizen.c b/src/platform/tizen/plat_tizen.c
+index 6b3f410..9c7c9c3 100644
+--- a/src/platform/tizen/plat_tizen.c
++++ b/src/platform/tizen/plat_tizen.c
+@@ -194,6 +194,8 @@ int plat_luna_send(const char *uri, const char *payload) {
+ void plat_pointer_visible(int on) {
+   (void)on;
+ }
++/* (hotfix suegro) a mouse or a keyboard's trackpad on a Samsung TV: the TV draws no cursor over the app, the app draws its own arrow */
++int plat_draws_pointer(void) { return 1; }
+ 
+ int plat_panel_lines(void) {
+   return 1080;
+-- 
+2.43.0
+
