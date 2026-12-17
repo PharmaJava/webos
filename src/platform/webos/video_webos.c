@@ -46,7 +46,7 @@ typedef struct { void *pad0; int error_code; char *message; const char *file; in
 typedef bool (*LSFilterFunc)(LSHandle *sh, LSMessage *reply, void *ctx);
 static bool (*lsRegister)(const char *, LSHandle **, void *); static bool (*lsAttach)(LSHandle *, void *, void *);
 static bool (*lsCall)(LSHandle *, const char *, const char *, LSFilterFunc, void *, unsigned long *, void *);
-static bool (*lsErrInit)(void *); static void (*lsErrFree)(void *); static const char *(*lsPayload)(LSMessage *);
+static bool (*lsErrInit)(void *); static void (*lsErrFree)(void *); static bool (*lsCallCancel)(LSHandle *, unsigned long, void *); static const char *(*lsPayload)(LSMessage *);
 static void *(*gLoopNew)(void *, int); static void (*gLoopRun)(void *);
 static long (*acbCreate)(void); static bool (*acbInit)(long, int, const char *, void *); static bool (*acbSink)(long, int); static bool (*acbMedia)(long, const char *);
 static int (*acbState)(long, int, int, long *); static int (*acbWindow)(long, long, long, long, long, int, long *);
@@ -149,8 +149,16 @@ static int screensaverHeld(void) { return S.mediaId[0] && !S.ended && !S.error; 
 /* ---- the video plane on webOS 3/4 ---- */
 /* the plain window: once the frame's size is known it goes as a custom window with the whole frame as its source (the
    form a letterboxed film is measured to show in on these sets), before that as a plain one */
+/* (#92) a film fitted in the middle of the screen (bars above and below, or at the sides) is still the film full screen for
+   the TV: told so, its OLED screen saver stays away as over a 16:9 film (a trailer in a corner is not; the place itself unchanged) */
+static int is_fitted_full(int x, int y, int w, int h) {
+  if (x == 0 && y == 0 && w == 1920 && h == 1080) return 1;
+  if (x == 0 && w == 1920 && y > 0 && h > 0 && abs((1080 - h) - 2 * y) <= 2) return 1;
+  if (y == 0 && h == 1080 && x > 0 && w > 0 && abs((1920 - w) - 2 * x) <= 2) return 1;
+  return 0;
+}
 static int acb_window(const PlaneReq *q, long *task, const char **how) {
-  SDL_Rect d = to_plane(q->wx, q->wy, q->ww, q->wh); int full = q->wx == 0 && q->wy == 0 && q->ww == 1920 && q->wh == 1080;
+  SDL_Rect d = to_plane(q->wx, q->wy, q->ww, q->wh); int full = is_fitted_full(q->wx, q->wy, q->ww, q->wh);
   pthread_mutex_lock(&mu); int fw = S.w, fh = S.h; pthread_mutex_unlock(&mu);
   plane_rule();
   if (plane_new && fw > 0 && fh > 0 && acbCustomWindow && !noCrop) { *how = "whole frame"; int r = acbCustomWindow(acb, 0, 0, fw, fh, d.x, d.y, d.w, d.h, full, task); if (r) return r;
@@ -339,14 +347,31 @@ static int failed(const char *p) { const char *v = p ? strstr(p, "\"returnValue\
 /* 1: the media handle may not reach the power service (a developer-mode role lets com.webos.media.client.*
    names talk to com.webos.media only): video_pump asks again on a luna handle of the app's own name */
 static volatile int ssRefused;
+/* Stremio Claude: the request is asked again now and then. The TV drops its subscriptions by itself (back from standby
+   with Quick Start+, its power service restarted): asked once at the first film, the screen saver came over a film
+   hours later. Asked again at a film's start (5 minutes apart at most), back in front, and when the TV ends it */
+static bool on_screensaver(LSHandle *h, LSMessage *m, void *u);
+static unsigned long ssTok; static volatile int ssRenew; static double ssAskedAt; static unsigned long ssAppTok;
+static void ss_register_media(void) {
+  if (!bus) return;
+  if (ssTok && lsCallCancel) { char err[256]; memset(err, 0, sizeof err); if (lsErrInit) lsErrInit(err); lsCallCancel(bus, ssTok, err); if (lsErrFree) lsErrFree(err); }
+  ssTok = 0; char b[160]; snprintf(b, sizeof b, "{\"subscribe\":true,\"clientName\":\"%s\"}", SB_APP_ID);
+  char err[256]; memset(err, 0, sizeof err); if (lsErrInit) lsErrInit(err); unsigned long tok = 0;
+  if (!lsCall(bus, SS_REGISTER, b, on_screensaver, NULL, &tok, err)) { fprintf(stderr, "[video] screen saver request: not asked (%s)\n", ((LSErrorX *)err)->message ? ((LSErrorX *)err)->message : "?"); ssRefused = 1; }
+  else ssTok = tok;
+  if (lsErrFree) lsErrFree(err);
+}
+static int ss_ended(const char *p) { const char *v = p ? strstr(p, "\"subscribed\"") : NULL; if (!v) return 0; v += 12; while (*v == ' ' || *v == ':') v++; return !strncmp(v, "false", 5); }
 static bool on_screensaver(LSHandle *h, LSMessage *m, void *u) {
   (void)h; (void)u; const char *p = lsPayload(m);
   if (failed(p)) { if (!ssRefused) { log_payload("screen saver request refused on the media handle:", p); ssRefused = 1; } return true; }
+  if (ss_ended(p)) { log_payload("screen saver subscription ended by the TV:", p); ssRenew = 1; return true; }
   char b[256]; if (ss_answer(p, b, sizeof b)) call_uri(SS_RESPONSE, b, NULL, NULL);
   return true;
 }
 static void on_screensaver_app(const char *p, void *ud) { /* main thread, from plat_luna_pump */
   (void)ud; if (failed(p)) { log_payload("screen saver request refused:", p); return; }
+  if (ss_ended(p)) { log_payload("screen saver subscription ended by the TV:", p); ssRenew = 1; return; }
   static int heard; if (!heard) { heard = 1; log_payload("screen saver subscription answered:", p); } /* (once: an answered subscription that then stays silent reads apart from one never answered) */
   char b[256]; if (ss_answer(p, b, sizeof b)) plat_luna_send_app(SS_RESPONSE, b); /* from the handle the request came to */
 }
@@ -359,7 +384,7 @@ int video_init(const char *ignored) {
   void *G = dlopen("libglib-2.0.so.0", RTLD_NOW);
   if (!L || !G) { fprintf(stderr, "[video] luna/glib not found\n"); return 0; }
   SYM(L, lsRegister, "LSRegister"); SYM(L, lsAttach, "LSGmainAttach"); SYM(L, lsCall, "LSCall"); SYM(L, lsPayload, "LSMessageGetPayload");
-  *(void **)(&lsErrInit) = dlsym(L, "LSErrorInit"); *(void **)(&lsErrFree) = dlsym(L, "LSErrorFree");
+  *(void **)(&lsErrInit) = dlsym(L, "LSErrorInit"); *(void **)(&lsErrFree) = dlsym(L, "LSErrorFree"); *(void **)(&lsCallCancel) = dlsym(L, "LSCallCancel");
   SYM(G, gLoopNew, "g_main_loop_new"); SYM(G, gLoopRun, "g_main_loop_run");
   void *A = dlopen("libAcbAPI.so.1", RTLD_NOW); acbOs = A != NULL;
   if (A) {
@@ -391,7 +416,7 @@ int video_init(const char *ignored) {
   if (lsErrFree) lsErrFree(err);
   pthread_t th; if (pthread_create(&th, NULL, loop_thread, NULL)) return 0; pthread_detach(th);
   ready = 1;
-  { char b[160]; snprintf(b, sizeof b, "{\"subscribe\":true,\"clientName\":\"%s\"}", SB_APP_ID); if (!call_uri(SS_REGISTER, b, on_screensaver, NULL)) ssRefused = 1; }
+  ss_register_media(); ssAskedAt = SDL_GetTicks() / 1000.0;
   fprintf(stderr, "[video] ready as %s (%s)\n", name, acb ? "ACB plane" : "exported window");
   return 1;
 }
@@ -414,6 +439,7 @@ static int hls_address(const char *u) {
 }
 static void start_load(void) {
   if (!ready && !video_init(NULL)) { pthread_mutex_lock(&mu); S.st = VID_ERROR; S.error = 1; snprintf(S.err, sizeof S.err, "no media service"); pthread_mutex_unlock(&mu); return; }
+  { double t = SDL_GetTicks() / 1000.0; if (t - ssAskedAt > 300) ssRenew = 1; } /* (a film's start: the screen saver asked about again if the last ask is old) */
   stop_session(); txtPending = -2; pthread_mutex_lock(&mu); S.st = VID_LOADING; S.curTxt = -1; if (timed.on) { S.pos = timed.off; S.dur = timed.dur; } pthread_mutex_unlock(&mu); unsigned mine = session;
   pthread_mutex_lock(&planeMu); cropSX = -1; noCrop = 0; pthread_mutex_unlock(&planeMu);
   char payload[8192 + 512]; const char *win = expWin[0] ? expWin : "window_id_dummy";
@@ -545,8 +571,15 @@ int video_set_crop(int sx, int sy, int sw, int sh, float dx, float dy, float dw,
 }
 void video_plane_again(void) { pthread_mutex_lock(&mu); int have = S.mediaId[0] != 0; pthread_mutex_unlock(&mu); if (have) apply_plane(); } /* the window or crop asked again as it is (a TV can drop one sent too soon after playing starts) */
 void video_ss_tick(void) { /* main thread, every frame from the start: the TV's screen saver asked about from the first menu, not from the first film */
-  if (ssRefused == 1) { ssRefused = 2; char b[160]; snprintf(b, sizeof b, "{\"subscribe\":true,\"clientName\":\"%s\"}", SB_APP_ID);
-    fprintf(stderr, "[video] screen saver requests through the app's luna handle: %s\n", plat_luna_subscribe_app(SS_REGISTER, b, on_screensaver_app, NULL) ? "asked" : "not possible"); } }
+  static int wasBehind; int behind = app_behind(); if (wasBehind && !behind && ready) ssRenew = 1; wasBehind = behind; /* (back in front: after standby too) */
+  if (ssRefused == 1) { ssRefused = 2; ssRenew = 0; ssAskedAt = SDL_GetTicks() / 1000.0; char b[160]; snprintf(b, sizeof b, "{\"subscribe\":true,\"clientName\":\"%s\"}", SB_APP_ID);
+    ssAppTok = plat_luna_subscribe_app(SS_REGISTER, b, on_screensaver_app, NULL);
+    fprintf(stderr, "[video] screen saver requests through the app's luna handle: %s\n", ssAppTok ? "asked" : "not possible"); return; }
+  if (!ssRenew || !ready) return;
+  ssRenew = 0; ssAskedAt = SDL_GetTicks() / 1000.0;
+  if (ssRefused == 2) { if (ssAppTok) plat_luna_cancel(ssAppTok); char b[160]; snprintf(b, sizeof b, "{\"subscribe\":true,\"clientName\":\"%s\"}", SB_APP_ID);
+    ssAppTok = plat_luna_subscribe_app(SS_REGISTER, b, on_screensaver_app, NULL); fprintf(stderr, "[video] screen saver request asked again (app handle): %s\n", ssAppTok ? "asked" : "not possible"); }
+  else { ss_register_media(); fprintf(stderr, "[video] screen saver request asked again\n"); } }
 void video_pump(void) {
   if (rateDue && (Sint32)(SDL_GetTicks() - rateDue) >= 0) send_rate();
   else if (rateWant && !rateDue) send_rate();

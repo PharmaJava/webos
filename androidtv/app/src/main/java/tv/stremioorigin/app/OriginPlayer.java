@@ -113,6 +113,14 @@ public final class OriginPlayer {
         }});
     }
 
+    /* the screen kept on while a film plays or is on its way (buffering, a seek): playing alone let Android's screen
+       saver in when a stream stalled a while. Paused: the app's own screen saver, then the system's, as before */
+    private static void keepOn() {
+        if (activity == null || player == null) return;
+        int st = player.getPlaybackState();
+        activity.keepScreenOn(player.getPlayWhenReady() && (st == Player.STATE_READY || st == Player.STATE_BUFFERING));
+    }
+
     public static void play() { post(new Runnable() { public void run() { if (player != null) { player.setPlayWhenReady(true); publish(); } } }); }
 
     /* the playback speed (Stremio Origin 1.2): kept over the next loads, as the app asks again after each */
@@ -209,10 +217,12 @@ public final class OriginPlayer {
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == Player.STATE_READY) settling = false;
+                keepOn();
                 publish();
             }
+            @Override public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) { keepOn(); }
             @Override public void onIsPlayingChanged(boolean playing) {
-                if (activity != null) activity.keepScreenOn(playing);
+                keepOn();
                 publish();
             }
             @Override public void onRenderedFirstFrame() { live = true; publish(); }

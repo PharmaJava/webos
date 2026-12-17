@@ -35,7 +35,7 @@ jobs:
           mkdir -p $RUNNER_TEMP/sdk && curl -fsSL "$a" | tar -xz -C $RUNNER_TEMP/sdk
           echo "SDK=$(dirname $(find $RUNNER_TEMP/sdk -type d -name sysroot -path '*arm-webos-linux-gnueabi/sysroot' | head -1))/sysroot" >> $GITHUB_ENV
           npm install -g -s @webos-tools/cli >/dev/null
-      - name: The native libraries of 1.6.7 (the torrent engine, WARP, DTS: unchanged)
+      - name: "The native libraries of 1.6.7 (the torrent engine, WARP, DTS: unchanged)"
         run: |
           gh release download v1.6.7 -p '*.ipk' -D $RUNNER_TEMP/old
           mkdir -p $RUNNER_TEMP/x build/webos && cd $RUNNER_TEMP/x && ar x $RUNNER_TEMP/old/*.ipk && tar -xzf data.tar.gz
