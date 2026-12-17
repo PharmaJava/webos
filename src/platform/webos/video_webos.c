@@ -232,7 +232,11 @@ static void apply_plane_now(const PlaneReq *q) { /* the window or the crop, now 
   if (expWin[0]) {
     SDL_Rect org = { 0, 0, S.w > 0 ? S.w : 1920, S.h > 0 ? S.h : 1080 };
     if (q->csx >= 0 && sdlExpCrop) { SDL_Rect src = { q->csx, q->csy, q->csw, q->csh }, dst = to_surface(q->cdx, q->cdy, q->cdw, q->cdh); if (sdlExpCrop(expWin, &org, &src, &dst)) return; plane_no_crop(); }
-    SDL_Rect dst = to_surface(q->wx, q->wy, q->ww, q->wh); if (sdlExpSet) sdlExpSet(expWin, &org, &dst); /* the whole frame as the source, never NULL (some TVs drop the Wayland connection) */
+    /* (#92, Stremio Origin PR #164) a film fitted with bars (2.39:1, 4:3): the whole screen given to the TV, which keeps its
+       shape with the bars itself. Given only the film's own rectangle the TV took it for a video in a corner and its OLED
+       screen saver came over the film whatever the app answered; a 16:9 film (the whole screen already) never had it */
+    SDL_Rect dst = is_fitted_full(q->wx, q->wy, q->ww, q->wh) ? to_surface(0, 0, 1920, 1080) : to_surface(q->wx, q->wy, q->ww, q->wh);
+    if (sdlExpSet) sdlExpSet(expWin, &org, &dst); /* the whole frame as the source, never NULL (some TVs drop the Wayland connection) */
     return;
   }
   if (!acb || !S.mediaId[0]) return;
