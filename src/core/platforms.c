@@ -5,6 +5,7 @@
 #include "core/platforms.h"
 #include "core/kids.h"
 #include "core/tmdb.h"
+#include "core/jwrank.h"
 #include "core/i18n.h"
 #include "core/app.h"
 #include "platform/plat.h"
@@ -17,19 +18,23 @@ static PlatformParams cur;
 
 /* ---- each platform's look (Stremio Claude): its page in its own colours, as its app shows them: the page, the light
    behind the title, the accent the focus takes, and its cards' shape (16:9 where the app shows wide art) ---- */
-static const PlatTheme THEMES[] = {
-  { 8,    0x141414, 0x000000, 0xE50914, 1, "Netflix" },          /* black, Netflix red */
-  { 337,  0x1A1D29, 0x0E0F17, 0x0063E5, 1, "Disney+" },          /* deep navy, Disney blue */
-  { 1899, 0x0B0B14, 0x1B1046, 0x2F5BFF, 1, "HBO Max" },          /* near black under a blue-violet glow */
-  { 119,  0x0F171E, 0x0B1216, 0x1A98FF, 1, "Prime Video" },      /* dark slate, Prime blue */
-  { 350,  0x000000, 0x111114, 0xF2F2F7, 1, "Apple TV+" },        /* black and white */
-  { 149,  0x07162A, 0x020A16, 0x019DF4, 1, "Movistar Plus+" },   /* night blue, Movistar blue */
-  { 283,  0x141519, 0x000000, 0xF47521, 0, "Crunchyroll" },      /* black, Crunchyroll orange, posters */
-  { 531,  0x0A1A3D, 0x040B1C, 0x0064FF, 1, "Paramount+" },       /* Paramount blue */
-  { 15,   0x0B0C0F, 0x000000, 0x1CE783, 1, "Hulu" },             /* black, Hulu green */
-  { 386,  0x000000, 0x0E0E0E, 0xF5C518, 1, "Peacock" },          /* black, gold */
-  { 1773, 0x0B0B2A, 0x05051A, 0x6B4BFF, 1, "SkyShowtime" },      /* indigo */
-  { 63,   0x101010, 0x000000, 0xE30613, 0, "Filmin" },           /* black, red, posters */
+static const PlatTheme THEMES[] = { /* rank: how its Top 10 draws its figures (RANK_*); look: whose rows and names (LOOK_*) */
+  { 8,    0x141414, 0x000000, 0xE50914, 1, "Netflix",        RANK_OUTLINE, LOOK_NETFLIX },  /* black, Netflix red */
+  { 1796, 0x141414, 0x000000, 0xE50914, 1, "Netflix",        RANK_OUTLINE, LOOK_NETFLIX },
+  { 337,  0x1A1D29, 0x0E0F17, 0x0063E5, 1, "Disney+",        RANK_SOLID,   LOOK_DISNEY },   /* deep navy, Disney blue */
+  { 1899, 0x0B0B14, 0x1B1046, 0x2F5BFF, 1, "HBO Max",        RANK_ACCENT,  LOOK_MAX },      /* near black under a blue-violet glow */
+  { 384,  0x0B0B14, 0x1B1046, 0x2F5BFF, 1, "HBO Max",        RANK_ACCENT,  LOOK_MAX },
+  { 119,  0x0F171E, 0x0B1216, 0x1A98FF, 1, "Prime Video",    RANK_SOLID,   LOOK_PRIME },    /* dark slate, Prime blue */
+  { 9,    0x0F171E, 0x0B1216, 0x1A98FF, 1, "Prime Video",    RANK_SOLID,   LOOK_PRIME },
+  { 350,  0x000000, 0x111114, 0xF2F2F7, 1, "Apple TV+",      RANK_SOLID,   LOOK_APPLE },    /* black and white */
+  { 149,  0x07162A, 0x020A16, 0x019DF4, 1, "Movistar Plus+", RANK_ACCENT,  LOOK_OTHER },    /* night blue, Movistar blue */
+  { 2241, 0x07162A, 0x020A16, 0x019DF4, 1, "Movistar Plus+", RANK_ACCENT,  LOOK_OTHER },
+  { 283,  0x141519, 0x000000, 0xF47521, 0, "Crunchyroll",    RANK_ACCENT,  LOOK_ANIME },    /* black, Crunchyroll orange, posters */
+  { 531,  0x0A1A3D, 0x040B1C, 0x0064FF, 1, "Paramount+",     RANK_SOLID,   LOOK_OTHER },    /* Paramount blue */
+  { 15,   0x0B0C0F, 0x000000, 0x1CE783, 1, "Hulu",           RANK_SOLID,   LOOK_OTHER },    /* black, Hulu green */
+  { 386,  0x000000, 0x0E0E0E, 0xF5C518, 1, "Peacock",        RANK_SOLID,   LOOK_OTHER },    /* black, gold */
+  { 1773, 0x0B0B2A, 0x05051A, 0x6B4BFF, 1, "SkyShowtime",    RANK_ACCENT,  LOOK_OTHER },    /* indigo */
+  { 63,   0x101010, 0x000000, 0xE30613, 0, "Filmin",         RANK_ACCENT,  LOOK_OTHER },    /* black, red, posters */
 };
 const PlatTheme *platform_theme(int id) { for (size_t i = 0; i < sizeof THEMES / sizeof THEMES[0]; i++) if (THEMES[i].id == id) return &THEMES[i]; return NULL; }
 
@@ -39,6 +44,7 @@ static void place(char *lang, size_t lc, char *reg, size_t rc) {
   const char *l = plat_ui_locale(); if (!l || !*l) l = "en-US";
   snprintf(lang, lc, "%s", l); char *u = strchr(lang, '_'); if (u) *u = '-';
   const char *d = strchr(lang, '-'); snprintf(reg, rc, "%s", d && strlen(d + 1) == 2 ? d + 1 : "US");
+  const char *g = jw_region(); if (g && g[0]) snprintf(reg, rc, "%s", g); /* (Stremio Claude: the country of this connection, as the platforms' own apps go by it) */
 }
 static void ago(char *out, size_t cap, int days) { time_t t = time(NULL) - (time_t)days * 86400; struct tm tm; gmtime_r(&t, &tm); strftime(out, cap, "%Y-%m-%d", &tm); }
 
@@ -91,6 +97,7 @@ static int off_page(CatalogDef *out, int max) {
     snprintf(key, sizeof key, "po%d_%c", cur.id, t ? 's' : 'm'); snprintf(d->key, sizeof d->key, "%s", key); d->skip = 1; { const PlatTheme *th = platform_theme(cur.id); d->wide = th && th->wide; } }
   return n; }
 int platforms_row(CatalogDef *out) {
+  jw_geo_start(); /* (Stremio Claude: this connection's country, asked once, for the platforms' lists) */
   if (!tmdb_has_key()) { def(out, T("Platforms"), "platform", "o/", "plat_row", 0, 0); out->round = 1; return 1; } /* (no key: the addon's platforms) */
   char lang[24], reg[8], path[200]; place(lang, sizeof lang, reg, sizeof reg);
   snprintf(path, sizeof path, "p/watch/providers/movie?watch_region=%s&language=%s", reg, lang);
@@ -108,8 +115,78 @@ int premieres_rows(CatalogDef *out, int max) {
   (void)c; return 2;
 }
 
+/* ---- each platform's page as its own app lays it out (Stremio Claude, 1.7.0): its Top 10 of this country first, then what
+   is new, trending, popular, acclaimed and its genres, with the names its app gives its rows. Every list is the real one
+   of this country (core/jwrank.c): Netflix's official Top 10 from netflix.com, the others from JustWatch, no key needed.
+   {p}: the platform, {c}: the country. kind: nf (Netflix's own Top 10), top, new, trd, pop, rat, gen; obj m films, s series */
+typedef struct { const char *title, *kind; char obj; const char *genres; } LookRow;
+static const LookRow L_NETFLIX[] = {
+  { "Top 10 series in {c} this week", "nf", 's', "-" }, { "Top 10 films in {c} this week", "nf", 'm', "-" },
+  { "New on {p}", "new", 's', "-" }, { "Trending Now", "trd", 's', "-" }, { "Popular on {p}", "pop", 'm', "-" }, { "Recently added films", "new", 'm', "-" },
+  { "Binge-worthy series", "pop", 's', "-" }, { "Critically acclaimed films", "rat", 'm', "-" }, { "Crime TV shows", "gen", 's', "crm" }, { "Comedies", "gen", 'm', "cmy" },
+  { "Action & adventure", "gen", 'm', "act" }, { "TV dramas", "gen", 's', "drm" }, { "Thrillers", "gen", 'm', "trl" }, { "Sci-fi & fantasy", "gen", 'm', "scf,fnt" },
+  { "Critically acclaimed series", "rat", 's', "-" }, { "Horror films", "gen", 'm', "hrr" }, { "Romantic films", "gen", 'm', "rma" }, { "Anime", "gen", 's', "ani" },
+  { "Comedy series", "gen", 's', "cmy" }, { "Documentaries", "gen", 'm', "doc" }, { "Docuseries", "gen", 's', "doc" }, { "Reality TV", "gen", 's', "rly" },
+  { "Family films", "gen", 'm', "fml" }, { 0, 0, 0, 0 } };
+static const LookRow L_PRIME[] = {
+  { "Top 10 films in {c}", "top", 'm', "-" }, { "Top 10 series in {c}", "top", 's', "-" }, { "Recently added films", "new", 'm', "-" }, { "Recently added series", "new", 's', "-" },
+  { "Popular films", "pop", 'm', "-" }, { "Popular series", "pop", 's', "-" }, { "Trending now", "trd", 'm', "-" }, { "Top rated on IMDb", "rat", 'm', "-" },
+  { "Action and adventure films", "gen", 'm', "act" }, { "Comedy films", "gen", 'm', "cmy" }, { "Drama series", "gen", 's', "drm" }, { "Suspense films", "gen", 'm', "trl" },
+  { "Science fiction films", "gen", 'm', "scf" }, { "Crime series", "gen", 's', "crm" }, { "Horror films", "gen", 'm', "hrr" }, { "Comedy series", "gen", 's', "cmy" },
+  { "Romance films", "gen", 'm', "rma" }, { "Kids and family films", "gen", 'm', "fml,ani" }, { "Documentaries", "gen", 'm', "doc" }, { "Anime series", "gen", 's', "ani" },
+  { 0, 0, 0, 0 } };
+static const LookRow L_DISNEY[] = {
+  { "Top 10 films in {c} today", "top", 'm', "-" }, { "Top 10 series in {c} today", "top", 's', "-" }, { "New to {p}", "new", 'm', "-" }, { "New series to {p}", "new", 's', "-" },
+  { "Trending", "trd", 'm', "-" }, { "Popular films", "pop", 'm', "-" }, { "Popular series", "pop", 's', "-" }, { "Animation", "gen", 'm', "ani" },
+  { "Family films", "gen", 'm', "fml" }, { "Action and adventure", "gen", 'm', "act" }, { "Sci-fi and fantasy", "gen", 'm', "scf,fnt" }, { "Comedy", "gen", 'm', "cmy" },
+  { "Animated series", "gen", 's', "ani" }, { "Drama series", "gen", 's', "drm" }, { "Documentaries", "gen", 'm', "doc" }, { "Docuseries", "gen", 's', "doc" },
+  { "Best rated", "rat", 'm', "-" }, { 0, 0, 0, 0 } };
+static const LookRow L_MAX[] = {
+  { "Today's top 10 series", "top", 's', "-" }, { "Today's top 10 films", "top", 'm', "-" }, { "Just added", "new", 's', "-" }, { "New films", "new", 'm', "-" },
+  { "Trending", "trd", 's', "-" }, { "Popular series", "pop", 's', "-" }, { "Popular films", "pop", 'm', "-" }, { "Critically acclaimed series", "rat", 's', "-" },
+  { "Critically acclaimed films", "rat", 'm', "-" }, { "Drama series", "gen", 's', "drm" }, { "Crime and mystery", "gen", 's', "crm,trl" }, { "Comedy series", "gen", 's', "cmy" },
+  { "Action films", "gen", 'm', "act" }, { "Sci-fi and fantasy", "gen", 's', "scf,fnt" }, { "Horror films", "gen", 'm', "hrr" }, { "Animated series", "gen", 's', "ani" },
+  { "Documentaries", "gen", 'm', "doc" }, { "Docuseries", "gen", 's', "doc" }, { "Family films", "gen", 'm', "fml" }, { "Reality", "gen", 's', "rly" }, { 0, 0, 0, 0 } };
+static const LookRow L_APPLE[] = {
+  { "Top chart: series", "top", 's', "-" }, { "Top chart: films", "top", 'm', "-" }, { "New releases", "new", 's', "-" }, { "New films", "new", 'm', "-" },
+  { "Popular series", "pop", 's', "-" }, { "Popular films", "pop", 'm', "-" }, { "Acclaimed series", "rat", 's', "-" }, { "Drama series", "gen", 's', "drm" },
+  { "Comedy series", "gen", 's', "cmy" }, { "Thrillers", "gen", 's', "trl,crm" }, { "Sci-fi series", "gen", 's', "scf" }, { "Documentaries", "gen", 'm', "doc" },
+  { "Family", "gen", 's', "fml,ani" }, { 0, 0, 0, 0 } };
+static const LookRow L_ANIME[] = {
+  { "Top 10 anime in {c} today", "top", 's', "-" }, { "New episodes", "new", 's', "-" }, { "Most popular", "pop", 's', "-" }, { "Trending", "trd", 's', "-" },
+  { "Best rated", "rat", 's', "-" }, { "Action", "gen", 's', "act" }, { "Comedy", "gen", 's', "cmy" }, { "Fantasy", "gen", 's', "fnt" }, { "Romance", "gen", 's', "rma" },
+  { "Sci-fi", "gen", 's', "scf" }, { "Drama", "gen", 's', "drm" }, { "Anime films", "pop", 'm', "-" }, { 0, 0, 0, 0 } };
+static const LookRow L_OTHER[] = {
+  { "Top 10 films in {c} today", "top", 'm', "-" }, { "Top 10 series in {c} today", "top", 's', "-" }, { "New on {p}", "new", 'm', "-" }, { "New series on {p}", "new", 's', "-" },
+  { "Trending on {p}", "trd", 'm', "-" }, { "Popular films", "pop", 'm', "-" }, { "Popular series", "pop", 's', "-" }, { "Best-rated films", "rat", 'm', "-" },
+  { "Best-rated series", "rat", 's', "-" }, { "Action and adventure", "gen", 'm', "act" }, { "Comedy", "gen", 'm', "cmy" }, { "Drama series", "gen", 's', "drm" },
+  { "Thrillers", "gen", 'm', "trl" }, { "Crime series", "gen", 's', "crm" }, { "Sci-fi and fantasy", "gen", 'm', "scf,fnt" }, { "Horror", "gen", 'm', "hrr" },
+  { "Romance", "gen", 'm', "rma" }, { "Family", "gen", 'm', "fml,ani" }, { "Documentaries", "gen", 'm', "doc" }, { 0, 0, 0, 0 } };
+static const LookRow *look_rows(int look) { switch (look) { case LOOK_NETFLIX: return L_NETFLIX; case LOOK_PRIME: return L_PRIME; case LOOK_DISNEY: return L_DISNEY;
+  case LOOK_MAX: return L_MAX; case LOOK_APPLE: return L_APPLE; case LOOK_ANIME: return L_ANIME; default: return L_OTHER; } }
+static int key_platform(const char *key) { return key && key[0] == 'p' && key[1] >= '0' && key[1] <= '9' ? atoi(key + 1) : 0; }
+int platform_rank_style(const char *key) { int id = key_platform(key); const PlatTheme *t = id ? platform_theme(id) : NULL; return t ? t->rank : RANK_OUTLINE; }
+int platform_top10_poster(const char *key) { int id = key_platform(key); if (!id) return 0; const PlatTheme *t = platform_theme(id); return !t || t->look != LOOK_PRIME; } /* (Prime Video draws its Top 10 wide, the others with posters) */
+const char *platform_top10_line(const char *key, int rank) {
+  static char out[160]; out[0] = 0; int id = key_platform(key); if (!id || rank < 1 || !strchr(key, '_')) return out; const char *k = strchr(key, '_') + 1; if (k[0] != 't' && k[0] != 'n') return out;
+  char reg[8], lang[24], nb[8]; place(lang, sizeof lang, reg, sizeof reg); snprintf(nb, sizeof nb, "%d", rank); const char *c = jw_country_name(reg); int series = k[strlen(k) - 1] == 's';
+  if (k[0] == 'n') snprintf(out, sizeof out, "%s", T2(series ? "No. {n} in series in {c} this week" : "No. {n} in films in {c} this week", "n", nb, "c", c));
+  else snprintf(out, sizeof out, "%s", T2(series ? "No. {n} in series in {c} today" : "No. {n} in films in {c} today", "n", nb, "c", c));
+  return out; }
+static int look_page(CatalogDef *out, int max, const char *pkg, int look) {
+  const LookRow *L = look_rows(look); char reg[8], lang[24]; place(lang, sizeof lang, reg, sizeof reg); const char *c = jw_country_name(reg); int n = 0;
+  for (int i = 0; L[i].title && n < max; i++) { const LookRow *w = &L[i]; char raw[80], key[48], title[96];
+    if (!strcmp(w->kind, "nf")) { if (!jw_netflix_country(reg)) continue; snprintf(raw, sizeof raw, "n/%c", w->obj); snprintf(key, sizeof key, "p%d_n%c", cur.id, w->obj); }
+    else { snprintf(raw, sizeof raw, "j/%s/%s/%c/%s", w->kind, pkg, w->obj, w->genres); snprintf(key, sizeof key, "p%d_%c%s%c%s", cur.id, w->kind[0] == 't' && w->kind[1] == 'o' ? 't' : 'j', w->kind, w->obj, strcmp(w->genres, "-") ? w->genres : ""); }
+    snprintf(title, sizeof title, "%s", T2(w->title, "p", cur.name, "c", c));
+    int top = !strcmp(w->kind, "nf") || !strcmp(w->kind, "top");
+    def(&out[n++], title, w->obj == 's' ? "series" : "movie", raw, key, 0, top); }
+  return n; }
+
 int platform_defs(CatalogDef *out, int max) {
-  if (!cur.id) return 0; if (!tmdb_has_key()) return off_page(out, max); /* (no key: its films and series from the addon) */
+  if (!cur.id) return 0;
+  { const char *pkg = jw_package(cur.id); const PlatTheme *t = platform_theme(cur.id); if (pkg) return look_page(out, max, pkg, t ? t->look : LOOK_OTHER); } /* (Stremio Claude 1.7.0: the real lists of this country) */
+  if (!tmdb_has_key()) return off_page(out, max); /* (no key: its films and series from the addon) */
   char lang[24], reg[8], now[16], d90[16], d30[16]; place(lang, sizeof lang, reg, sizeof reg); ago(now, sizeof now, 0); ago(d90, sizeof d90, 120); ago(d30, sizeof d30, 30);
   char base[96]; snprintf(base, sizeof base, "with_watch_providers=%d&watch_region=%s&language=%s", cur.id, reg, lang);
   const char *P = cur.name; int n = 0; char path[480], key[48];
