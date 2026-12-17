@@ -1,0 +1,102 @@
+# (temporary, Stremio Claude 1.7.0) screenshots of the platforms' pages, and the packages of every platform built and put in
+# draft releases, to be checked and published by hand. Removed once 1.7.0 is out.
+name: build 1.7.0
+on: { push: { branches: [claude/practical-planck-eo2l4k] } }
+permissions: { contents: write }
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libsdl2-dev libcurl4-openssl-dev libgl-dev xvfb libgl1-mesa-dri imagemagick >/dev/null
+      - run: tools/build.sh linux >/tmp/build.log 2>&1 || { tail -50 /tmp/build.log; exit 1; }
+      - name: Screenshots
+        run: |
+          Xvfb :99 -screen 0 1920x1080x24 & sleep 2; mkdir -p shots
+          for p in 8 119 337 1899; do
+            DISPLAY=:99 HOME=$RUNNER_TEMP/h$p SB_COUNTRY=ES SB_LANG=es SB_WINDOW=1920x1080 SB_PROFSYNC=0 SB_ASSETS=assets SB_SKIP_LOGIN=1 \
+              SB_SCRIPT="60:plat $p,700:right,760:right,1000:down,1060:down,1300:down,1360:down" \
+              SB_SHOTS="650:shots/$p-a.png,950:shots/$p-b.png,1250:shots/$p-c.png,1550:shots/$p-d.png" SB_ALARM=170 \
+              timeout 180 build/linux/stremioorigin 2>&1 | grep -E "^\[jw\]" | head -40 || true
+          done
+          for f in shots/*.png; do convert "$f" -resize 1200x -quality 70 "${f%.png}.jpg"; echo "==SHOT $(basename ${f%.png})"; base64 -w0 "${f%.png}.jpg"; echo; echo "==END"; done
+  webos:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: Toolchain (zig, LG's webOS SDK, ares-package)
+        run: |
+          pip install -q ziglang==0.17.1
+          echo "ZIG=$(python3 -c 'import ziglang,os;print(os.path.join(os.path.dirname(ziglang.__file__),"zig"))')" >> $GITHUB_ENV
+          a=$(gh api repos/openlgtv/buildroot-nc4/releases/latest --jq '.assets[]|select(.name|test("arm-webos-linux-gnueabi_sdk-buildroot.*tar.gz$"))|.browser_download_url' | head -1); echo "SDK: $a"
+          mkdir -p $RUNNER_TEMP/sdk && curl -fsSL "$a" | tar -xz -C $RUNNER_TEMP/sdk
+          echo "SDK=$(dirname $(find $RUNNER_TEMP/sdk -type d -name sysroot -path '*arm-webos-linux-gnueabi/sysroot' | head -1))/sysroot" >> $GITHUB_ENV
+          npm install -g -s @webos-tools/cli >/dev/null
+      - name: The native libraries of 1.6.7 (the torrent engine, WARP, DTS: unchanged)
+        run: |
+          gh release download v1.6.7 -p '*.ipk' -D $RUNNER_TEMP/old
+          mkdir -p $RUNNER_TEMP/x build/webos && cd $RUNNER_TEMP/x && ar x $RUNNER_TEMP/old/*.ipk && tar -xzf data.tar.gz
+          cp usr/palm/applications/tv.stremioorigin.app/lib*.so $GITHUB_WORKSPACE/build/webos/ && ls -l $GITHUB_WORKSPACE/build/webos/
+      - name: Build and package
+        env: { TMDB_API_KEY: "${{ secrets.TMDB_API_KEY }}", TRAKT_CLIENT_ID: "${{ secrets.TRAKT_CLIENT_ID }}" }
+        run: |
+          ( umask 077; { [ -n "$TMDB_API_KEY" ] && printf 'TMDB_API_KEY=%s\n' "$TMDB_API_KEY"; [ -n "$TRAKT_CLIENT_ID" ] && printf 'TRAKT_CLIENT_ID=%s\n' "$TRAKT_CLIENT_ID"; true; } > $RUNNER_TEMP/keys.env )
+          export SB_RELEASE=1 KEYS=$RUNNER_TEMP/keys.env
+          tools/package.sh
+          cd dist && sha256sum *.ipk > SHA256SUMS && cat SHA256SUMS
+          gh release delete v1.7.0 -y 2>/dev/null || true
+          gh release create v1.7.0 *.ipk SHA256SUMS --draft --target "$GITHUB_SHA" --title "Stremio Claude 1.7.0" --notes-file $GITHUB_WORKSPACE/.github/notes-170.md
+  androidtv:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}", NDK_VERSION: '27.2.12479018' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: tools/warp/go.mod, cache-dependency-path: tools/warp/go.sum }
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "cmake;3.22.1" > /dev/null
+      - env: { KEYSTORE: "${{ secrets.ORIGIN_KEYSTORE }}" }
+        run: echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/origin.keystore"; echo "ORIGIN_KEYSTORE=$RUNNER_TEMP/origin.keystore" >> "$GITHUB_ENV"
+      - env: { ORIGIN_KEYSTORE_PASSWORD: "${{ secrets.ORIGIN_KEYSTORE_PASSWORD }}" }
+        run: GRADLE=gradle tools/build-android.sh
+      - run: |
+          cd dist && sha256sum *.apk > SHA256SUMS && cat SHA256SUMS
+          gh release delete android-tv-v1.7.0 -y 2>/dev/null || true
+          gh release create android-tv-v1.7.0 *.apk SHA256SUMS --draft --latest=false --target "$GITHUB_SHA" --title "Stremio Claude 1.7.0 for Android TV" \
+            --notes "Stremio Claude (our fixed Stremio Origin) for Android TV and Google TV (Sony Bravia, TCL, Philips, Chromecast with Google TV…). Code: https://github.com/PharmaJava/webos. Install the APK on the TV (Downloader, a USB drive or adb install), or from FreeTV's Store."
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: The phone branch with 1.7.0's platforms (its own files are main's for these)
+        run: |
+          git checkout -q origin/phone
+          git checkout -q "$GITHUB_SHA" -- src/core/jwrank.c src/core/jwrank.h src/core/platforms.c src/core/platforms.h src/core/kids.c src/screens/board.c assets/i18n/es.platforms170.json
+          sed -i "s/versionCode 10607/versionCode 10700/; s/versionName '1.6.7'/versionName '1.7.0'/" android-phone/app/build.gradle; grep -n "versionCode\|versionName" android-phone/app/build.gradle
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.26' }
+      - run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+          sudo apt-get install -y -qq ninja-build > /dev/null
+      - env: { KEYSTORE: "${{ secrets.ORIGIN_KEYSTORE }}" }
+        run: echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/origin.keystore"; echo "PHONE_KEYSTORE=$RUNNER_TEMP/origin.keystore" >> "$GITHUB_ENV"
+      - env: { PHONE_KEYSTORE_PASSWORD: "${{ secrets.ORIGIN_KEYSTORE_PASSWORD }}", TMDB_API_KEY: "${{ secrets.TMDB_API_KEY }}", TRAKT_CLIENT_ID: "${{ secrets.TRAKT_CLIENT_ID }}" }
+        run: GRADLE=gradle tools/phone/ci.sh
+      - run: |
+          cd dist && sha256sum *.apk > SHA256SUMS && cat SHA256SUMS
+          gh release delete phone-v1.7.0 -y 2>/dev/null || true
+          gh release create phone-v1.7.0 *.apk SHA256SUMS --draft --latest=false --target "$GITHUB_SHA" --title "Stremio Claude 1.7.0 for Android phones and tablets" \
+            --notes "Stremio Claude for Android phones and tablets: your Stremio account and addons, torrents and downloads. Take the arm64-v8a file (nearly every phone since 2017; armeabi-v7a only for very old ones), open it and allow installs from this source when Android asks. No Stremio account yet? Create it inside the app. It installs beside the official app and updates itself from here."

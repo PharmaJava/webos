@@ -146,12 +146,12 @@ static const LookRow L_MAX[] = {
   { "Trending", "trd", 's', "-" }, { "Popular series", "pop", 's', "-" }, { "Popular films", "pop", 'm', "-" }, { "Critically acclaimed series", "rat", 's', "-" },
   { "Critically acclaimed films", "rat", 'm', "-" }, { "Drama series", "gen", 's', "drm" }, { "Crime and mystery", "gen", 's', "crm,trl" }, { "Comedy series", "gen", 's', "cmy" },
   { "Action films", "gen", 'm', "act" }, { "Sci-fi and fantasy", "gen", 's', "scf,fnt" }, { "Horror films", "gen", 'm', "hrr" }, { "Animated series", "gen", 's', "ani" },
-  { "Documentaries", "gen", 'm', "doc" }, { "Docuseries", "gen", 's', "doc" }, { "Family films", "gen", 'm', "fml" }, { "Reality", "gen", 's', "rly" }, { 0, 0, 0, 0 } };
+  { "Documentaries", "gen", 'm', "doc" }, { "Docuseries", "gen", 's', "doc" }, { "Family films", "gen", 'm', "fml" }, { "Reality TV", "gen", 's', "rly" }, { 0, 0, 0, 0 } };
 static const LookRow L_APPLE[] = {
   { "Top chart: series", "top", 's', "-" }, { "Top chart: films", "top", 'm', "-" }, { "New releases", "new", 's', "-" }, { "New films", "new", 'm', "-" },
   { "Popular series", "pop", 's', "-" }, { "Popular films", "pop", 'm', "-" }, { "Acclaimed series", "rat", 's', "-" }, { "Drama series", "gen", 's', "drm" },
   { "Comedy series", "gen", 's', "cmy" }, { "Thrillers", "gen", 's', "trl,crm" }, { "Sci-fi series", "gen", 's', "scf" }, { "Documentaries", "gen", 'm', "doc" },
-  { "Family", "gen", 's', "fml,ani" }, { 0, 0, 0, 0 } };
+  { "Family films", "gen", 'm', "fml,ani" }, { 0, 0, 0, 0 } };
 static const LookRow L_ANIME[] = {
   { "Top 10 anime in {c} today", "top", 's', "-" }, { "New episodes", "new", 's', "-" }, { "Most popular", "pop", 's', "-" }, { "Trending", "trd", 's', "-" },
   { "Best rated", "rat", 's', "-" }, { "Action", "gen", 's', "act" }, { "Comedy", "gen", 's', "cmy" }, { "Fantasy", "gen", 's', "fnt" }, { "Romance", "gen", 's', "rma" },
@@ -161,7 +161,7 @@ static const LookRow L_OTHER[] = {
   { "Trending on {p}", "trd", 'm', "-" }, { "Popular films", "pop", 'm', "-" }, { "Popular series", "pop", 's', "-" }, { "Best-rated films", "rat", 'm', "-" },
   { "Best-rated series", "rat", 's', "-" }, { "Action and adventure", "gen", 'm', "act" }, { "Comedy", "gen", 'm', "cmy" }, { "Drama series", "gen", 's', "drm" },
   { "Thrillers", "gen", 'm', "trl" }, { "Crime series", "gen", 's', "crm" }, { "Sci-fi and fantasy", "gen", 'm', "scf,fnt" }, { "Horror", "gen", 'm', "hrr" },
-  { "Romance", "gen", 'm', "rma" }, { "Family", "gen", 'm', "fml,ani" }, { "Documentaries", "gen", 'm', "doc" }, { 0, 0, 0, 0 } };
+  { "Romance", "gen", 'm', "rma" }, { "Family films", "gen", 'm', "fml,ani" }, { "Documentaries", "gen", 'm', "doc" }, { 0, 0, 0, 0 } };
 static const LookRow *look_rows(int look) { switch (look) { case LOOK_NETFLIX: return L_NETFLIX; case LOOK_PRIME: return L_PRIME; case LOOK_DISNEY: return L_DISNEY;
   case LOOK_MAX: return L_MAX; case LOOK_APPLE: return L_APPLE; case LOOK_ANIME: return L_ANIME; default: return L_OTHER; } }
 static int key_platform(const char *key) { return key && key[0] == 'p' && key[1] >= '0' && key[1] <= '9' ? atoi(key + 1) : 0; }
