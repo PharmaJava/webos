@@ -237,6 +237,15 @@ static int debrid_cached_mark(const char *nt) {
   return 0;
 }
 #endif
+/* What a torrent can carry here (Mbps): its seeds as listed (an indexer's count, often stale: 84 listed can be 4
+   connected), roughly 0.5 Mbps a seed, and never over 1.25x the best this TV has really got from torrents (p2pMbps,
+   learned in p2p.c; on fast fibre that can be well over 30). Until a torrent has played here, never over 30 */
+static double p2p_cap(double line, int sd) {
+  double c = fmin(line, sd > 0 ? 2 + sd * 0.5 : 4), got = 0;
+#ifndef SB_BEST_PURE
+  got = atof(store_get("p2pMbps", "0"));
+#endif
+  return fmin(c, got > 0 ? got * 1.25 : 30); }
 static int rateDl; /* choosing for a download: a torrent need not keep up in real time, but its swarm must last the whole file */
 static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestRate *o, int *resOut) {
   char t[2048], l[2048]; best_stream_info(s, t, sizeof t); lower(t, l, sizeof l); blank(l, "._-[]()");
@@ -285,7 +294,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
 #else
   if (mb) sc += fmin(18, need / by_res(rr, 20, 10, 6, 3, 1.5) * 8); /* more bitrate for the same picture: better */
 #endif
-  double line = mbps ? mbps : (p2p ? 40 : 100), cap = p2p && !rateDl ? fmin(line, sd > 0 ? 2 + sd * 0.8 : 4) : line; /* a swarm gives roughly 0.8 Mbps a seed (1.5 promised too much: an anime swarm far away, a few seeds, crawled) (a download: only its size counts) */
+  double line = mbps ? mbps : (p2p ? 40 : 100), cap = p2p && !rateDl ? p2p_cap(line, sd) : line; /* a swarm gives roughly 0.8 Mbps a seed (1.5 promised too much: an anime swarm far away, a few seeds, crawled) (a download: only its size counts) */
   if (rateDl) sc += p2p ? (sd < 0 ? -140 : fmin(70, 10 * log(sd + 1) / M_LN2) - 45) : 55; /* a download: a big swarm finishes, a direct link more surely */
   else sc += p2p ? (sd < 0 ? -80 : fmin(45, 7 * log(sd + 1) / M_LN2) - 35) : 40; /* seeds unknown: its health can't be told */
 #ifndef SB_BEST_PURE
@@ -341,7 +350,7 @@ void best_facts(const Stream *s, const TvCaps *c, double mbps, double durMin, Be
   int maxr = c->maxRes ? c->maxRes : 1080;
   int unc = 0; if (!p2p) { char nt[1100], raw[1100]; snprintf(raw, sizeof raw, "%s %s", s->name, s->title); lower(raw, nt, sizeof nt); unc = debrid_uncached(nt); }
   int dm = best_dts_mode(), dts = dm != 2 && strstr(au, "DTS") != NULL, thd = strstr(au, "TrueHD") != NULL, cdts = dm == 1 ? 1 : c->dts, mute = ((dts && !cdts) || (thd && !c->truehd)) && !other_audio(l);
-  double need = mb ? mb * 8 / (durMin * 60) * (p2p ? 1.6 : 1.15) : 0, /* (the pick's own headroom: the warning agrees with it) */ line = mbps > 0 ? mbps : 0, cap = p2p ? (line > 0 ? fmin(line, sd > 0 ? 2 + sd * 0.8 : 4) : (sd > 0 ? 2 + sd * 0.8 : 0)) : line;
+  double need = mb ? mb * 8 / (durMin * 60) * (p2p ? 1.6 : 1.15) : 0, /* (the pick's own headroom: the warning agrees with it) */ line = mbps > 0 ? mbps : 0, cap = p2p ? p2p_cap(line > 0 ? line : 1e9, sd) : line;
   char rb[16]; snprintf(rb, sizeof rb, "%dp", maxr >= 2160 ? 2160 : maxr);
   if (cam) { f->out = 1; snprintf(f->warn, sizeof f->warn, "%s", T("Camera recording")); }
   else if (hi10) { f->out = 1; snprintf(f->warn, sizeof f->warn, "%s", T("The video format isn\xe2\x80\x99t supported by this TV")); }

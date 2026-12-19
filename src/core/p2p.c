@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
 #include <dirent.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -408,12 +409,25 @@ static int eng_again(const char *er) { return er && (strcasestr(er, "try again")
    torrent goes on as it is, another one takes its place, none in 20 s: it goes */
 static char keepIh[41]; static double keepAt;
 static void keep_drop(void) { if (keepIh[0] && E && ENG() == ENG_ON && !fx_uses(keepIh)) { /* (a download reading it: it stays for that) */ E->remove(keepIh); fprintf(stderr, "[p2p] the last torrent let go\n"); } keepIh[0] = 0; }
+/* What torrents really give on this TV and line, learned while they play: the best sustained rate (the smoothed one,
+   after the first seconds) of each torrent that ran a minute. A higher one raises it at once; a lower one lowers it
+   only when that torrent was too slow for its video (a healthy swarm that wasn't pushed says nothing of the ceiling).
+   Kept as p2pMbps; the best pick caps a torrent's capacity by it, so a 4K file the TV never got near is no longer
+   "the best for this TV" because its listing claims many seeds */
+static struct { double peak; int slow; } L;
+static void learn_rate(void) {
+  if (A.ih[0] && A.startT0 > 0 && now_s() - A.startT0 >= 60 && L.peak > 0) {
+    double got = L.peak * 8 / 1e6, old = atof(store_get("p2pMbps", "0")), nw = old;
+    if (got > old) nw = old > 0 ? old * 0.3 + got * 0.7 : got; else if (L.slow) nw = old * 0.6 + got * 0.4;
+    nw = fmax(6, fmin(400, nw));
+    if (fabs(nw - old) >= 0.5) { char b[24]; snprintf(b, sizeof b, "%.1f", nw); store_set("p2pMbps", b); fprintf(stderr, "[p2p] torrent speed here: %.1f Mbps at best (%s), learned %s Mbps\n", got, L.slow ? "too slow" : "fine", b); } }
+  memset(&L, 0, sizeof L); }
 void p2p_player_switching(void) {
   const char *ih = A.ih[0] ? A.ih : R.on ? R.ih : ""; char was[41]; snprintf(was, sizeof was, "%s", ih);
   if (R.on) { R.on = 0; R.status[0] = 0; R.cb = NULL; } /* (a resolve in flight: its answer not wanted, the torrent kept as the playing one is) */
   if (keepIh[0] && strcmp(keepIh, was)) keep_drop(); /* (one kept from an earlier switch: it goes) */
   if (was[0] && E && ENG() == ENG_ON) { snprintf(keepIh, sizeof keepIh, "%s", was); keepAt = now_s(); fprintf(stderr, "[p2p] switching sources: %s kept for the next one\n", was); } else if (!was[0]) keepIh[0] = 0;
-  memset(&A, 0, sizeof A); idleSince = now_s();
+  learn_rate(); memset(&A, 0, sizeof A); idleSince = now_s();
 }
 /* ---- a torrent server (Settings > Playback > Torrent server, this device only): a stremio-service elsewhere (a Raspberry
    Pi, a computer) downloads the torrent and serves the film; this device only plays its address. Its own API, as
@@ -479,7 +493,7 @@ void p2p_resolve(const char *url, P2pCb cb, void *ud) {
   { char ni[41] = ""; int k = 0; const char *u = url + 6; while (k < 40 && isxdigit((unsigned char)u[k])) { ni[k] = (char)tolower((unsigned char)u[k]); k++; } ni[k] = 0;
     if (keepIh[0]) { if (!strcmp(keepIh, ni)) { fprintf(stderr, "[p2p] the same torrent as before: it goes on as it is (its last stream ended first)\n"); if (E && ENG() == ENG_ON) E->unstream(ni, -1, 0); } /* (its peers and pieces stay; the old episode's stream no longer holds the torrent while the next file is prepared: the engine answered "try again" then) */ else keep_drop(); keepIh[0] = 0; } }
   memset(&R, 0, sizeof R); R.cb = cb; R.ud = ud; R.t0 = now_s();
-  memset(&A, 0, sizeof A); A.startT0 = R.t0;
+  learn_rate(); memset(&A, 0, sizeof A); A.startT0 = R.t0;
   if (!parse_url(url, R.ih, &R.want, R.magnet, sizeof R.magnet)) { R.on = 1; fail(T("Couldn’t start the torrent engine")); return; }
   R.on = 1; R.stage = 0; R.status[0] = 0;
   if (RM.playing[0]) remote_drop(); /* (the one before, on the server) */
@@ -580,7 +594,7 @@ static int reason_now(char *o, size_t n) { /* the kind of reason (for the log), 
     return secs >= 30 ? 2 : st.peers ? 3 : 1; }
   if (!st.peers) { snprintf(o, n, "%s", T("Finding peers…")); return 1; }
   double need = A.size > 0 && A.dur > 60 ? (double)A.size / A.dur : 0;
-  if (need > 0 && A.rate < need * 0.9) { fmt_mbs(A.rate, r, sizeof r); fmt_mbs(need, v, sizeof v); 
+  if (need > 0 && A.rate < need * 0.9) { if (A.playedOnce) L.slow = 1; fmt_mbs(A.rate, r, sizeof r); fmt_mbs(need, v, sizeof v); 
 #ifdef SB_PHONE
     (void)v; snprintf(pe, sizeof pe, "%u", st.peers); snprintf(o, n, "%s", T2("{n} peers · {r}", "n", pe, "r", r)); return 4; }
 #else
@@ -628,7 +642,7 @@ void p2p_shutdown(void) {
   if (ENG() == ENG_ON) { Uint32 t0 = SDL_GetTicks(); run_clear(); E->remove_all(); /* no torrent state left behind */ E->stop(); rm_tree(cacheDir); rmdir(cacheDir); ENG_SET(ENG_OFF); fprintf(stderr, "[p2p] engine stopped at exit in %u ms\n", SDL_GetTicks() - t0); }
 }
 void p2p_drop(const char *url) { if (!url || strncmp(url, "p2p://", 6)) return; char ih[41]; int n = 0; for (const char *p = url + 6; n < 40 && isxdigit((unsigned char)*p); p++) ih[n++] = (char)tolower((unsigned char)*p); ih[n] = 0; if (n != 40) return;
-  if (R.on && !strcmp(R.ih, ih)) p2p_cancel(); else if (E && ENG() == ENG_ON) { if (fx_uses(ih)) E->unstream(ih, -1, 0); else E->remove(ih); } if (!strcmp(A.ih, ih)) memset(&A, 0, sizeof A); }
+  if (R.on && !strcmp(R.ih, ih)) p2p_cancel(); else if (E && ENG() == ENG_ON) { if (fx_uses(ih)) E->unstream(ih, -1, 0); else E->remove(ih); } if (!strcmp(A.ih, ih)) { learn_rate(); memset(&A, 0, sizeof A); } }
 
 /* ---- downloads: each its own file of a torrent, fetched whole and kept until it is copied out, beside the film and
    the other downloads (several files of one pack too). Their own state, peers and pace; the film's (R, A) untouched ---- */
@@ -680,7 +694,7 @@ void p2p_player_closed(void) {
   if (R.on) p2p_cancel();
   if (E && ENG() == ENG_ON) { if (!fx_any()) E->remove_all(); /* the engine deletes each torrent's payload with it */
     else if (A.ih[0]) { if (fx_uses(A.ih)) E->unstream(A.ih, -1, 0); else E->remove(A.ih); } } /* (the downloads' torrents stay) */
-  memset(&A, 0, sizeof A); idleSince = now_s();
+  learn_rate(); memset(&A, 0, sizeof A); idleSince = now_s();
 }
 void p2p_pump(void) {
   if (runAt > 0 && ENG() == ENG_ON && now_s() - runAt > 60) { run_clear(); runN = 0; } /* (a minute without a crash: steady) */
@@ -692,7 +706,7 @@ void p2p_pump(void) {
   static int swept; if (!swept) { swept = 1; __atomic_store_n(&cleaning, 1, __ATOMIC_RELEASE); pthread_t th; if (!pthread_create(&th, NULL, sweep, NULL)) pthread_detach(th); else cleaning = 0; }
   double t = now_s(); int es = ENG();
   if (E && es == ENG_ON && (A.ih[0] || R.on)) { /* the measured rate: bytes received between looks, smoothed */
-    if (t - A.lastT >= 1.0) { sbe_stats st; if (!E->stats(&st)) { if (A.lastT > 0 && st.downloaded >= A.lastBytes) { double r = (double)(st.downloaded - A.lastBytes) / (t - A.lastT); A.rate = A.rate * 0.6 + r * 0.4; } A.lastBytes = st.downloaded; } A.lastT = t; }
+    if (t - A.lastT >= 1.0) { sbe_stats st; if (!E->stats(&st)) { if (A.lastT > 0 && st.downloaded >= A.lastBytes) { double r = (double)(st.downloaded - A.lastBytes) / (t - A.lastT); A.rate = A.rate * 0.6 + r * 0.4; if (A.ih[0] && t - A.startT0 > 15 && A.rate > L.peak) L.peak = A.rate; } A.lastBytes = st.downloaded; } A.lastT = t; }
     if (A.ih[0]) watch_room(t); }
   watch_usb(t);
   fx_pump(es); es = ENG();
