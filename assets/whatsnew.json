@@ -1,6 +1,26 @@
 {
- "version": "1.6.7",
+ "version": "1.7.2",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "The best stream, really the best",
+   "text": "“Best for this TV” no longer trusts the seeds a torrent claims: the app learns what torrents really give on your TV and line, and a heavy 4K it can’t keep up with is marked Too heavy."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Each platform, its own app",
+   "text": "Netflix, Prime Video, Disney+, HBO Max and the rest look like their own apps, with the real lists of your country: Netflix’s official Top 10 and JustWatch’s daily ones."
+  },
+  {
+   "icon": "wn_new",
+   "title": "No screen saver over films",
+   "text": "On LG the TV’s screen saver no longer comes over a film, with black bars too; Android TV keeps the screen on while a film loads."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Mouse and trackpad on Samsung",
+   "text": "A mouse or a keyboard’s trackpad now works on Samsung TVs, with the app’s own pointer."
+  },
   {
    "icon": "wn_new",
    "title": "Smart subtitles",
