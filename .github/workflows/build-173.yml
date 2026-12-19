@@ -1,0 +1,34 @@
+# (temporary, Stremio Claude 1.7.3) the webOS package built and put in a draft release, to be published by hand. Removed once 1.7.3 is out.
+name: build 1.7.3
+on: { push: { branches: [claude/practical-planck-eo2l4k] } }
+permissions: { contents: write }
+jobs:
+  webos:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: Toolchain (zig, LG's webOS SDK, ares-package)
+        run: |
+          pip install -q ziglang==0.17.1
+          echo "ZIG=$(python3 -c 'import ziglang,os;print(os.path.join(os.path.dirname(ziglang.__file__),"zig"))')" >> $GITHUB_ENV
+          a=$(gh api repos/openlgtv/buildroot-nc4/releases/latest --jq '.assets[]|select(.name|test("arm-webos-linux-gnueabi_sdk-buildroot.*tar.gz$"))|.browser_download_url' | head -1); echo "SDK: $a"
+          mkdir -p $RUNNER_TEMP/sdk && curl -fsSL "$a" | tar -xz -C $RUNNER_TEMP/sdk
+          echo "SDK=$(dirname $(find $RUNNER_TEMP/sdk -type d -name sysroot -path '*arm-webos-linux-gnueabi/sysroot' | head -1))/sysroot" >> $GITHUB_ENV
+          npm install -g -s @webos-tools/cli >/dev/null
+      - name: "The native libraries of 1.7.2 (the torrent engine, WARP, DTS: unchanged)"
+        run: |
+          gh release download v1.7.2 -p '*.ipk' -D $RUNNER_TEMP/old
+          mkdir -p $RUNNER_TEMP/x build/webos && cd $RUNNER_TEMP/x && ar x $RUNNER_TEMP/old/*.ipk && tar -xzf data.tar.gz
+          cp usr/palm/applications/tv.stremioorigin.app/lib*.so $GITHUB_WORKSPACE/build/webos/ && ls -l $GITHUB_WORKSPACE/build/webos/
+      - name: Build and package
+        env: { TMDB_API_KEY: "${{ secrets.TMDB_API_KEY }}", TRAKT_CLIENT_ID: "${{ secrets.TRAKT_CLIENT_ID }}" }
+        run: |
+          ( umask 077; { [ -n "$TMDB_API_KEY" ] && printf 'TMDB_API_KEY=%s\n' "$TMDB_API_KEY"; [ -n "$TRAKT_CLIENT_ID" ] && printf 'TRAKT_CLIENT_ID=%s\n' "$TRAKT_CLIENT_ID"; true; } > $RUNNER_TEMP/keys.env )
+          export SB_RELEASE=1 KEYS=$RUNNER_TEMP/keys.env
+          tools/package.sh
+          cd dist && sha256sum *.ipk > SHA256SUMS && cat SHA256SUMS
+          gh release delete v1.7.3 -y 2>/dev/null || true
+          gh release create v1.7.3 *.ipk SHA256SUMS --draft --target "$GITHUB_SHA" --title "Stremio Claude 1.7.3" --notes-file $GITHUB_WORKSPACE/.github/notes-173.md
