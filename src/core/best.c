@@ -229,14 +229,14 @@ static int debrid_cached_mark(const char *nt) {
 }
 #endif
 /* What a torrent can carry here (Mbps): its seeds as listed (an indexer's count, often stale: 84 listed can be 4
-   connected), roughly 0.5 Mbps a seed, never over 30 (a TV's torrent engine seldom holds more), and never over 1.25x
-   the best this TV has really got from torrents (p2pMbps, learned in p2p.c) */
+   connected), roughly 0.5 Mbps a seed, and never over 1.25x the best this TV has really got from torrents (p2pMbps,
+   learned in p2p.c; on fast fibre that can be well over 30). Until a torrent has played here, never over 30 */
 static double p2p_cap(double line, int sd) {
-  double c = fmin(line, sd > 0 ? 2 + sd * 0.5 : 4); c = fmin(c, 30);
+  double c = fmin(line, sd > 0 ? 2 + sd * 0.5 : 4), got = 0;
 #ifndef SB_BEST_PURE
-  double got = atof(store_get("p2pMbps", "0")); if (got > 0) c = fmin(c, got * 1.25);
+  got = atof(store_get("p2pMbps", "0"));
 #endif
-  return c; }
+  return fmin(c, got > 0 ? got * 1.25 : 30); }
 static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestRate *o, int *resOut) {
   char t[2048], l[2048]; best_stream_info(s, t, sizeof t); lower(t, l, sizeof l); blank(l, "._-[]()");
   int p2p = s->p2p;
