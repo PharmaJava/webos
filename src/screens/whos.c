@@ -183,6 +183,7 @@ static void kids_apply(void) { const char *id = kidsId; if (!id[0]) return;
   if (kidsRow == ER_KIDS) profiles_set_kids(id, !profiles_kids(id));
   else if (kidsRow == ER_LIMIT) profiles_set_kids_int(id, "Limit", next_of(LIMV, 6, profiles_kids_int(id, "Limit", 0)));
   else if (kidsRow == ER_BED) profiles_set_kids_int(id, "Bed", next_of(BEDV, 7, profiles_kids_int(id, "Bed", 0)));
+  if (kidsRow == ER_KIDS && !strcmp(id, profiles_active())) { extern void board_profile_changed(void); extern void search_forget(void); board_profile_changed(); search_forget(); } /* (the one in use made a child's, or no longer: every page again) */
   { extern void board_invalidate(void); board_invalidate(); } orbs_push(&W.co, ORB_OK, 0.8f); }
 static void kids_pin_done(int ok, void *ud) { (void)ud; if (ok) kids_apply(); }
 static void kids_act(int row) { kidsRow = row; snprintf(kidsId, sizeof kidsId, "%s", W.edId);
@@ -469,6 +470,7 @@ void whos_strip_open(void) { if (!profiles_on() || player_open()) return; S.n = 
 void whos_person_refresh(void) {
   const char *lang = getenv("SB_LANG") ? getenv("SB_LANG") : store_get("uiLang", "auto"), *want = strcmp(lang, "auto") ? lang : i18n_tv_lang();
   if (strcmp(want, i18n_lang())) { i18n_init(plat_asset_dir(), lang); text_set_rtl(i18n_rtl()); text_gc(); topNav.laidOut = 0; } /* (this person's language against the one on screen: read again only when they differ; it once compared with what the switch before had set, and a language changed in Settings meanwhile stuck to the next person) */
+  { extern void board_profile_changed(void); extern void search_forget(void); board_profile_changed(); search_forget(); } /* (every page made again for this person: a child's profile was shown the grown-up's Films, Series, Discover and platform pages, made before the switch; lost with Stremio Origin 1.2.1's merge) */
   accent_apply(); app_refresh_boards();
   { static unsigned sig; unsigned s = sb_addons_sig(); if (sig && s != sig) { extern void board_addons_changed(void); board_addons_changed(); fprintf(stderr, "[profiles] this profile's addons differ: Home and Discover made again\n"); } sig = s; } } /* (addons on and off are a person's) */
 void whos_init(void) { profiles_on_switch(whos_person_refresh); }
