@@ -1,0 +1,47 @@
+# (temporary, Stremio Claude Samsung 1.7.4) the samsung branch built on GitHub: the native library with zig and the webOS
+# SDK's sysroot (the same toolchain as the TV build on the owner's machine), the .NET hosts, the .tpk as Tizen.NET.Sdk signs
+# it (Apps2Samsung signs it again for each TV), put in a draft release. Removed once 1.7.4 is out.
+name: build Samsung 1.7.4
+on: { push: { branches: [claude/practical-planck-eo2l4k] }, workflow_dispatch: {} }
+permissions: { contents: write }
+jobs:
+  samsung:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: samsung, path: sb }
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: Toolchain (zig, the webOS SDK's sysroot, SDL and zlib sources, .NET)
+        run: |
+          set -e
+          echo "HOME=$RUNNER_TEMP/h" >> $GITHUB_ENV; mkdir -p $RUNNER_TEMP/h $RUNNER_TEMP/ob/src $RUNNER_TEMP/ob/tizen/tools
+          echo "ORIGIN_BUILD=$RUNNER_TEMP/ob" >> $GITHUB_ENV; echo "USER=sbci" >> $GITHUB_ENV; echo "LOGNAME=sbci" >> $GITHUB_ENV
+          pip install -q ziglang==0.17.1
+          echo "ZIG=$(python3 -c 'import ziglang,os;print(os.path.join(os.path.dirname(ziglang.__file__),"zig"))')" >> $GITHUB_ENV
+          a=$(gh api repos/openlgtv/buildroot-nc4/releases/latest --jq '.assets[]|select(.name|test("arm-webos-linux-gnueabi_sdk-buildroot.*tar.gz$"))|.browser_download_url' | head -1); echo "SDK: $a"
+          mkdir -p $RUNNER_TEMP/sdk && curl -fsSL "$a" | tar -xz -C $RUNNER_TEMP/sdk
+          echo "SDK=$(dirname $(find $RUNNER_TEMP/sdk -type d -name sysroot -path '*arm-webos-linux-gnueabi/sysroot' | head -1))/sysroot" >> $GITHUB_ENV
+          curl -fsSL -o $RUNNER_TEMP/ob/src/SDL2-2.30.12.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.30.12/SDL2-2.30.12.tar.gz
+          curl -fsSL -o $RUNNER_TEMP/ob/src/zlib-1.3.1.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
+          printf 'import sys\nprint("(elfcheck: the private check is not on this machine; tools/tizen-libcheck.py checks the library)")\n' > $RUNNER_TEMP/ob/tizen/tools/elfcheck.py
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o $RUNNER_TEMP/dotnet-install.sh && HOME=$RUNNER_TEMP/h bash $RUNNER_TEMP/dotnet-install.sh --channel 8.0 --install-dir $RUNNER_TEMP/h/.dotnet >/dev/null
+          sudo apt-get install -y -qq cmake ninja-build >/dev/null
+      - name: The libraries loaded on demand (the torrent engine, WARP, DTS), from webOS 1.7.2
+        run: |
+          gh release download v1.7.2 -R PharmaJava/webos -p '*.ipk' -D $RUNNER_TEMP/old
+          mkdir -p $RUNNER_TEMP/x sb/build/webos && cd $RUNNER_TEMP/x && ar x $RUNNER_TEMP/old/*.ipk && tar -xzf data.tar.gz
+          cp usr/palm/applications/tv.stremioorigin.app/lib*.so $GITHUB_WORKSPACE/sb/build/webos/ && ls -l $GITHUB_WORKSPACE/sb/build/webos/
+      - name: Build
+        env: { TMDB_API_KEY: "${{ secrets.TMDB_API_KEY }}", TRAKT_CLIENT_ID: "${{ secrets.TRAKT_CLIENT_ID }}" }
+        run: |
+          ( umask 077; { [ -n "$TMDB_API_KEY" ] && printf 'TMDB_API_KEY=%s\n' "$TMDB_API_KEY"; [ -n "$TRAKT_CLIENT_ID" ] && printf 'TRAKT_CLIENT_ID=%s\n' "$TRAKT_CLIENT_ID"; true; } > $ORIGIN_BUILD/keys.env )
+          cd sb && SB_RELEASE=1 tools/build-tpk.sh
+      - name: Draft release
+        run: |
+          cd sb/dist && rm -rf dbg && ls -l && sha256sum *.tpk > SHA256SUMS && cat SHA256SUMS
+          gh release view samsung-v1.7.3 -R PharmaJava/webos --json isDraft -q .isDraft 2>/dev/null | grep -q true && gh release delete samsung-v1.7.3 -R PharmaJava/webos -y --cleanup-tag || true   # (the 1.7.3 draft, never published: 1.7.4 has it all)
+          gh release delete samsung-v1.7.4 -R PharmaJava/webos -y 2>/dev/null || true
+          gh release create samsung-v1.7.4 *.tpk SHA256SUMS -R PharmaJava/webos --draft --latest=false --target samsung --title "Stremio Claude 1.7.4 for Samsung" \
+            --notes "Stremio Claude for Samsung TVs (Tizen 4 and later). New: a child's profile sees only children's titles again, and What's new in the app lists everything new since 1.7.0. Install with Apps2Samsung (it signs the package for your TV) or with FreeTV's installer."
