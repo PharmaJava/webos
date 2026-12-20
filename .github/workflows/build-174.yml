@@ -1,6 +1,6 @@
 # (temporary, Stremio Claude 1.7.4) the webOS package built and put in a draft release, to be published by hand. Removed once 1.7.4 is out.
 name: build 1.7.4
-on: { push: { branches: [claude/practical-planck-eo2l4k] } }
+on: { push: { branches: [claude/practical-planck-eo2l4k] }, workflow_dispatch: {} }
 permissions: { contents: write }
 jobs:
   webos:
