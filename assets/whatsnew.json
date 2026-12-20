@@ -1,6 +1,11 @@
 {
- "version": "1.7.3",
+ "version": "1.7.4",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Children's profiles, only children's titles again",
+   "text": "Changing to a child's profile now makes Films, Series, Discover and the platforms' pages again, and clears the last search: they showed what the grown-up's profile had loaded."
+  },
   {
    "icon": "wn_new",
    "title": "The best stream, really the best",
