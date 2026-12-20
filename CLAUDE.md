@@ -50,9 +50,10 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
 - **Versión de un tpk mal leída**: `\bversion=` coincide con `api-version=`; usar `\sversion=`.
 - **Desde esta sesión**: `gh release download/create` (GraphQL) y publicar releases dan 403. Descargar con la API REST
   (`gh api -H "Accept: application/octet-stream" repos/.../releases/assets/<id>`) y dejar que el usuario publique.
-- **GitHub dejó de lanzar los workflows de este repo con los push** (20-12-2026; FreeTV y FREETVAPPWEB sí). Tras cada push,
-  comprobar que arranca (`gh api repos/PharmaJava/webos/actions/runs`). Si no, desde aquí no se pueden lanzar (403): pedir
-  al usuario Actions → el workflow → *Run workflow* (los temporales llevan `workflow_dispatch` y deben estar también en main).
+- **Actions desactivado en PharmaJava/webos** (20-12-2026): ningún push lanzaba nada y no se avisó hasta tarde. Tras cada
+  push, comprobar que arranca (`gh api repos/PharmaJava/webos/actions/runs`); si no, pedir al usuario que mire
+  Settings → Actions del repo. Activarlo no relanza los push de antes: hace falta un push nuevo (con un cambio real) o
+  *Run workflow* (desde aquí da 403; los temporales llevan `workflow_dispatch` y deben estar también en main).
 - **Respuestas sin comprobar**: antes de decir que algo falta o está hecho, mirarlo (se dijo que el PR a Stremio Origin
   no llevaba el arreglo del salvapantallas y sí lo llevaba).
 
