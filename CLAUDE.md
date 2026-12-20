@@ -18,6 +18,8 @@ nueva), en el mismo commit que sube la versión. Sin eso no se compila ni se pub
   en inglés como clave. Como mínimo `es`, `fr`, `it` y `pt`.
 - Las mismas novedades en las ramas `samsung` y `phone` cuando el cambio llega a ellas (`phone` tiene su propia
   lista: solo lo que aplica al móvil).
+- Samsung: su paquete lleva `tizentv/whatsnew.json`, no `assets/whatsnew.json` (tools/build-tpk.sh). Cópialo de
+  `assets/whatsnew.json` en la rama `samsung` cada vez, o la tele enseña unas Novedades viejas.
 - Además: una línea en `README.md` (lista de novedades, con la versión) y las notas de la release.
 
 ## Otras reglas del proyecto
