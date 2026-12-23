@@ -21,12 +21,19 @@
 #include "ui/widgets.h"
 #include "screens/detail.h"
 #include "core/live.h"
+#include "core/store.h"
 #include "core/notify.h"
 
 /* ---- streams ---- */
 #define MAXS 400
 static struct { Item it; char vid[SB_VID], ep[300]; Stream *s; int n; char grp[MAXS][96]; unsigned tok; int pending, count, done; Scroll v; char addons[12][96]; int na, only; int best; } S;
-static void part(StreamGroup *g, int gi, void *ud) { (void)gi; (void)ud; for (int i = 0; i < g->n && S.n < MAXS; i++) { S.s[S.n] = g->items[i]; snprintf(S.grp[S.n], 96, "%s", g->name); S.n++; } free(g->items); }
+/* (Stremio Claude) the suggested stream, whether or not Play picks by itself: the same pick as the one marked while playing,
+   among every addon's. Not for a channel (its streams say too little to choose by) */
+static void st_best(void) { S.best = -1; if (live_type(S.it.type)) return;
+  static const Stream *all[MAXS]; for (int i = 0; i < S.n; i++) all[i] = &S.s[i];
+  BestRate r; const Stream *b = S.n ? best_pick(all, S.n, best_dur(sb_meta_cached(S.it.type, S.it.id), S.it.type), NULL, -1, &r) : NULL; if (b) S.best = (int)(b - S.s); }
+static void on_caps(const TvCaps *c, void *ud) { (void)c; (void)ud; if (S.s && S.n) st_best(); }
+static void part(StreamGroup *g, int gi, void *ud) { (void)gi; (void)ud; for (int i = 0; i < g->n && S.n < MAXS; i++) { S.s[S.n] = g->items[i]; snprintf(S.grp[S.n], 96, "%s", g->name); S.n++; } free(g->items); st_best(); }
 static void done(int total, void *ud) { (void)total; (void)ud; S.done = 1; S.tok = 0; }
 static void ans(int pending, int count, void *ud) { (void)ud; S.pending = pending; S.count = count; }
 static double rowAt[MAXS]; static int stFresh; /* rowAt: when each stream's card first came (0 not yet, -1 shown with its list: no motion of its own); stFresh: a new list (the tabs' widths set, not glided) */
@@ -119,10 +126,12 @@ static void st_draw(float a) { ph_fly_ready(&S.it);
   gfx_clip_push(0, top, SB_W, bot - top); ph_drag(0, top, SB_W, bot - top, &S.v, 1); scroll_tick(&S.v);
   gfx_offset_push(dir * 80 * (1 - listA.v), 0); gfx_opacity_push(0.15f + 0.85f * listA.v);
   float ry = top - S.v.pos; int shown = 0, newN = 0; const char *want = S.only >= 0 && S.only < S.na ? S.addons[S.only] : ""; double now = app_now();
+  static float bestH; if (S.best < 0) bestH = 0; /* the suggested one's card: first in every tab */
   int anyHere = 0; for (int i = 0; i < S.n && !anyHere; i++) anyHere = !strcmp(S.s[i].addon, want);
   { static Tween skA; static int lastOnly = -2; int wantSk = !anyHere && !S.done; if (stFresh || lastOnly != S.only) { tween_set(&skA, wantSk); lastOnly = S.only; } else { tween_to(&skA, wantSk, 0.3f, EASE_CSS_EASE); } tween_tick(&skA, phDt);
-    if (skA.v > 0.01f) { gfx_opacity_push(skA.v); for (int q = 0; q < 3; q++) ph_box(PAD - 6, top + q * 124 - S.v.pos, cw + 12, 110, 22); gfx_opacity_pop(); } } /* the placeholders fade out under the cards as they come (never gone in one frame) */
-  for (int i = 0; i < S.n; i++) { Stream *s2 = &S.s[i]; if (strcmp(s2->addon, want)) continue; shown++;
+    if (skA.v > 0.01f) { gfx_opacity_push(skA.v); for (int q = 0; q < 3; q++) ph_box(PAD - 6, top + bestH + q * 124 - S.v.pos, cw + 12, 110, 22); gfx_opacity_pop(); } } /* the placeholders fade out under the cards as they come (never gone in one frame) */
+  for (int o = -1; o < S.n; o++) { int i = o < 0 ? S.best : o; if (i < 0 || (o >= 0 && i == S.best)) continue; /* the suggested one first, whichever addon it is from, then the rest */
+    Stream *s2 = &S.s[i]; int here = !strcmp(s2->addon, want); if (o >= 0 && !here) continue; shown += here;
     if (rowAt[i] == 0) rowAt[i] = stFresh || listA.v < 0.99f || a < 0.99f ? -1 : now + 0.05 * (newN < 8 ? newN++ : 8); /* a card that came while its list was in view: in after the one before it */
     float rk = rowAt[i] < 0 ? 1 : ease_apply(EASE_OUT, clampf((float)((now - rowAt[i]) / 0.34), 0, 1)); if (rk < 0.999f) { gfx_opacity_push(rk); gfx_offset_push(0, 26 * (1 - rk)); }
     StInfo si; st_info(s2, &si); float rx = PAD - 6, rw = cw + 12, iw = rw - 40 - 84; int best = i == S.best;
@@ -131,7 +140,7 @@ static void st_draw(float a) { ph_fly_ready(&S.it);
       float pk = press_k(rx, ry, rw - 84, rh), sc = 1 - 0.015f * pk; gfx_scale_push(sc, sc, rx + rw / 2, ry + rh / 2);
       gfx_rrect(rx, ry, rw, rh, 22, best ? col_alpha(ACC, 0.18f) : WHITE_A(pk > 0 ? (int)(10 + 20 * pk) : 8)); if (best) gfx_ring(rx, ry, rw, rh, 22, 1.5f, col_alpha(ACC2, 0.7f));
       /* its name, then its tags on the same line (never over the words) */
-      float x = rx + 20, y1 = ry + 22, nw = text_draw(si.name, x, y1 + 18 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, WHITE_A(best ? 255 : 240), 0, iw - 200, ALIGN_START); x += nw + 14;
+      float x = rx + 20, y1 = ry + 22, nw = text_draw(si.name, x, y1 + 18 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, WHITE_A(best ? 255 : 240), 0, iw - (best ? 260 : 200), ALIGN_START); x += nw + 14;
       if (s2->p2p) { float bw = text_width("P2P", F_TINY, 800, 0.5f) + 20; gfx_rrect(x, y1 + 3, bw, 30, 15, col_alpha(ACC, 0.4f)); text_draw("P2P", x + 10, y1 + 18 - text_line_height(F_TINY) / 2.0f, F_TINY, 800, ACC3, 0.5f, 0, ALIGN_LEFT); x += bw + 8; }
       if (best) { const char *bl = T("Best fit"); float bw = text_width(bl, F_TINY, 800, 0) + 20; gfx_rrect(x, y1 + 3, bw, 30, 15, ACC); text_draw(bl, x + 10, y1 + 18 - text_line_height(F_TINY) / 2.0f, F_TINY, 800, ACC_FG, 0, 0, ALIGN_LEFT); }
       float ty2 = y1 + 46; if (nt) { text_draw_wrapped(si.title, rx + 20, ty2, iw, 4, F_TINY + 1, 500, WHITE_A(200), 0, ALIGN_START, lh); ty2 += nt * lh; }
@@ -141,9 +150,9 @@ static void st_draw(float a) { ph_fly_ready(&S.it);
         if (down && held && !fired && stPop < 0 && fx0 >= rx && fx0 < rx + rw && fy0 >= ry && fy0 < ry + rh && fy0 > top && fy0 < bot) { fired = 1; stPop = i; stPopArmed = 0; stHoldAt = app_now(); ph_hold_mark(); pplat_haptic_k(HK_POP, 0.8f); } }
       float ex = rx + rw - 64; if (ph_pressed(ex - 12, ry, 80, rh)) gfx_circle(ex + 22, ry + rh / 2, 32, WHITE_A(22)); icon_draw("ph_ext", ex, ry + rh / 2 - 22, 44, WHITE_A(170)); hit_act(ex - 14, ry, 84, rh, ext_act, i, 0); }
     if (rk < 0.999f) { gfx_offset_pop(); gfx_opacity_pop(); }
-    ry += rh + 10; }
+    ry += rh + 10; if (o < 0) bestH = rh + 10; }
   stFresh = 0;
-  if (!shown) { if (!S.done) { ry = top + 380; } else text_draw_wrapped(T("Nothing from this addon."), PAD + 8, top + 30, cw, 3, F_BODY, 500, TXT2, 0, ALIGN_START, 34); }
+  if (!shown) { if (!S.done) { ry = top + bestH + 380; } else text_draw_wrapped(T("Nothing from this addon."), PAD + 8, ry + 30, cw, 3, F_BODY, 500, TXT2, 0, ALIGN_START, 34); }
   gfx_opacity_pop(); gfx_offset_pop(); S.v.max = ry + S.v.pos - bot + 20; gfx_clip_pop();
   /* the held card's menu: over the list, on the bar's liquid glass */
   { static Tween pA; static int last = -1; if (stPop >= 0) last = stPop; tween_to(&pA, stPop >= 0 ? 1 : 0, stPop >= 0 ? 0.24f : 0.16f, EASE_WEB); tween_tick(&pA, phDt);
@@ -174,6 +183,7 @@ void ph_streams_show(const Item *it, const char *vid, const char *epLabel) { int
   if (S.tok) sb_streams_cancel(S.tok); if (!S.s) S.s = malloc(MAXS * sizeof(Stream));
   S.it = *it; snprintf(S.vid, sizeof S.vid, "%s", vid); snprintf(S.ep, sizeof S.ep, "%s", epLabel ? epLabel : ""); S.n = 0; S.done = 0; S.pending = S.count = 0; memset(&S.v, 0, sizeof S.v); S.only = -1; S.best = -1; stPicked = 0; stHoldSkip = 1; stPop = -1; memset(rowAt, 0, sizeof rowAt); stFresh = 1;
   S.na = sb_stream_addons(it->type, vid, S.addons, 12);
+  best_set_langs(store_get("defaultAudioTrack", ""), store_get("subsLang", "")); best_caps_probe(on_caps, NULL); /* (the person's languages and what this screen can show, as Play's own pick) */
   ph_sheet_open(&stSheet); S.tok = sb_streams_ex(it->type, vid, part, done, ans, NULL);
 }
 
