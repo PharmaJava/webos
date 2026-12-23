@@ -30,6 +30,8 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
 - **Novedades sin actualizar** (1.7.0 a 1.7.2 salieron con las de 1.6.7): ver la regla de arriba; sin Novedades no se compila.
 - **Novedades viejas en Samsung**: el tpk lleva `tizentv/whatsnew.json` (se había quedado en Stremio Origin 1.2.0).
   Copiarlo de `assets/whatsnew.json` en cada versión de Samsung.
+- **Novedades viejas en el móvil** (1.7.0 a 1.7.4 enseñaban las de 1.6.6): el móvil lee `assets/whatsnew-phone.json`, y solo
+  si falta `assets/whatsnew.json`. En la rama `phone`, subir la versión y añadir lo nuevo en `whatsnew-phone.json`.
 - **Perfil infantil con títulos de adultos** (1.6.0 a 1.7.3): al unir Stremio Origin 1.2.1 se perdió la llamada a
   `board_profile_changed()` al cambiar de persona, y Películas, Series, Explorar, las plataformas y la búsqueda se
   quedaban con lo del perfil anterior. Tras unir cambios de Stremio Origin (o tocar perfiles), comprobar que al pasar a
