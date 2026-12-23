@@ -1,6 +1,11 @@
 {
- "version": "1.7.4",
+ "version": "1.7.5",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "The best stream, first in the list",
+   "text": "Press Play and the list opens with the best stream for this TV at the top, already selected, and the rest below. No need to start one to find out which it was."
+  },
   {
    "icon": "wn_new",
    "title": "Children's profiles, only children's titles again",
