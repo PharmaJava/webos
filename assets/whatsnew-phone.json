@@ -1,6 +1,26 @@
 {
- "version": "1.6.6",
+ "version": "1.7.5",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "The best stream, first in the list",
+   "text": "Press Play and the list opens with the best stream at the top, marked, whichever addon it comes from, and the rest below."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Children's profiles, only children's titles again",
+   "text": "Changing to a child's profile now makes Films, Series, Discover and the platforms' pages again, and clears the last search: they showed what the grown-up's profile had loaded."
+  },
+  {
+   "icon": "wn_new",
+   "title": "The best stream, really the best",
+   "text": "“Best for this TV” no longer trusts the seeds a torrent claims: the app learns what torrents really give on your TV and line, and a heavy 4K it can’t keep up with is marked Too heavy."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Each platform, its own app",
+   "text": "Netflix, Prime Video, Disney+, HBO Max and the rest look like their own apps, with the real lists of your country: Netflix’s official Top 10 and JustWatch’s daily ones."
+  },
   {
    "icon": "wn_new",
    "title": "Kids profiles, only for children",
