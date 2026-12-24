@@ -1,6 +1,26 @@
 {
- "version": "1.7.5",
+ "version": "1.7.6",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "The film goes on where it was",
+   "text": "If the connection fails and the app has to load the film again, it goes on from the same moment instead of the beginning. A film paused for a long time holds on better too."
+  },
+  {
+   "icon": "wn_new",
+   "title": "The pointer presses what you see",
+   "text": "The remote's pointer no longer presses rows scrolled out of sight, a click or the wheel wakes the screen saver, and the seek bar follows your hand to the end."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Your Home, on all your devices",
+   "text": "The rows you arrange on Home now reach the other devices of your account, for each profile."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Lighter with memory",
+   "text": "Pictures on the screen no longer vanish when the TV runs short of memory, and closing a film frees everything it used."
+  },
   {
    "icon": "wn_new",
    "title": "The best stream, first in the list",
