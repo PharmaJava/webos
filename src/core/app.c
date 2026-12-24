@@ -244,7 +244,7 @@ static void tint_settle(TintJob *j) {
   if (cl && cl->s >= .3f) { accent_of(cl, NULL, c); arr = cJSON_CreateArray(); for (int i = 0; i < 4; i++) cJSON_AddItemToArray(arr, cJSON_CreateNumber(c[i])); cJSON_AddItemToObject(e, "logo", arr); } /* a logo in white or grey says nothing: the artwork then */
   cJSON *m = tint_mem(); cJSON_DeleteItemFromObject(m, j->id); cJSON_AddItemToObject(m, j->id, e);
   while (cJSON_GetArraySize(m) > 200) cJSON_DeleteItemFromArray(m, 0); /* oldest out */
-  store_set_node("tintMem2", cJSON_Duplicate(m, 1));
+  store_set_node("tintMem2", m);
   char id[SB_ID]; snprintf(id, sizeof id, "%s", j->id); j->id[0] = 0;
   if (scopeId[0] && !strcmp(scopeId, id)) accent_scope(scopeId, scopePoster, scopeLogo); /* the page waiting for it */
 }
@@ -1087,11 +1087,11 @@ static void ptr_frame(void) { if (!player_open()) ptrFilm = 0; if (player_open()
   if (!d || !d->focus || (PTR.hasHv && hit_same(d, &PTR.hv))) return;
   if (PTR.movedAt && now - PTR.movedAt < PTR_SETTLE) { PTR.dirty = 1; return; } /* the page is still moving under the pointer */
   d->focus(d->a, d->b); ptr_keep(d); }
-void app_pointer_move(float x, float y) { if (x == PTR.x && y == PTR.y) return; ptrSeenAt = NOW; PTR.x = x; PTR.y = y;
+void app_pointer_move(float x, float y) { if (x == PTR.x && y == PTR.y) return; ptrSeenAt = NOW; PTR.x = x; PTR.y = y; if (saver_on()) return;
   if (player_open()) { if (!ptrFilm) { ptr_hush(); return; } extern void player_ptr(int type, float x, float y); player_ptr(0, x, y); return; } /* (over the film: the controls follow it) */ if (ptr_tremor(NOW)) return; ptr_show(); idle_touch_by("pointer moved"); PTR.dirty = 1; }
 void app_pointer_button(int down, float x, float y) {
   double now = NOW; ptrSeenAt = now; PTR.x = x; PTR.y = y;
-  if (saver_on()) return; /* the screensaver covers the page: nothing under it is pressed */
+  if (saver_on()) { if (down) { saver_stop_for("pointer"); idle_touch(); PTR.eatUp = 1; } return; } /* a click wakes the screensaver without pressing what is under it */
   if (down) { ptr_show(); idle_touch();
     if (PTR.okKeyAt && now - PTR.okKeyAt < PTR_DEDUPE) { PTR.eatUp = 1; return; } /* the OK key of this same press came first */
     PTR.clickAt = now;
@@ -1110,9 +1110,9 @@ void app_pointer_button(int down, float x, float y) {
   const Hit *d = hit_at(x, y); if (d && hit_same(d, &PTR.act)) PTR.act.act(PTR.act.a, PTR.act.b); /* released on it: its own action */
 }
 /* the wheel = the Up/Down arrows (Left/Right for a sideways wheel), one per notch; it leaves the pointer out */
-void app_pointer_wheel(float dx, float dy) { double now = NOW; ptrSeenAt = now; if (saver_on()) return; if (!player_open()) ptr_show();
-  if (player_open()) { if (!ptrFilm) { ptrFilm = 1; PTR.on = 0; ptr_show(); extern void player_ptr(int type, float x, float y); player_ptr(0, PTR.x, PTR.y); fprintf(stderr, "[ptr] out over the film\n"); } return; } /* (Stremio Claude: the wheel over a film brings the pointer out) */ if (now - PTR.wheelAt < PTR_WHEEL || (!dx && !dy)) return; PTR.wheelAt = now; idle_touch(); int k = dy > 0 ? K_UP : dy < 0 ? K_DOWN : dx > 0 ? K_RIGHT : K_LEFT; key_core(app_mirror_key(k), 1, 0); key_core(k, 0, 0); }
-void app_pointer_system(int show) { if (!show) return; if (player_open()) { if (!ptrFilm) ptr_hush(); return; } ptr_show(); PTR.dirty = 1; } /* (Stremio Origin #134: what it points at, at once) Stremio Claude: the TV says the remote moved: it comes back, after Back too; the TV's "hidden" is not followed */
+void app_pointer_wheel(float dx, float dy) { double now = NOW; ptrSeenAt = now; if (saver_on()) { saver_stop_for("pointer"); idle_touch(); return; } if (!player_open()) ptr_show();
+  if (player_open()) { if (!ptrFilm) { ptrFilm = 1; PTR.on = 0; ptr_show(); extern void player_ptr(int type, float x, float y); player_ptr(0, PTR.x, PTR.y); fprintf(stderr, "[ptr] out over the film\n"); } return; } /* (Stremio Claude: the wheel over a film brings the pointer out) */ if (now - PTR.wheelAt < PTR_WHEEL || (!dx && !dy)) return; PTR.wheelAt = now; idle_touch(); int k = dy > 0 ? K_UP : dy < 0 ? K_DOWN : dx > 0 ? K_RIGHT : K_LEFT; key_core(k, 1, 0); key_core(k, 0, 0); }
+void app_pointer_system(int show) { if (!show || saver_on()) return; if (player_open()) { if (!ptrFilm) ptr_hush(); return; } ptr_show(); PTR.dirty = 1; } /* (Stremio Origin #134: what it points at, at once) Stremio Claude: the TV says the remote moved: it comes back, after Back too; the TV's "hidden" is not followed */
 void app_key(int k, int down, int repeat) {
   if (k == K_CURSOR_SHOW || k == K_CURSOR_HIDE) { if (down) app_pointer_system(k == K_CURSOR_SHOW); return; } /* a notice from the TV, not a key */
   if (k == K_INFO) { if (down && !repeat) { int on = strcmp(store_get("nerdStats", "false"), "true") != 0; store_set("nerdStats", on ? "true" : "false"); toast(on ? T("Stats for nerds on") : T("Stats for nerds off"), 1500, NULL); fprintf(stderr, "[app] Info: stats for nerds %s\n", on ? "on" : "off"); } return; } /* (the remote's Info key, wherever you are) */
