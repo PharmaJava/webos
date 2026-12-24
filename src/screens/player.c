@@ -2868,7 +2868,7 @@ static void finish_close(void) {
 #ifdef SB_PHONE
   { void pplat_fullscreen(int on); pplat_fullscreen(0); } /* upright again only once the player is gone (a failure keeps it sideways) */
 #endif
-  sync_stop(0); gfx_target_free(&handSnap); mo_set(&handA, 0); if (!keepVideo) video_unload(); keepVideo = 0; /* (back into its preview: it plays on there) */ asssubs_close(); relay_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; }
+  sync_stop(0); gfx_target_free(&handSnap); mo_set(&handA, 0); if (!keepVideo) video_unload(); keepVideo = 0; /* (back into its preview: it plays on there) */ asssubs_close(); picsubs_close(); pics_tex_drop(); relay_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; }
 #ifdef SB_PHONE
   if (P.isP2p || P.resolving) p2p_player_closed(); /* (a torrent downloading meanwhile keeps going) */
 #else
@@ -3233,17 +3233,17 @@ void player_tick(float dt) {
       fprintf(stderr, "[player] the TV never answered a seek to %.0f s (20 s without a sign): the film loaded again there\n", to);
       video_unload(); if (to > 1) P.startAt = to; P.live = 0; P.liveT0 = 0; P.didResume = 0; video_load(play_url()); return; } }
 #endif
-  if (P.dts.conv == 2 && !P.failed && (vs == VID_ERROR || (!video_live() && now_() - P.dts.convT0 > 25))) { dts_conv_failed(vs == VID_ERROR ? video_error() : "no picture after 25 s"); return; }
+  if (P.dts.conv == 2 && !P.failed && (vs == VID_ERROR || (!P.live && !video_live() && now_() - P.dts.convT0 > 25))) { dts_conv_failed(vs == VID_ERROR ? video_error() : "no picture after 25 s"); return; }
   if (P.dts.deferUntil) dts_defer_tick();
   if (vs == VID_ERROR && !P.failed && P.started && P.isP2p && !P.p2pRetried && p2p_moved_recently()) { /* the torrent's storage moved (a USB drive pulled out): the same stream once more, same moment */
-    P.p2pRetried = 1; P.startAt = P.lastPos > 0 ? P.lastPos : 0; P.didResume = 0; P.live = 0; fprintf(stderr, "[player] stream error after the torrent storage moved: again at %.0f s\n", P.startAt); video_load(P.url); tv_text_again(); vs = video_state(); }
+    P.p2pRetried = 1; P.startAt = P.lastPos > 0 ? P.lastPos : 0; P.didResume = 0; P.live = 0; P.liveT0 = 0; P.curAud = -1; P.autoAudDone = 0; fprintf(stderr, "[player] stream error after the torrent storage moved: again at %.0f s\n", P.startAt); video_load(P.url); tv_text_again(); vs = video_state(); }
   if (vs == VID_ERROR && !P.failed && P.started && live_reload("stream error")) vs = video_state();
   /* a channel whose stream loaded and never started (this TV's player buffering on, no error): its next stream, as an
      error would (the server noted, its streams tried last from now on) */
   if (liveLoadAt > 0 && live_title() && !P.isTrailer && P.started && !P.live && !P.failed && !video_live() && now_() - liveLoadAt > (getenv("SB_LIVE_WAIT") ? atof(getenv("SB_LIVE_WAIT")) : LIVE_START_WAIT) + liveExtra + (video_load_completed() ? 6 : 0)) {
     liveLoadAt = 0; fprintf(stderr, "[player] the channel's stream did not start in %.0f s (%.0f s more for a held decoder)\n", LIVE_START_WAIT, liveExtra); if (liveExtra <= 0 && !video_load_completed()) live_host_failed(P.url); fail(T("This channel isn't answering right now")); vs = video_state(); }
-  if (vs == VID_ERROR && !P.failed && P.started && P.relay[0] && !P.relayOff) { P.relayOff = 1; hproxy_tap_off(P.relay); fprintf(stderr, "[player] error through the relay: the file straight\n"); video_load(P.url); tv_text_again(); vs = video_state(); } /* (as before the relay) */
-  if (vs == VID_ERROR && !P.failed && P.started) { if (P.alt[0] && !P.altTried) { P.altTried = 1; fprintf(stderr, "[player] error, the fallback URL\n"); video_load(P.alt); tv_text_again(); } else { if (!P.errAt) P.errAt = now_(); if (!P.sizeTok || P.sizeAns || now_() - P.errAt > 4) fail(fail_reason()); } } /* the first URL failed: the same file the other way; the reason waits for the server's answer (4 s at most) */
+  if (vs == VID_ERROR && !P.failed && P.started && P.relay[0] && !P.relayOff) { P.relayOff = 1; hproxy_tap_off(P.relay); mkv_tap_off(mkv); P.startAt = P.lastPos > 1 ? P.lastPos : P.startAt; P.didResume = 0; P.live = 0; P.liveT0 = 0; P.curAud = -1; P.autoAudDone = 0; fprintf(stderr, "[player] error through the relay: the file straight at %.0f s\n", P.startAt); video_load(P.url); tv_text_again(); vs = video_state(); } /* (as before the relay) */
+  if (vs == VID_ERROR && !P.failed && P.started) { if (P.alt[0] && !P.altTried) { P.altTried = 1; P.startAt = P.lastPos > 1 ? P.lastPos : P.startAt; P.didResume = 0; P.live = 0; P.liveT0 = 0; P.curAud = -1; P.autoAudDone = 0; fprintf(stderr, "[player] error, the fallback URL at %.0f s\n", P.startAt); video_load(P.alt); tv_text_again(); } else { if (!P.errAt) P.errAt = now_(); if (!P.sizeTok || P.sizeAns || now_() - P.errAt > 4) fail(fail_reason()); } } /* the first URL failed: the same file the other way; the reason waits for the server's answer (4 s at most) */
   /* a channel that loaded and shows no picture 12 s on (it answers, then nothing: a dead origin behind a CDN, a key
      refused, a playlist that never moves): its next stream, as an error would; the preview gives up the same way */
   if (live_title() && !P.isTrailer && P.started && !P.live && !P.failed && P.vidAt && !video_live() && now_() - P.vidAt > 12) { P.vidAt = 0; fail(T("This channel isn't broadcasting right now")); }
