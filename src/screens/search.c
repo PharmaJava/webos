@@ -652,6 +652,9 @@ static void draw(void) {
   gfx_offset_pop(); gfx_opacity_pop(); gfx_clip_pop();
   gfx_offset_pop(); gfx_opacity_pop();
 }
+/* another person now (Who's watching): what the one before searched goes, never shown to the next (a child's profile
+   was shown the grown-up's results, kept for when Search opens again) */
+void search_forget(void) { if (!S.q[0] && !S.link[0] && !S.items.n) return; S.q[0] = 0; S.link[0] = 0; S.livePending = 0; live(); }
 void search_dev_query(const char *q) { snprintf(S.q, sizeof S.q, "%.40s", q); S.livePending = 0; live(); } /* (development: SB_OPEN="search:dune") */
 Screen searchScreen = { enter, leave, key, tick, draw, focused, NULL, text_in };
 /* "Play on TV" on the phone's page: the link plays at once, wherever the app is (only links sent after the page's
