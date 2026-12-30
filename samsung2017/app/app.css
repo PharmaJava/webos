@@ -1,5 +1,5 @@
 /* The look of the LG app, for Chromium 47 (Samsung 2017): no grid, no flex gap, no CSS variables, no backdrop blur.
-   The accent's colours are written by accent() in app.js (the <style id="acc"> of the page). */
+   Violet is written at the end; a platform's or a film's own colour is put on the thing in focus by tinge() in app.js. */
 @font-face { font-family: Inter; font-weight: 400; src: url(inter-400.woff2) format("woff2"); }
 @font-face { font-family: Inter; font-weight: 500; src: url(inter-500.woff2) format("woff2"); }
 @font-face { font-family: Inter; font-weight: 600; src: url(inter-600.woff2) format("woff2"); }
@@ -10,7 +10,7 @@ html { background: transparent; }
 html, body { width: 1920px; height: 1080px; overflow: hidden; color: #fff; font-family: Inter, "SamsungOne", "Tizen Sans", Arial, sans-serif; font-size: 28px; }
 body { background: #0c0b11; }
 body.playing { background: transparent; }
-#av { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; visibility: hidden; }
+#av { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; visibility: hidden; opacity: 0; clip: rect(0, 0, 0, 0); } /* never drawn: the TV puts a blue dot in its middle, over the film */
 body.playing #av { visibility: visible; }
 body.playing #ui { display: none; }
 .hide { display: none !important; }
@@ -229,3 +229,15 @@ input { width: 100%; height: 72px; font: 600 28px Inter, sans-serif; padding: 0 
 #spin { position: absolute; left: 460px; top: 420px; width: 1000px; text-align: center; font-size: 29px; line-height: 42px; font-weight: 600; text-shadow: 0 0 8px #000; }
 .ring { width: 84px; height: 84px; margin: 0 auto 26px; border-radius: 50%; border: 7px solid rgba(255,255,255,.22); border-top-color: #fff; animation: r 1s linear infinite; }
 @keyframes r { to { transform: rotate(360deg); } }
+
+/* ---- where one is. It has to be here and not written by the page: the TV drops a <style> made by app.js ---- */
+.card .p, .ep .p, .sw.on { background: #a87fff; }
+.item .t, .opt .v, .edl .kidt { color: #dac8ff; }
+.chip.on, .panel .chip.on { background: #61449e; color: #fff; }
+.btn.focus, .chip.focus, .panel .chip.focus, .item.focus, #menu .item.focus, .key.focus, .set.focus, .opt.focus, .top .f.focus, #obtns .ob.focus { background-color: #9064ea; background-image: linear-gradient(to bottom, #b895ff, #9064ea); border-color: #fff; color: #14111c; }
+.item.focus .d, .item.focus .warn, .item.focus .k, .item.focus .t, .opt.focus .d, .opt.focus .v, .set.focus .i { color: inherit; }
+.card.focus, .ep.focus .c, .rank.focus .card { border-color: #fff; box-shadow: 0 0 0 4px #b895ff, 0 14px 40px rgba(0, 0, 0, .7); }
+.round.focus .c { border-color: #fff; box-shadow: 0 0 0 5px #b895ff; }
+.who.focus .face, .who.focus .add, .top .me.focus { box-shadow: 0 0 0 6px #b895ff; }
+.pick.focus { border-color: #fff; box-shadow: 0 0 0 5px #b895ff; }
+input.focus { border-color: #fff; box-shadow: 0 0 0 4px #b895ff; }

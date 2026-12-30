@@ -58,6 +58,11 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
   *Run workflow* (desde aquí da 403; los temporales llevan `workflow_dispatch` y deben estar también en main).
 - **Samsung 2017: se oía pero no se veía** (0.3.0): AVPlay pinta la película detrás de la página y `<html>` tenía fondo opaco. Al
   reproducir nada puede tener fondo, tampoco `<html>`; `tests/run.js` lo comprueba («nothing covers the picture»).
+- **Samsung 2017: no se veía dónde estaba el foco** (0.4.0): los colores iban en un `<style>` escrito por `app.js` y la política de
+  una app empaquetada de Tizen (`style-src 'self'`) lo descarta. Estilos solo en `app/app.css` o en `elemento.style`; `tests/run.js`
+  sirve la app con esa política y comprueba en cada tecla que lo enfocado se distingue.
+- **Samsung 2017: punto azul en el centro de la película** (hasta 0.4.0): lo dibuja el `<object>` de AVPlay. Va con `opacity: 0` y
+  `clip`. Era visible en las capturas (un icono en el centro) y se dio por cosa de la prueba: todo lo raro de una captura se mira.
 - **Samsung 2017: avanzar dos veces seguidas volvía al principio** (hasta 0.3.0): la respuesta de un salto anterior borraba el nuevo.
   Las respuestas del reproductor, de la cuenta y de los addons se comprueban contra la película, el perfil y la cuenta de ese momento.
 - **Respuestas sin comprobar**: antes de decir que algo falta o está hecho, mirarlo (se dijo que el PR a Stremio Origin

@@ -66,6 +66,7 @@ const srv = http.createServer((q, r) => {
     if (u.pathname === '/launch') { eng.id = u.searchParams.get('id'); eng.up = 1; return r.end(); }
     if (u.pathname.includes('WEBAPIS')) return r.end(FAKE);
     const f = path.join(app, u.pathname === '/' ? 'index.html' : path.basename(u.pathname)); if (!fs.existsSync(f)) { r.statusCode = 404; return r.end(); }
+    r.setHeader('Content-Security-Policy', "default-src * data: blob:; script-src 'self'; style-src 'self'; object-src *"); /* what Tizen puts on a packaged app: no <style> written by the page */
     r.setHeader('Content-Type', { html: 'text/html', css: 'text/css', js: 'text/javascript', png: 'image/png', woff2: 'font/woff2' }[f.split('.').pop()]); r.end(fs.readFileSync(f)); });
 });
 /* the real answers, kept in the system's temporary folder so a second run is quick */
@@ -89,7 +90,12 @@ srv.listen(0, async () => {
     ws = new WebSocket(tabs[0].webSocketDebuggerUrl); await new Promise(r => ws.onopen = r); ws.onmessage = m => { const j = JSON.parse(m.data); if (wait[j.id]) wait[j.id](j.result || j); };
     const cdp = (method, params) => new Promise(r => { wait[++id] = r; ws.send(JSON.stringify({ id, method, params: params || {} })); });
     const ev = async e => (await cdp('Runtime.evaluate', { expression: e, returnByValue: true })).result.value;
-    const key = async (c, t) => { await ev(`(function(){var e=document.createEvent('Event');e.initEvent('keydown',true,true);e.keyCode=${c};(document.activeElement||document.body).dispatchEvent(e)})()`); await sleep(t || 60); };
+    const key = async (c, t) => { await ev(`(function(){var e=document.createEvent('Event');e.initEvent('keydown',true,true);e.keyCode=${c};(document.activeElement||document.body).dispatchEvent(e)})()`); await sleep(t || 60); const m = await ev(MARK); if (m) unmarked[m] = 1; };
+    /* where one is must be plain to see (0.4.0's marks were in a <style> the TV drops): without its focus the thing has to look
+       different in colour, border or shadow; being a little larger is not enough */
+    const unmarked = {}, MARK = `(function(){var s=SB.state(),P=s.P;s=s.stack[s.stack.length-1];var e=s&&s.focus;if(!e||!document.contains(e)||P&&!s.menu&&!s.bar1||!e.offsetWidth||e.style.backgroundImage||/def f/.test(e.className)&&!e.textContent)return '';
+      function look(){return [e].concat([].slice.call(e.querySelectorAll('.c,.card,.face,.add,.d'))).map(function(x){var c=getComputedStyle(x);return [c.backgroundImage,c.backgroundColor,c.borderTopColor,c.boxShadow].join()}).join('|')}
+      var a=look();e.classList.remove('focus');var b=look();e.classList.add('focus');return a===b?e.className+' '+e.textContent.slice(0,20):''})()`;
     const shot = async f => { await sleep(350); fs.writeFileSync(path.join(shots, f + '.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); };
     const cur = () => ev(`(function(){var s=SB.state().stack;s=s[s.length-1];return s.focus?s.focus.textContent:''})()`), txt = () => ev('document.body.innerText'), log = () => ev('webapis.avplay.log.join("|")');
     const U = 38, D = 40, L = 37, R = 39, OK = 13, B = 10009;
@@ -156,6 +162,8 @@ srv.listen(0, async () => {
     await until(/Ana/, L, 3); await key(OK, 300); for (const c of [49, 49, 49, 49]) await key(c); await sleep(300); ok(/PIN incorrecto/.test(await txt()), 'a wrong code'); await shot('15b-pin'); await key(B, 200); await until(/Añadir/, R, 4); await key(OK, 300); ok(/PIN de Ana/.test(await txt()), 'and nobody makes or changes a profile without it'); await key(B, 200);
     await cdp('Page.reload'); await sleep(3500); ok(/¿Quién está viendo\?/.test(await txt()), 'a new start asks again'); await until(/Ana/, L, 3); await key(B, 300); ok(/¿Quién está viendo\?/.test(await txt()), 'Back does not get round the code'); await key(OK, 300); for (const c of [49, 50, 51, 52]) await key(c); await sleep(2500); ok(/Seguir viendo|Plataformas/.test(await txt()) && /Descubrir/.test(await txt()) && !/Infantil 60/.test(await rowT()), 'the right code opens it, with everything loaded again');
     }
+    ok(!Object.keys(unmarked).length, 'one always sees where one is (' + (Object.keys(unmarked).slice(0, 6).join('; ') || 'everywhere') + ')');
+    ok(await ev(`(function(){var c=getComputedStyle(document.getElementById('av'));return c.opacity+c.clip})()`) === '0rect(0px 0px 0px 0px)', 'the player\'s own mark in the middle of the screen is not drawn');
     ok(!/Error:/.test(await ev(`document.getElementById('toast').textContent`)), 'no script error');
     ok(!asked.some(u => /^http:\/\/(?!v\.test|127\.0\.0\.1)/.test(u)) && !eng.got.some(u => /api\.strem\.io/.test(u)), 'nothing of the account leaves unencrypted');
   } catch (e) { if (e !== 'live') { fails++; console.log('FAIL', e); } }

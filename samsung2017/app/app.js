@@ -2,7 +2,7 @@
    Chromium 47: ES5 only (tests/run.sh checks it). Films play in Samsung's own player (webapis.avplay). */
 (function () {
 'use strict';
-var VERSION = '0.4.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
+var VERSION = '0.4.1', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
 var D = window.SBD, AV = null; try { AV = window.webapis && window.webapis.avplay || null; } catch (e) {}
 function $(id) { return document.getElementById(id); }
 function noop() {}
@@ -92,13 +92,17 @@ function toast(t) { var e = $('toast'); e.textContent = t; e.classList.remove('h
 var ACC = '#9d6dff', accNow = '';
 function rgb(h) { return [1, 3, 5].map(function (i) { return parseInt(h.substr(i, 2), 16); }); }
 function mix(c, d, k) { return 'rgb(' + c.map(function (v, i) { return Math.round(v + (d[i] - v) * k); }).join(',') + ')'; }
+/* app.css has everything in violet; another colour goes straight onto the thing in focus. Never a <style> written here: the TV
+   drops it (a packaged app's policy allows only its own files), and 0.4.0 showed no focus at all */
+var PAINT = null, PAINTED = [];
 function accent(h) {
-  h = h || ACC; if (h === accNow) return; accNow = h; var c = rgb(h), l = (c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11) / 255, W = [255, 255, 255], B = [0, 0, 0], ink = l > 0.36 ? '#14111c' : '#fff', soft = mix(c, W, 0.62);
-  var fill = 'background:linear-gradient(to bottom,' + mix(c, W, 0.28) + ',' + mix(c, B, 0.08) + ');border-color:' + soft + ';color:' + ink;
-  $('acc').textContent = '.btn.focus,.chip.focus,.item.focus,#menu .item.focus,.key.focus,.set.focus,.opt.focus,.top .f.focus,#obtns .ob.focus{' + fill + '}' +
-    '.item.focus .d,.item.focus .warn,.item.focus .k,.opt.focus .d,.opt.focus .v,.set.focus .i,.item.focus .t{color:' + ink + '}' +
-    '.card.focus,.ep.focus .c,.round.focus .c,.rank.focus .card,input.focus{border-color:' + soft + '}.who.focus .face,.top .me.focus{box-shadow:0 0 0 5px ' + soft + '}' +
-    '.card .p,.ep .p,.sw.on{background:' + mix(c, W, 0.12) + '}.item .t,.opt .v,.edl .kidt{color:' + soft + '}.chip.on{background:' + mix(c, B, 0.38) + ';color:#fff}';
+  h = h || ACC; if (h === accNow) return; accNow = h; PAINT = null;
+  if (h !== ACC) { var c = rgb(h), l = (c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11) / 255, W = [255, 255, 255], B = [0, 0, 0]; PAINT = { bg: 'linear-gradient(to bottom,' + mix(c, W, 0.28) + ',' + mix(c, B, 0.08) + ')', edge: mix(c, W, 0.62), ink: l > 0.36 ? '#14111c' : '#fff' }; }
+  if (stack.length && top().focus) tinge(top().focus);
+}
+function tinge(e) {
+  PAINTED.forEach(function (x) { x.style.backgroundImage = x.style.borderColor = x.style.color = ''; }); PAINTED = []; if (!PAINT || !e || !/\b(btn|chip|item|key|set|opt|ico|nav|ob)\b/.test(e.className)) return;
+  e.style.backgroundImage = PAINT.bg; e.style.borderColor = PAINT.edge; e.style.color = PAINT.ink; PAINTED.push(e);
 }
 /* the liveliest colour of a picture that lets itself be read (Metahub's do) */
 function tint(url, cb) {
@@ -138,7 +142,7 @@ function groupOf(e) { while (e && !(e.classList && e.classList.contains('g'))) e
 function focus(e, s) {
   s = s || top(); if (!e) return;
   if (s.focus) { s.focus.classList.remove('focus'); if (s.focus.blur && s.focus !== e) s.focus.blur(); }
-  s.focus = e; e.classList.add('focus'); var g = groupOf(e); g._last = e;
+  s.focus = e; e.classList.add('focus'); tinge(e); var g = groupOf(e); g._last = e;
   scrollTo(s, g, e); if (g._onfocus) g._onfocus(e); if (s.onfocus) s.onfocus(e, g);
 }
 function focusFirst(s) { var e = s.el.querySelector('.f.def') || s.el.querySelector('.f'); if (e) focus(e, s); }
@@ -683,7 +687,7 @@ function dress(o) {
 }
 function goNext() { var o = P.o, n = nextEp(o); if (!n) return; save(true); stop(true); back(); streams(o.meta, n.id, n, 0); }
 function onBar() { if (OB || !P || !P.ready) return; OB = { el: $('osd'), focus: null, bar1: 1 }; stack.push(OB); focus($('obtns').querySelector('.f'), OB); osd(P.paused); }
-function offBar() { if (!OB) return; var i = stack.indexOf(OB); if (i >= 0) stack.splice(i, 1); if (OB.focus) OB.focus.classList.remove('focus'); OB = null; }
+function offBar() { if (!OB) return; var i = stack.indexOf(OB); if (i >= 0) stack.splice(i, 1); if (OB.focus) { OB.focus.classList.remove('focus'); tinge(null); } OB = null; }
 function isEng(o) { return o.src.url.indexOf(ENG) === 0; }
 function mb(b) { return (b / 1e6).toFixed(1).replace('.', ',') + ' MB/s'; }
 /* a torrent: the engine is started, told the trackers, and the player only opens it once its beginning and end are here */

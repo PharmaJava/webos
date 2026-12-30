@@ -3,7 +3,8 @@
 Las Samsung de 2017 (series MU, Q7F, Q8F, Q9F...) no tienen .NET, así que la app nativa de la rama `samsung` no arranca en
 ellas. Esta es otra app, web, con el aspecto de la de LG, escrita para su navegador (Chromium 47: solo ES5, sin variables CSS ni grid) y
 su reproductor (AVPlay). Probada en una UE55MU6405 con la 0.3.0: instala, entra y
-reproduce, pero sin imagen (arreglado en la 0.4.0, falta verlo en la TV).
+reproduce, pero sin imagen. Con la 0.4.0: se ve, pero no se veía dónde está el foco y salía un punto azul en el centro (arreglado
+en la 0.4.1, falta verlo en la TV).
 
 - Tiene: entrar con un código, Inicio, Descubrir, Películas, Series, Anime, biblioteca, plataformas (Netflix, Prime Video...), Buscar, seguir viendo, biblioteca, fuentes ordenadas para esta TV,
   audio y subtítulos, siguiente episodio y una pantalla de comprobación.
