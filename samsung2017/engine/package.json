@@ -1,0 +1,4 @@
+{ "name": "sb2017-engine", "version": "0.2.0", "private": true, "license": "GPL-3.0",
+  "scripts": { "build": "node build.js" },
+  "dependencies": { "torrent-stream": "1.2.1" },
+  "devDependencies": { "browserify": "17.0.1", "@babel/core": "7.26.0", "@babel/preset-env": "7.26.0", "bittorrent-tracker": "8.0.0", "create-torrent": "3.33.0", "acorn": "8.14.0" } }

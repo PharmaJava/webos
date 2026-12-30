@@ -2,7 +2,7 @@
    Chromium 47: ES5 only (tests/run.sh checks it). Films play in Samsung's own player (webapis.avplay). */
 (function () {
 'use strict';
-var VERSION = '0.1.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
+var VERSION = '0.2.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
 var AV = null; try { AV = window.webapis && window.webapis.avplay || null; } catch (e) {}
 function $(id) { return document.getElementById(id); }
 function noop() {}
@@ -319,13 +319,34 @@ function judge(st) {
   if (/\b(HD)?(CAM|TS|TELESYNC|SCREENER)(Rip)?\b/.test(t)) o.score -= 45;
   if (/\[(RD|AD|PM|TB|DL|OC)\+\]|⚡/.test(t)) o.score += 25; else if (/\[(RD|AD|PM|TB|DL|OC) download\]|⏳|⬇/i.test(t)) { o.score -= 40; o.warn.push('hay que descargarla antes'); }
   if (/castellano|espa[nñ]ol|spanish|🇪🇸/i.test(t)) o.score += 10; else if (/latino|🇲🇽/i.test(t)) o.score += 5;
+  if (st.infoHash && !st.url) { /* a torrent: enough people, and a size this TV's engine keeps up with. A listing's seeds are a claim, not a promise */
+    var m = /(?:👤|seed\w*\s*:?|semillas\s*:?)\s*(\d+)/i.exec(t); o.seeds = m ? +m[1] : null; o.tor = 1; o.score -= 6;
+    if (o.seeds !== null) { if (o.seeds < 3) { o.score -= 40; o.warn.push('casi nadie la comparte'); } else if (o.seeds < 12) o.score -= 15; else if (o.seeds >= 50) o.score += 8; }
+    if (gb > 12) { o.score -= 20; if (gb <= 30) o.warn.push('grande para un torrent: puede cortarse'); } else if (gb > 6) o.score -= 5;
+    if (o.res === 2160) o.score -= 8;
+  }
   var ph = st.behaviorHints && st.behaviorHints.proxyHeaders; if (ph && ph.request && Object.keys(ph.request).some(function (k) { return !/^user-agent$/i.test(k); })) { o.score -= 30; o.warn.push('pide cabeceras que esta TV no puede enviar'); }
   return o;
+}
+/* ---- the torrent engine: this package's own service, in the TV's Node.js (service.js, from engine/engine.js) ---- */
+var ENG = 'http://127.0.0.1:11499', engOk = null;
+function engine(cb) {
+  var asked = 0, t0 = Date.now();
+  (function ping() {
+    json('GET', ENG + '/status', null, function (e, j) {
+      if (!e && j && j.version) { engOk = j; if (cb) cb(null, j); return; }
+      if (!asked) { asked = 1; try { var id = window.tizen.application.getCurrentApplication().appInfo.packageId + '.Engine';
+        window.tizen.application.launchAppControl(new window.tizen.ApplicationControl('http://tizen.org/appcontrol/operation/service'), id, noop, function (x) { asked = 'La TV no ha arrancado el motor: ' + (x && (x.message || x.name)); }); } catch (x) { asked = 'La TV no ha arrancado el motor: ' + (x.message || x.name); } }
+      if (Date.now() - t0 > 15000) { engOk = null; if (cb) cb(typeof asked === 'string' ? asked : 'El motor de torrents no responde'); return; }
+      setTimeout(ping, 700);
+    }, 3000);
+  })();
 }
 function server() { return (get('server', '') || '').replace(/\/+$/, ''); }
 function urlOf(st) {
   if (st.url && /^https?:/i.test(st.url)) return st.url;
-  if (st.infoHash && server()) return server() + '/' + String(st.infoHash).toLowerCase() + '/' + (st.fileIdx === undefined || st.fileIdx === null ? -1 : st.fileIdx);
+  if (st.infoHash && !server()) return /^[0-9a-f]{40}$/i.test(st.infoHash) ? ENG + '/play/' + String(st.infoHash).toLowerCase() + '/' + (st.fileIdx === undefined || st.fileIdx === null ? -1 : st.fileIdx) : null;
+  if (st.infoHash) return server() + '/' + String(st.infoHash).toLowerCase() + '/' + (st.fileIdx === undefined || st.fileIdx === null ? -1 : st.fileIdx);
   return null;
 }
 function streams(meta, vid, ep, at) {
@@ -340,13 +361,13 @@ function streams(meta, vid, ep, at) {
       all.slice(0, 60).forEach(function (x, i) {
         var r = act(el('div', 'item', null, g), function () { play({ meta: meta, vid: vid, ep: ep, at: at, src: x, title: name }); }); r._x = x;
         var h = el('div', 't', null, r); if (!i) el('span', 'tag', 'Recomendada', h);
-        h.appendChild(document.createTextNode([x.j.res ? (x.j.res === 2160 ? '4K' : x.j.res + 'p') : '', x.j.gb ? x.j.gb.toFixed(1) + ' GB' : '', x.from].filter(Boolean).join('  ·  ')));
+        h.appendChild(document.createTextNode([x.j.res ? (x.j.res === 2160 ? '4K' : x.j.res + 'p') : '', x.j.gb ? x.j.gb.toFixed(1) + ' GB' : '', x.j.tor ? 'Torrent' + (x.j.seeds !== null ? ' (' + x.j.seeds + ' compartiendo)' : '') : '', x.from].filter(Boolean).join('  ·  ')));
         if (x.j.warn.length) el('div', 'warn', x.j.warn.join(' · '), r);
         el('div', 'dim', [x.st.name, x.st.title || x.st.description].filter(Boolean).join('\n'), r); if (keep === x) s.focus = r;
       });
       var f = s.focus; s.focus = null; if (f) focus(f, s); else focusFirst(s);
       var m = left > 0 ? 'Buscando fuentes… (' + all.length + ')' : all.length + ' fuentes';
-      if (tor) m += '  ·  ' + tor + ' torrents ocultos: esta TV los necesita a través de un servidor (Ajustes)';
+      if (tor) m += '  ·  ' + tor + ' torrents que esta TV no puede abrir';
       if (!left && bad.length) m += '  ·  sin respuesta: ' + bad.join(', ');
       if (!left && !l.length && !all.length) m = 'Ningún addon de la cuenta da fuentes para este título';
       info.textContent = m;
@@ -358,7 +379,7 @@ function streams(meta, vid, ep, at) {
 }
 
 /* ---- player ---- */
-var P = null, osdT;
+var P = null, osdT, HINT = $('hint').textContent;
 function langName(c) { c = String(c || '').toLowerCase(); var n = { spa: 'Español', es: 'Español', esp: 'Español', spl: 'Español (Latinoamérica)', 'es-419': 'Español (Latinoamérica)', eng: 'Inglés', en: 'Inglés', fre: 'Francés', fra: 'Francés', fr: 'Francés', ita: 'Italiano', it: 'Italiano', por: 'Portugués', pt: 'Portugués', pob: 'Portugués (Brasil)', ger: 'Alemán', deu: 'Alemán', de: 'Alemán', cat: 'Catalán', ca: 'Catalán', jpn: 'Japonés', ja: 'Japonés', und: 'Sin indicar' }; return n[c] || c || 'Sin indicar'; }
 function spin(t) { $('spin').classList[t === null ? 'add' : 'remove']('hide'); $('spint').textContent = t || ''; }
 function osd(stay) { $('osd').classList.remove('hide'); $('sub').classList.add('up'); clearTimeout(osdT); if (!stay) osdT = setTimeout(function () { if (P && !P.paused && P.seek === null) { $('osd').classList.add('hide'); $('sub').classList.remove('up'); } }, 4000); }
@@ -367,10 +388,35 @@ function play(o) {
   if (!AV) { toast('Este dispositivo no tiene el reproductor de Samsung'); return; }
   P = { o: o, pos: o.at || 0, dur: 0, paused: false, seek: null, cues: null, delay: 0, sub: 'off', ready: false, tried: false, saveAt: 0, item: null };
   document.body.classList.add('playing'); $('player').classList.remove('hide'); $('menu').classList.add('hide'); $('sub').textContent = ''; $('osdt').textContent = o.title; tick(); osd(true); spin('Abriendo…'); saver(false);
-  open(o.src.url, P.pos); var me = P;
+  var me = P; if (isEng(o)) torrent(o); else open(o.src.url, P.pos);
   /* the account's own copy read first: what is saved while playing starts from it */
   api('datastoreGet', { collection: 'libraryItem', ids: [o.meta.id], all: false }, function (err, r) { if (P === me && !err && r) P.item = r[0] || newItem(o.meta); });
   P.subs = (o.src.st.subtitles || []).slice(); addons().filter(function (a) { return serves(a, 'subtitles', o.meta.type, o.vid); }).forEach(function (a) { ask(a, 'subtitles', o.meta.type, o.vid, {}, function (e, j) { if (P === me && !e && j) P.subs = P.subs.concat(j.subtitles || []); }); });
+}
+function isEng(o) { return o.src.url.indexOf(ENG) === 0; }
+function mb(b) { return (b / 1e6).toFixed(1).replace('.', ',') + ' MB/s'; }
+/* a torrent: the engine is started, told the trackers, and the player only opens it once its beginning and end are here */
+function torrent(o) {
+  var me = P, st = o.src.st, m = /\/play\/(\w+)\/(-?\d+)/.exec(o.src.url), t0 = Date.now(), q = (st.sources || []).filter(function (x) { return /^tracker:/.test(x); }).slice(0, 20).map(function (x) { return 'tr=' + encodeURIComponent(x.slice(8)); }), f = (st.behaviorHints || {}).filename; if (f) q.push('f=' + encodeURIComponent(f));
+  spin('Preparando el motor de torrents…');
+  function no(why) { if (P === me) { stop(); toast(why); } }
+  engine(function (e) {
+    if (P !== me) return; if (e) { no(e); return; } spin('Buscando quién comparte la película…');
+    json('GET', ENG + '/open/' + m[1] + '/' + m[2] + (q.length ? '?' + q.join('&') : ''), null, function (e2) { if (P !== me) return; if (e2) { no('El motor de torrents ha fallado: ' + e2); return; } poll(); });
+  });
+  function poll() {
+    json('GET', ENG + '/status', null, function (e, j) {
+      if (P !== me) return;
+      if (!e && j) { P.eng = j;
+        if (!P.opened) {
+          if (j.ready) { P.opened = 1; spin('Abriendo…'); open(o.src.url, P.pos); }
+          else if (Date.now() - t0 > (j.meta && j.speed > 50000 ? 180000 : 75000)) { no(j.peers ? 'Este torrent va demasiado lento. Prueba con otro.' : 'No se ha encontrado a nadie que comparta este torrent. Prueba con otro.'); return; }
+          else spin(!j.peers ? 'Buscando quién comparte la película…' : (j.meta ? 'Descargando el principio…  ' : 'Conectando…  ') + j.peers + ' conectados · ' + mb(j.speed));
+        } else tick();
+      } else if (!P.opened && Date.now() - t0 > 90000) { no('El motor de torrents no responde'); return; }
+      P.pollT = setTimeout(poll, P.opened ? 3000 : 1000);
+    }, 5000);
+  }
 }
 function closeAv() { try { AV.stop(); } catch (e) {} try { AV.close(); } catch (e) {} }
 function open(url, at) {
@@ -379,7 +425,7 @@ function open(url, at) {
   try {
     AV.open(url); AV.setListener({
       onbufferingstart: function () { if (P === me) spin('Cargando…'); },
-      onbufferingprogress: function (p) { if (P === me && P.ready) spin('Cargando… ' + p + ' %'); },
+      onbufferingprogress: function (p) { if (P === me && P.ready) spin('Cargando… ' + p + ' %' + (P.eng ? '  ·  ' + P.eng.peers + ' conectados · ' + mb(P.eng.speed) : '')); },
       onbufferingcomplete: function () { if (P === me) spin(null); },
       oncurrentplaytime: function (t) { if (P === me && P.ready && P.seek === null) { P.pos = +t; tick(); } },
       onstreamcompleted: function () { if (P === me) ended(); },
@@ -389,7 +435,7 @@ function open(url, at) {
     try { AV.setDisplayRect(0, 0, 1920, 1080); AV.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX'); } catch (e) {}
     if (P.o.src.j.res === 2160) try { AV.setStreamingProperty('SET_MODE_4K', 'TRUE'); } catch (e) {}
     var ph = (P.o.src.st.behaviorHints || {}).proxyHeaders, rq = ph && ph.request || {}; Object.keys(rq).forEach(function (k) { if (/^user-agent$/i.test(k)) try { AV.setStreamingProperty('USER_AGENT', rq[k]); } catch (e) {} });
-    clearTimeout(P.openT); P.openT = setTimeout(function () { if (P === me && !P.ready && P.url === url) failed('tarda demasiado'); }, 60000);
+    clearTimeout(P.openT); P.openT = setTimeout(function () { if (P === me && !P.ready && P.url === url) failed('tarda demasiado'); }, isEng(P.o) ? 120000 : 60000);
     AV.prepareAsync(function () {
       if (P !== me || P.url !== url) return; clearTimeout(P.openT);
       try { P.dur = AV.getDuration() || 0; } catch (e) {} if (P.dur && at > P.dur - 15000) at = 0;
@@ -401,12 +447,13 @@ function open(url, at) {
 /* one more try with the address a redirect leads to (players of these years do not always follow it) */
 function failed(why) {
   var me = P, u = P.o.src.url; clearTimeout(P.openT); closeAv();
+  if (!P.tried && isEng(P.o)) { P.tried = true; spin('Probando otra vez…'); setTimeout(function () { if (P === me) open(u, P.pos); }, 1500); return; }
   if (!P.tried) { P.tried = true; spin('Probando otra vez…'); var done = 0, x = new XMLHttpRequest(), to = function (v) { if (done || P !== me) return; done = 1; try { x.abort(); } catch (e) {} open(v || u, P.pos); };
     try { x.open('GET', window.SB_FWD ? window.SB_FWD(u) : u, true); x.setRequestHeader('Range', 'bytes=0-1'); x.timeout = 15000; x.onreadystatechange = function () { if (x.readyState >= 2) to(x.responseURL); }; x.onerror = x.ontimeout = function () { to(); }; x.send(); } catch (e) { to(); } return; }
   stop(); toast('No se ha podido reproducir esta fuente (' + why + '). Prueba con otra.');
 }
 function tick() {
-  var t = P.seek === null ? P.pos : P.seek; $('fill').style.width = (P.dur ? Math.min(100, t / P.dur * 100) : 0) + '%'; $('cur').textContent = (P.paused ? '❚❚ ' : '') + when(t); $('dur').textContent = P.dur ? when(P.dur) : '';
+  var t = P.seek === null ? P.pos : P.seek; $('fill').style.width = (P.dur ? Math.min(100, t / P.dur * 100) : 0) + '%'; $('cur').textContent = (P.paused ? '❚❚ ' : '') + when(t); $('dur').textContent = P.dur ? when(P.dur) : ''; if (P.eng) $('hint').textContent = 'Torrent: ' + P.eng.peers + ' conectados · ' + mb(P.eng.speed) + ' · ▼ audio y subtítulos';
   if (P.cues) { var c = P.cues, k = P.pos - P.delay, out = [], i; for (i = 0; i < c.length && c[i].a <= k; i++) if (c[i].b > k) out.push(c[i].t); var s = out.join('\n'); if ($('sub').textContent !== s) $('sub').textContent = s; }
   if (P.ready && P.pos > 5000 && Date.now() - P.saveAt > 60000) save();
 }
@@ -420,7 +467,7 @@ function save(end) {
 function nextEp(o) { if (o.meta.type === 'movie') return null; var l = epsOf(o.meta), i; for (i = 0; i < l.length; i++) if (l[i].id === o.vid) { var n = l[i + 1]; return n && epId(n) > 0 && !(n.released && new Date(n.released) > new Date()) ? n : null; } return null; }
 function ended() { var o = P.o, n = nextEp(o); save(true); stop(true); if (n) { back(); streams(o.meta, n.id, n, 0); toast('Siguiente episodio: elige la fuente'); } }
 function stop(saved) {
-  if (!P) return; if (top().menu) shut(); if (!saved && P.pos > 5000) save(P.dur > 0 && P.pos > P.dur * 0.93); var p = P; P = null; clearTimeout(p.openT); clearTimeout(p.seekT); clearTimeout(p.subT); closeAv(); saver(true);
+  if (!P) return; if (top().menu) shut(); if (!saved && P.pos > 5000) save(P.dur > 0 && P.pos > P.dur * 0.93); var p = P; P = null; clearTimeout(p.openT); clearTimeout(p.pollT); $('hint').textContent = HINT; if (isEng(p.o)) json('GET', ENG + '/stop', null, noop, 5000); clearTimeout(p.seekT); clearTimeout(p.subT); closeAv(); saver(true);
   document.body.classList.remove('playing'); $('player').classList.add('hide'); $('spin').classList.add('hide');
   if (!saved && p.ready) { p.o.at = p.pos; back(); }
 }
@@ -461,7 +508,7 @@ function settings() {
     menu(s, 4); el('h2', '', 'Cuenta', s.body); var g = group(s.body); el('div', 'dim', get('email', ''), g).style.marginBottom = '14px';
     act(el('span', 'btn', 'Actualizar addons y biblioteca', g), function () { toast('Actualizando…'); syncAddons(function (e) { syncLib(function (f) { toast(e || f ? 'No se ha podido actualizar: ' + (e || f) : 'Actualizado: ' + addons().length + ' addons'); }); }); });
     var sure = 0; act(el('span', 'btn', 'Cerrar sesión', g), function () { if (!sure) { sure = 1; toast('Pulsa otra vez para cerrar la sesión en esta TV'); setTimeout(function () { sure = 0; }, 5000); return; } json('POST', API + 'logout', { authKey: get('key', null) }, noop); signedOut(); });
-    el('h2', '', 'Servidor de Stremio para torrents (opcional)', s.body); el('div', 'dim', 'La dirección de un ordenador de casa con Stremio abierto, por ejemplo http://192.168.1.20:11470', s.body).style.marginBottom = '14px';
+    el('h2', '', 'Usar un ordenador para los torrents (opcional)', s.body); el('div', 'dim', 'La TV ya reproduce torrents sola. Si va justa, escribe la dirección de un ordenador de casa con Stremio abierto: http://192.168.1.20:11470', s.body).style.marginBottom = '14px';
     var g2 = group(s.body), i = el('input', '', null, g2); i.type = 'text'; i.value = get('server', ''); act(i, function () { i.focus(); }); s.input = i;
     s.search = function () { var v = i.value.trim(); if (v && !/^https?:\/\//i.test(v)) v = 'http://' + v; if (v && !/:\d+\/*$/.test(v) && /^http:/i.test(v)) v = v.replace(/\/+$/, '') + ':11470'; i.value = v; set('server', v); if (!v) { toast('Sin servidor'); return; } json('GET', v.replace(/\/+$/, '') + '/settings', null, function (e) { toast(e ? 'Guardado, pero ese servidor no responde' : 'Servidor conectado'); }, 6000); };
     el('h2', '', 'Diagnóstico', s.body); var g3 = group(s.body); act(el('span', 'btn', 'Comprobar conexión', g3), function () { checks(); }); el('div', 'dim', 'Versión ' + VERSION + ' (de prueba)', s.body);
@@ -476,6 +523,7 @@ function checks() {
     line('TV')(true, [safe(function () { return window.webapis.productinfo.getRealModel(); }), safe(function () { return window.webapis.productinfo.getFirmware(); }), 'Tizen ' + safe(function () { return window.tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version'); })].join(' · '));
     line('Navegador')(true, (/Chrom\w+\/[\d.]+/.exec(navigator.userAgent) || ['desconocido'])[0]);
     line('Reproductor de Samsung')(!!AV, AV ? 'disponible ' + safe(function () { return AV.getVersion(); }) : 'no está');
+    var en = line('Motor de torrents'); engine(function (e, j) { en(!e, e || 'bien (' + j.version + ', Node ' + j.node + ')'); });
     function net(n, u) { var l = line(n), t = Date.now(); xhr('GET', u, null, function (e, b, x) { var up = x && x.status > 0; l(up, up ? 'bien (' + (Date.now() - t) + ' ms)' : e); }, 15000); }
     net('Cuenta de Stremio', 'https://api.strem.io/'); net('Inicio con código', LINK + 'read?code=0000');
     var im = line('Carteles'), p = new Image(); p.onload = function () { im(true, 'bien'); }; p.onerror = function () { im(false, 'no cargan'); }; var pu = 'https://images.metahub.space/poster/small/tt0111161/img'; p.src = window.SB_FWD ? window.SB_FWD(pu) : pu;
@@ -501,7 +549,7 @@ function start(fresh) {
   if (!get('key', null)) { login(); return; }
   var s = screen(function (s) { s.body.className += ' login'; pic('logo.png', s.body, 'logo'); s.m = el('div', 'msg', 'Cargando tu cuenta…', s.body); }, true), left = 2, bad = null;
   function done(e) { bad = bad || e; if (--left || s.dead) return; if (!addons().length) { s.m.textContent = 'No se ha podido cargar la cuenta: ' + bad; var g = group(s.body); act(el('span', 'btn', 'Reintentar', g), function () { start(true); }); act(el('span', 'btn', 'Comprobar conexión', g), checks); focusFirst(s); return; } home(); if (bad) toast('Algo no se ha podido actualizar: ' + bad); }
-  syncAddons(done); syncLib(done); if (fresh) api('getUser', {}, function (e, r) { if (r && r.email) set('email', r.email); });
+  engine(); syncAddons(done); syncLib(done); if (fresh) api('getUser', {}, function (e, r) { if (r && r.email) set('email', r.email); });
 }
 
 /* ---- the remote ---- */

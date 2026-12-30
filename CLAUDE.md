@@ -63,6 +63,8 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
 
 - Samsung de 2017 (Tizen 3.0, sin .NET): app web aparte en `samsung2017/` (Chromium 47: solo ES5). El tpk de la rama `samsung`
   no arranca ahí. Versión propia en `app/app.js` y `app/config.xml`; pasar `tests/run.js` en un Chromium 47 antes de repartirla.
+  Los torrents van en `engine/engine.js` (Node 4.4.3 de la TV; se rehace `app/service.js` con `npm run build`) y se prueban con
+  `engine/test.js`. Sin torrents la app no le sirve al usuario: no repartir una versión que no los tenga.
 - Antes de compilar o publicar una versión, explica al usuario qué vas a cambiar y espera su visto bueno.
 - Versión: `pkg/appinfo.json` (LG y Android TV), `tizentv/tizen-manifest.xml` (Samsung),
   `android-phone/app/build.gradle` (`versionCode` x*10000+y*100+z y `versionName`, móvil).

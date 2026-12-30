@@ -6,8 +6,13 @@ su reproductor (AVPlay). **Versión de prueba: no se ha probado todavía en una 
 
 - Tiene: entrar con un código, Inicio, Películas, Series, Buscar, seguir viendo, biblioteca, fuentes ordenadas para esta TV,
   audio y subtítulos, siguiente episodio y una pantalla de comprobación.
-- No tiene: torrents por sí sola (solo con un ordenador de casa con Stremio abierto, en Ajustes), proxy tipo Cloudflare,
-  perfiles ni filtro infantil. Lo que se ve se guarda en la biblioteca principal de la cuenta.
+- Torrents: los abre la propia TV. `app/service.js` es un servicio que corre en su Node.js 4.4.3 (lo hace también TizenBrew en
+  Tizen 3.0), busca en trackers y DHT, guarda en memoria solo unos 100 MB alrededor de lo que se ve y lo sirve al reproductor
+  en 127.0.0.1:11499. Opcional: la dirección de un ordenador con Stremio abierto, si la TV va justa.
+- No tiene: proxy tipo Cloudflare, perfiles ni filtro infantil. Lo que se ve se guarda en la biblioteca principal de la cuenta.
+
+El motor se cambia en `engine/engine.js` y se rehace con `cd engine && npm ci && npm run build` (escribe `app/service.js`);
+su prueba, con un enjambre local: `node engine/test.js <node 4.4.3>`.
 
 Empaquetar: `samsung2017/build.sh`. Instalar: Apps2Samsung, eligiendo el `.wgt`.
 Probar: `xvfb-run -s "-screen 0 1920x1080x24" node samsung2017/tests/run.js <chromium 47> <carpeta de capturas>`.
