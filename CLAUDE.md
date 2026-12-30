@@ -56,6 +56,10 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
   push, comprobar que arranca (`gh api repos/PharmaJava/webos/actions/runs`); si no, pedir al usuario que mire
   Settings → Actions del repo. Activarlo no relanza los push de antes: hace falta un push nuevo (con un cambio real) o
   *Run workflow* (desde aquí da 403; los temporales llevan `workflow_dispatch` y deben estar también en main).
+- **Samsung 2017: se oía pero no se veía** (0.3.0): AVPlay pinta la película detrás de la página y `<html>` tenía fondo opaco. Al
+  reproducir nada puede tener fondo, tampoco `<html>`; `tests/run.js` lo comprueba («nothing covers the picture»).
+- **Samsung 2017: avanzar dos veces seguidas volvía al principio** (hasta 0.3.0): la respuesta de un salto anterior borraba el nuevo.
+  Las respuestas del reproductor, de la cuenta y de los addons se comprueban contra la película, el perfil y la cuenta de ese momento.
 - **Respuestas sin comprobar**: antes de decir que algo falta o está hecho, mirarlo (se dijo que el PR a Stremio Origin
   no llevaba el arreglo del salvapantallas y sí lo llevaba).
 

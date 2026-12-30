@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=1920">
 <title>Stremio Claude</title>
 <link rel="stylesheet" href="app.css">
+<style id="acc"></style>
 </head>
 <body>
 <object id="av" type="application/avplayer"></object>
@@ -13,14 +14,17 @@
   <div id="sub"></div>
   <div id="spin" class="hide"><div class="ring"></div><div id="spint"></div></div>
   <div id="osd">
-    <div id="osdt"></div>
-    <div id="bar"><div id="fill"></div></div>
-    <div id="times"><span id="cur"></span><span id="hint">OK pausa · ◀ ▶ avanzar · ▼ audio y subtítulos</span><span id="dur"></span></div>
+    <div id="oclock" class="pill"></div><div id="oend"></div>
+    <div id="ohead"><div id="opause">EN PAUSA</div><div id="osdt"></div><div id="ochips"></div><div id="oline"></div></div>
+    <div id="orow"><span id="cur"></span><div id="bar"><div id="fill"></div></div><span id="dur"></span></div>
+    <div id="obtns"></div>
+    <div id="hint"></div>
   </div>
   <div id="menu" class="hide"></div>
 </div>
 <div id="toast" class="hide"></div>
 <script src="$WEBAPIS/webapis/webapis.js"></script>
+<script src="data.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
