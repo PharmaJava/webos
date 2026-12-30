@@ -1,0 +1,63 @@
+/* Chromium 47 (Samsung 2017): no grid, no flex gap, no CSS variables */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: #0c0b14; color: #fff; font-family: "SamsungOne", "Tizen Sans", Arial, sans-serif; font-size: 30px; }
+body.playing, body.playing html { background: transparent; }
+#av { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; visibility: hidden; }
+body.playing #av { visibility: visible; }
+body.playing #ui { display: none; }
+.hide { display: none !important; }
+#ui, #player { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; }
+.scroll { position: absolute; left: 0; top: 0; width: 1920px; padding: 0 80px 200px; transition: transform .18s; }
+.top { height: 130px; padding-top: 36px; white-space: nowrap; }
+.top img { height: 60px; vertical-align: middle; margin-right: 34px; }
+.f { border: 4px solid transparent; }
+.btn { display: inline-block; vertical-align: middle; padding: 10px 30px; border-radius: 40px; background: #211f33; margin: 0 14px 14px 0; max-width: 1700px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top .btn { background: transparent; margin-bottom: 0; }
+.btn.on { background: #3a3266; }
+.btn.focus { background: #fff; color: #15131f; }
+.big { font-size: 34px; padding: 14px 40px; }
+h1 { font-size: 64px; margin-bottom: 14px; }
+h2 { font-size: 34px; margin: 26px 0 12px; font-weight: bold; }
+h2 small, .dim { color: #a8a4bd; font-weight: normal; font-size: 26px; }
+.rowbox { height: 385px; }
+.strip { position: relative; white-space: nowrap; transition: transform .18s; }
+.card { display: inline-block; vertical-align: top; position: relative; width: 218px; height: 320px; margin-right: 20px; border-radius: 14px; background: #1d1b2b; overflow: hidden; white-space: normal; }
+.card img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.card .n { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 10px; font-size: 23px; line-height: 27px; max-height: 70px; overflow: hidden; text-align: center; }
+.card .n.over { background: rgba(10,9,18,.86); }
+.card.more { text-align: center; padding-top: 120px; }
+.card.focus { border-color: #fff; background: #3a3266; }
+.card .p { position: absolute; left: 0; bottom: 0; height: 8px; background: #8b6cff; }
+.grid .card { margin-bottom: 20px; }
+.bg { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: .28; }
+.desc { width: 1250px; line-height: 42px; color: #dcd9ea; margin: 18px 0 26px; max-height: 252px; overflow: hidden; }
+.item { position: relative; border-radius: 16px; background: #1a1828; padding: 16px 26px; margin-bottom: 12px; line-height: 36px; overflow: hidden; }
+.item.focus { background: #fff; color: #15131f; }
+.item.focus .dim, .item.focus .warn { color: #4c4763; }
+.item .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .dim { max-height: 108px; overflow: hidden; white-space: pre-line; line-height: 34px; }
+.tag { display: inline-block; background: #6a4dff; color: #fff; border-radius: 8px; padding: 0 12px; font-size: 24px; margin-right: 12px; }
+.warn { color: #ffbe6b; font-size: 25px; }
+input { width: 1100px; height: 76px; font-size: 36px; padding: 0 28px; border-radius: 38px; background: #211f33; color: #fff; outline: none; }
+input.focus { border-color: #fff; }
+.login { text-align: center; padding-top: 150px; }
+.login img.logo { height: 150px; }
+.login img.qr { width: 300px; height: 300px; background: #fff; padding: 14px; border-radius: 16px; margin: 26px 0 14px; }
+.code { font-size: 80px; letter-spacing: 14px; font-weight: bold; }
+.msg { padding: 60px 0; color: #a8a4bd; font-size: 32px; line-height: 46px; }
+.ok { color: #7be39a; } .bad { color: #ff8d8d; }
+#toast { position: absolute; left: 360px; width: 1200px; bottom: 70px; text-align: center; background: #fff; color: #15131f; border-radius: 20px; padding: 20px 30px; line-height: 40px; }
+#osd { position: absolute; left: 0; bottom: 0; width: 1920px; padding: 120px 80px 60px; background: linear-gradient(transparent, rgba(0,0,0,.88)); }
+#osdt { font-size: 40px; font-weight: bold; margin-bottom: 24px; }
+#bar { height: 12px; border-radius: 6px; background: rgba(255,255,255,.3); overflow: hidden; }
+#fill { height: 12px; width: 0; background: #8b6cff; }
+#times { position: relative; height: 40px; margin-top: 14px; }
+#cur { position: absolute; left: 0; } #dur { position: absolute; right: 0; }
+#hint { position: absolute; left: 300px; width: 1160px; text-align: center; color: #c9c5da; font-size: 26px; }
+#sub { position: absolute; left: 160px; width: 1600px; bottom: 80px; text-align: center; font-size: 50px; line-height: 62px; font-weight: bold; white-space: pre-line; text-shadow: 0 0 6px #000, 3px 3px 4px #000, -2px -2px 4px #000; }
+#sub.up { bottom: 270px; }
+#menu { position: absolute; right: 0; top: 0; width: 760px; height: 1080px; background: rgba(16,14,27,.96); padding: 50px 40px; overflow: hidden; }
+#menu .item { padding: 10px 22px; margin-bottom: 8px; }
+#spin { position: absolute; left: 460px; top: 430px; width: 1000px; text-align: center; font-size: 32px; text-shadow: 0 0 8px #000; }
+.ring { width: 90px; height: 90px; margin: 0 auto 26px; border-radius: 50%; border: 9px solid rgba(255,255,255,.25); border-top-color: #fff; animation: r 1s linear infinite; }
+@keyframes r { to { transform: rotate(360deg); } }
