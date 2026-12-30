@@ -2,8 +2,8 @@
    a torrent's film to Samsung's player on 127.0.0.1. Pieces are kept in memory only, a window around what is played:
    the TV's flash is small and is not worn. No let/const outside strict mode, no newer syntax: Node 4. */
 'use strict';
-var http = require('http'), urlm = require('url'), torrentStream = require('torrent-stream');
-var PORT = 11499, VERSION = '0.2.0', AHEAD = 48e6, CAP = 96e6, IDLE = 180000;
+var http = require('http'), urlm = require('url'), torrentStream = require('torrent-stream'), warp = require('./warp.js');
+var PORT = 11499, VERSION = '0.3.0', AHEAD = 48e6, CAP = 96e6, IDLE = 180000;
 var TRACKERS = ['udp://tracker.opentrackr.org:1337/announce', 'udp://open.demonii.com:1337/announce', 'udp://open.stealth.si:80/announce', 'udp://tracker.torrent.eu.org:451/announce', 'udp://exodus.desync.com:6969/announce', 'http://tracker.opentrackr.org:1337/announce'];
 var VIDEO = /\.(mkv|mp4|avi|m4v|mov|ts|m2ts|webm|wmv|mpg|mpeg|flv|divx)$/i;
 var TYPES = { mkv: 'video/x-matroska', mp4: 'video/mp4', m4v: 'video/mp4', avi: 'video/x-msvideo', ts: 'video/mp2t', m2ts: 'video/mp2t', webm: 'video/webm', mov: 'video/quicktime' };
@@ -71,14 +71,19 @@ function Reader(t, from, to, res) {
   res.on('close', r.end); res.on('error', r.end); retarget(t); r.pump();
 }
 function status() {
-  if (!T) return { version: VERSION, node: process.version, open: false };
-  var s = T.e.swarm, f = T.file; return { version: VERSION, node: process.version, open: true, ih: T.ih, meta: !!f, name: f && f.name, size: f && f.length, peers: s.wires.length, active: s.wires.filter(function (w) { return !w.peerChoking; }).length,
+  if (!T) return { version: VERSION, node: process.version, open: false, warp: warp.state() };
+  var s = T.e.swarm, f = T.file; return { version: VERSION, node: process.version, warp: warp.state(), open: true, ih: T.ih, meta: !!f, name: f && f.name, size: f && f.length, peers: s.wires.length, active: s.wires.filter(function (w) { return !w.peerChoking; }).length,
     speed: Math.round(s.downloadSpeed()), down: s.downloaded, memory: T.store.bytes, ready: !!f && has(T, T.first) && has(T, T.last) };
 }
 function reply(res, code, o) { res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); res.end(JSON.stringify(o)); }
+function body(req, cb) { var l = [], n = 0; req.on('data', function (d) { n += d.length; if (n > 8e6) req.destroy(); else l.push(d); }); req.on('end', function () { cb(Buffer.concat(l)); }); }
 function serve(req, res) {
   var u = urlm.parse(req.url, true), m; seen = Date.now();
   if (u.pathname === '/status') return reply(res, 200, status());
+  if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Range', 'Access-Control-Allow-Methods': 'GET, HEAD, POST' }); res.end(); return; }
+  if (u.pathname === '/warp/start' && req.method === 'POST') return body(req, function (b) { var a = null; try { a = JSON.parse(b.toString()); } catch (e) {} warp.start(a, function (e, fresh) { var s = warp.state(); if (fresh) s.account = fresh; reply(res, 200, s); }); });
+  if (u.pathname === '/warp/stop') { warp.stop(); return reply(res, 200, warp.state()); }
+  if (u.pathname === '/get') return body(req, function (b) { warp.proxy(req, res, String(u.query.u || ''), b); });
   if (u.pathname === '/stop') { close(); return reply(res, 200, status()); }
   if ((m = /^\/open\/([0-9a-f]{40})\/(-?\d+)$/i.exec(u.pathname))) {
     var ih = m[1].toLowerCase(), tr = [].concat(u.query.tr || []).filter(function (x) { return /^(udp|https?):\/\//i.test(x); }); known[ih] = { tr: tr.length || !known[ih] ? tr.slice(0, 20) : known[ih].tr, hint: u.query.f }; open(ih, +m[2], u.query.f); return reply(res, 200, status()); }
@@ -96,8 +101,8 @@ function start() {
   if (srv) return; srv = http.createServer(function (q, r) { try { serve(q, r); } catch (e) { console.log('[engine] ' + e.stack); try { reply(r, 500, { error: String(e.message) }); } catch (x) {} } });
   srv.timeout = 0; srv.on('error', function (e) { console.log('[engine] ' + e.message); srv = null; }); srv.listen(+process.env.SB_PORT || PORT, '127.0.0.1');
   /* nobody watching for a while (the app closed): the swarm is left */
-  idle = setInterval(function () { if (T && !T.readers.length && Date.now() - seen > IDLE) close(); else if (T && T.readers.length && Date.now() - seen > IDLE * 5) close(); }, 10000);
+  idle = setInterval(function () { if (Date.now() - seen > IDLE * 4 && !warp.busy()) warp.stop(); if (T && !T.readers.length && Date.now() - seen > IDLE) close(); else if (T && T.readers.length && Date.now() - seen > IDLE * 5) close(); }, 10000);
 }
 process.on('uncaughtException', function (e) { console.log('[engine] uncaught ' + (e && e.stack)); });
-module.exports.onStart = start; module.exports.onRequest = start; module.exports.onStop = module.exports.onExit = function () { close(); clearInterval(idle); if (srv) srv.close(); srv = null; };
+module.exports.onStart = start; module.exports.onRequest = start; module.exports.onStop = module.exports.onExit = function () { close(); warp.stop(); clearInterval(idle); if (srv) srv.close(); srv = null; };
 if (process.env.SB_PORT) start();

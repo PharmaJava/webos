@@ -1,6 +1,8 @@
 /* Makes app/service.js (one file, for the TV's Node 4.4.3) and the licences of what it holds.  npm ci && npm run build */
 'use strict';
 const fs = require('fs'), path = require('path'), browserify = require('browserify'), { Transform } = require('stream');
+/* the certificates Mozilla trusts, as LG's app carries them: the TV's own list is of 2017 */
+fs.writeFileSync(path.join(__dirname, 'cacert.js'), 'module.exports = ' + JSON.stringify(fs.readFileSync(path.join(__dirname, '../../assets/cacert.pem'), 'utf8').match(/-----BEGIN CERTIFICATE-----[^]*?-----END CERTIFICATE-----/g)) + ';\n');
 const out = path.join(__dirname, '../app/service.js'), used = {};
 function edit(s, a, b) { if (s.split(a).length !== 2) throw new Error('torrent-stream changed: ' + a); return s.replace(a, () => b); }
 const b = browserify(path.join(__dirname, 'engine.js'), { node: true, bare: true, standalone: undefined, ignoreMissing: true, browserField: false });

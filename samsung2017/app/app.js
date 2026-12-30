@@ -2,7 +2,7 @@
    Chromium 47: ES5 only (tests/run.sh checks it). Films play in Samsung's own player (webapis.avplay). */
 (function () {
 'use strict';
-var VERSION = '0.2.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
+var VERSION = '0.3.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
 var AV = null; try { AV = window.webapis && window.webapis.avplay || null; } catch (e) {}
 function $(id) { return document.getElementById(id); }
 function noop() {}
@@ -12,7 +12,41 @@ function get(k, d) { try { var v = localStorage.getItem(k); return v === null ? 
 function set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 
 /* ---- network ---- */
+/* straight first; an address that can't be reached goes through Cloudflare WARP (engine/warp.js) for three hours, as in
+   the other apps' "when an addon is blocked" */
+var via = {}, warpOk = false, warpFail = 0, warpErr = null;
+function hostOf(u) { var m = /^https?:\/\/([^\/?#:]+)/i.exec(u); return m ? m[1].toLowerCase() : ''; }
+function warpMode() { return get('warpMode', 'auto'); }
+function outside(u) { var h = hostOf(u); return !!h && h.indexOf('.') > 0 && !/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) && !/\.local$/.test(h); }
+function isVia(u) { return outside(u) && (warpMode() === 'always' || warpMode() === 'auto' && via[hostOf(u)] > Date.now()); }
+function wrap(u) { return ENG + '/get?u=' + encodeURIComponent(u); }
+function warpUp(cb) {
+  if (warpMode() === 'off') { cb('apagado'); return; } if (warpOk) { cb(null); return; } if (Date.now() - warpFail < 60000) { cb(warpErr); return; }
+  engine(function (e) {
+    if (e) { warpFail = Date.now(); warpErr = e; cb(e); return; }
+    raw('POST', ENG + '/warp/start', get('warp', null) || {}, function (err, t) {
+      var j = null; try { j = JSON.parse(t); } catch (x) {} if (j && j.account) set('warp', j.account);
+      if (j && j.state === 'on') { warpOk = true; cb(null); return; }
+      warpFail = Date.now(); warpErr = j && j.error || err || 'no arranca'; try { localStorage.removeItem('warp'); } catch (x) {} cb(warpErr);
+    }, 45000);
+  });
+}
 function xhr(method, url, body, cb, ms) {
+  if (!outside(url)) return raw(method, url, body, cb, ms); var done = 0, bad = null, wait = 1, t, first = isVia(url);
+  function end(e, b, x, w) { if (done) return; done = 1; clearTimeout(t); if (x) x.warp = !!w; cb(e, b, x); }
+  /* both ways tried and neither worked: the direct one's reason */
+  function lost(e, b, x) { bad = bad || [e, b, x]; if (!--wait) end(bad[0], bad[1], bad[2]); }
+  function around(again) {
+    if (done) return; if (!again) wait++;
+    warpUp(function (e) { if (done) return; if (e) { lost('Cloudflare WARP: ' + e); return; }
+      raw(method, wrap(url), body, function (err, b, x) { if (done) return; if (x && x.status === 502 && /WARP no est/.test(b || '') && !again) { warpOk = false; around(true); return; }
+        if (x && x.status && !(x.status === 502 && b && b.length < 300)) { if (!first) via[hostOf(url)] = Date.now() + 10800000; end(err, b, x, true); } else lost(err && b ? b : err, b, x); }, ms || 25000); });
+  }
+  if (first) { wait = 0; around(); return null; }
+  if (warpMode() === 'auto' && method === 'GET') t = setTimeout(around, 9000);
+  return raw(method, url, body, function (e, b, x) { if (x && x.status) { end(e, b, x); return; } if (done) return; clearTimeout(t); if (warpMode() === 'auto' && wait === 1) { bad = [e, b, x]; around(); } lost(e, b, x); }, ms);
+}
+function raw(method, url, body, cb, ms) {
   var x = new XMLHttpRequest(), done = 0;
   function end(err, j) { if (!done) { done = 1; cb(err, j, x); } }
   try { x.open(method, window.SB_FWD ? window.SB_FWD(url) : url, true); } catch (e) { end('Dirección no válida'); return x; }
@@ -48,8 +82,9 @@ function el(tag, cls, text, parent) {
 function pic(url, parent, cls, onfail) {
   if (!url) { if (onfail) onfail(); return null; }
   var i = el('img', cls, null, parent);
-  i.onerror = function () { if (i.parentNode) i.parentNode.removeChild(i); if (onfail) onfail(); };
-  i.src = window.SB_FWD ? window.SB_FWD(url) : url; return i;
+  var u = isVia(url) && warpOk ? wrap(url) : url;
+  i.onerror = function () { if (u === url && outside(url) && warpMode() !== 'off') { u = wrap(url); warpUp(function (e) { if (!e) i.src = window.SB_FWD ? window.SB_FWD(u) : u; else i.onerror(); }); return; } if (i.parentNode) i.parentNode.removeChild(i); if (onfail) onfail(); };
+  i.src = window.SB_FWD ? window.SB_FWD(u) : u; return i;
 }
 var toastT;
 function toast(t) { var e = $('toast'); e.textContent = t; e.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(function () { e.classList.add('hide'); }, 5000); }
@@ -388,7 +423,7 @@ function play(o) {
   if (!AV) { toast('Este dispositivo no tiene el reproductor de Samsung'); return; }
   P = { o: o, pos: o.at || 0, dur: 0, paused: false, seek: null, cues: null, delay: 0, sub: 'off', ready: false, tried: false, saveAt: 0, item: null };
   document.body.classList.add('playing'); $('player').classList.remove('hide'); $('menu').classList.add('hide'); $('sub').textContent = ''; $('osdt').textContent = o.title; tick(); osd(true); spin('Abriendo…'); saver(false);
-  var me = P; if (isEng(o)) torrent(o); else open(o.src.url, P.pos);
+  var me = P; if (isEng(o)) torrent(o); else if (isVia(o.src.url)) round(); else open(o.src.url, P.pos);
   /* the account's own copy read first: what is saved while playing starts from it */
   api('datastoreGet', { collection: 'libraryItem', ids: [o.meta.id], all: false }, function (err, r) { if (P === me && !err && r) P.item = r[0] || newItem(o.meta); });
   P.subs = (o.src.st.subtitles || []).slice(); addons().filter(function (a) { return serves(a, 'subtitles', o.meta.type, o.vid); }).forEach(function (a) { ask(a, 'subtitles', o.meta.type, o.vid, {}, function (e, j) { if (P === me && !e && j) P.subs = P.subs.concat(j.subtitles || []); }); });
@@ -418,6 +453,8 @@ function torrent(o) {
     }, 5000);
   }
 }
+/* a film whose address doesn't get through directly: Samsung's player reads it from the engine, which takes it through WARP */
+function round() { var me = P; P.tried = P.round = true; spin('Probando a través de Cloudflare…'); warpUp(function (e) { if (P !== me) return; if (e) failed('Cloudflare WARP: ' + e); else open(wrap(P.o.src.url), P.pos); }); }
 function closeAv() { try { AV.stop(); } catch (e) {} try { AV.close(); } catch (e) {} }
 function open(url, at) {
   var me = P; closeAv(); P.ready = false; P.url = url;
@@ -450,6 +487,7 @@ function failed(why) {
   if (!P.tried && isEng(P.o)) { P.tried = true; spin('Probando otra vez…'); setTimeout(function () { if (P === me) open(u, P.pos); }, 1500); return; }
   if (!P.tried) { P.tried = true; spin('Probando otra vez…'); var done = 0, x = new XMLHttpRequest(), to = function (v) { if (done || P !== me) return; done = 1; try { x.abort(); } catch (e) {} open(v || u, P.pos); };
     try { x.open('GET', window.SB_FWD ? window.SB_FWD(u) : u, true); x.setRequestHeader('Range', 'bytes=0-1'); x.timeout = 15000; x.onreadystatechange = function () { if (x.readyState >= 2) to(x.responseURL); }; x.onerror = x.ontimeout = function () { to(); }; x.send(); } catch (e) { to(); } return; }
+  if (!P.round && !isEng(P.o) && outside(u) && warpMode() !== 'off') { round(); return; }
   stop(); toast('No se ha podido reproducir esta fuente (' + why + '). Prueba con otra.');
 }
 function tick() {
@@ -511,6 +549,9 @@ function settings() {
     el('h2', '', 'Usar un ordenador para los torrents (opcional)', s.body); el('div', 'dim', 'La TV ya reproduce torrents sola. Si va justa, escribe la dirección de un ordenador de casa con Stremio abierto: http://192.168.1.20:11470', s.body).style.marginBottom = '14px';
     var g2 = group(s.body), i = el('input', '', null, g2); i.type = 'text'; i.value = get('server', ''); act(i, function () { i.focus(); }); s.input = i;
     s.search = function () { var v = i.value.trim(); if (v && !/^https?:\/\//i.test(v)) v = 'http://' + v; if (v && !/:\d+\/*$/.test(v) && /^http:/i.test(v)) v = v.replace(/\/+$/, '') + ':11470'; i.value = v; set('server', v); if (!v) { toast('Sin servidor'); return; } json('GET', v.replace(/\/+$/, '') + '/settings', null, function (e) { toast(e ? 'Guardado, pero ese servidor no responde' : 'Servidor conectado'); }, 6000); };
+    el('h2', '', 'Cloudflare WARP, para lo que bloquea tu operadora', s.body); el('div', 'dim', 'Gratis y sin instalar nada. Vale para addons, carteles y enlaces directos; los torrents van por la conexión de casa.', s.body).style.marginBottom = '14px';
+    var gw = group(s.body), modes = [['auto', 'Solo si algo no responde'], ['always', 'Siempre'], ['off', 'Apagado']], mark = function () { items(gw).forEach(function (b, i) { b.classList[modes[i][0] === warpMode() ? 'add' : 'remove']('on'); }); };
+    modes.forEach(function (m) { act(el('span', 'btn', m[1], gw), function () { set('warpMode', m[0]); via = {}; warpFail = 0; mark(); if (m[0] === 'off') { warpOk = false; raw('GET', ENG + '/warp/stop', null, noop, 5000); toast('Cloudflare WARP apagado'); } else if (m[0] === 'always') { toast('Conectando con Cloudflare…'); warpUp(function (e) { toast(e ? 'Cloudflare WARP no funciona: ' + e : 'Conectado a través de Cloudflare'); }); } }); }); mark();
     el('h2', '', 'Diagnóstico', s.body); var g3 = group(s.body); act(el('span', 'btn', 'Comprobar conexión', g3), function () { checks(); }); el('div', 'dim', 'Versión ' + VERSION + ' (de prueba)', s.body);
   }, true);
 }
@@ -524,7 +565,8 @@ function checks() {
     line('Navegador')(true, (/Chrom\w+\/[\d.]+/.exec(navigator.userAgent) || ['desconocido'])[0]);
     line('Reproductor de Samsung')(!!AV, AV ? 'disponible ' + safe(function () { return AV.getVersion(); }) : 'no está');
     var en = line('Motor de torrents'); engine(function (e, j) { en(!e, e || 'bien (' + j.version + ', Node ' + j.node + ')'); });
-    function net(n, u) { var l = line(n), t = Date.now(); xhr('GET', u, null, function (e, b, x) { var up = x && x.status > 0; l(up, up ? 'bien (' + (Date.now() - t) + ' ms)' : e); }, 15000); }
+    var wl = line('Cloudflare WARP'); if (warpMode() === 'off') wl(true, 'apagado'); else warpUp(function (e) { if (e) { wl(false, 'no funciona: ' + e); return; } var t = Date.now(); raw('GET', wrap('https://www.cloudflare.com/cdn-cgi/trace'), null, function (e2, b) { var on = /warp=(on|plus)/.test(b || ''); wl(!e2 && on, e2 ? 'conecta, pero no carga: ' + (b || e2) : on ? 'bien (' + (Date.now() - t) + ' ms, sale por ' + (/loc=(\w+)/.exec(b) || [0, '?'])[1] + ')' : 'conecta, pero Cloudflare no lo reconoce'); }, 30000); });
+    function net(n, u) { var l = line(n), t = Date.now(); xhr('GET', u, null, function (e, b, x) { var up = x && x.status > 0; l(up, up ? (x.warp ? 'bien por Cloudflare (' : 'bien (') + (Date.now() - t) + ' ms)' : e); }, 15000); }
     net('Cuenta de Stremio', 'https://api.strem.io/'); net('Inicio con código', LINK + 'read?code=0000');
     var im = line('Carteles'), p = new Image(); p.onload = function () { im(true, 'bien'); }; p.onerror = function () { im(false, 'no cargan'); }; var pu = 'https://images.metahub.space/poster/small/tt0111161/img'; p.src = window.SB_FWD ? window.SB_FWD(pu) : pu;
     addons().slice(0, 12).forEach(function (a) { net('Addon ' + ((a.manifest || {}).name || ''), base(a) + '/manifest.json'); });
@@ -549,7 +591,7 @@ function start(fresh) {
   if (!get('key', null)) { login(); return; }
   var s = screen(function (s) { s.body.className += ' login'; pic('logo.png', s.body, 'logo'); s.m = el('div', 'msg', 'Cargando tu cuenta…', s.body); }, true), left = 2, bad = null;
   function done(e) { bad = bad || e; if (--left || s.dead) return; if (!addons().length) { s.m.textContent = 'No se ha podido cargar la cuenta: ' + bad; var g = group(s.body); act(el('span', 'btn', 'Reintentar', g), function () { start(true); }); act(el('span', 'btn', 'Comprobar conexión', g), checks); focusFirst(s); return; } home(); if (bad) toast('Algo no se ha podido actualizar: ' + bad); }
-  engine(); syncAddons(done); syncLib(done); if (fresh) api('getUser', {}, function (e, r) { if (r && r.email) set('email', r.email); });
+  engine(); if (warpMode() === 'always') warpUp(noop); syncAddons(done); syncLib(done); if (fresh) api('getUser', {}, function (e, r) { if (r && r.email) set('email', r.email); });
 }
 
 /* ---- the remote ---- */
