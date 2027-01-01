@@ -31,4 +31,5 @@ jobs:
           tools/package.sh
           cd dist && sha256sum *.ipk > SHA256SUMS && cat SHA256SUMS
           if [ "$(gh release view v1.7.8 -R PharmaJava/webos --json isDraft -q .isDraft 2>/dev/null)" = true ]; then gh release delete v1.7.8 -R PharmaJava/webos -y; fi
-          gh release create v1.7.8 *.ipk SHA256SUMS --draft --target main --title "Stremio Claude 1.7.8" --notes-file $GITHUB_WORKSPACE/.github/notes-178.md
+          # (GitHub answered 500 once when making it: three tries)
+          for n in 1 2 3; do gh release create v1.7.8 *.ipk SHA256SUMS --draft --target main --title "Stremio Claude 1.7.8" --notes-file $GITHUB_WORKSPACE/.github/notes-178.md && exit 0; echo "try $n failed"; sleep 20; done; exit 1
