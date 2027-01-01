@@ -1,4 +1,5 @@
 #include "core/p2pseen.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,11 @@ int p2pseen_get(const char *list, const char *ih, long day, double *mbps, int *s
   for (const char *p = list; p && *p; ) { Seen e; const char *nx; int ok = entry(p, &e, &nx); p = nx;
     if (ok && !strcmp(e.ih, k)) { if (!fresh(&e, day)) return 0; if (mbps) *mbps = e.mbps; if (slow) *slow = e.slow; return 1; } }
   return 0; }
+double p2pseen_expect(const char *list, long day, double guess) {
+  if (guess <= 0) return guess; double l = log(guess); int n = 1;
+  for (const char *p = list; p && *p && n < 5; ) { Seen e; const char *nx; int ok = entry(p, &e, &nx); p = nx;
+    if (ok && fresh(&e, day) && e.mbps >= 1) { l += log(e.mbps); n++; } } /* (under 1 Mbps: a dead torrent, it says nothing of the others) */
+  return fmin(guess, exp(l / n)); }
 void p2pseen_put(const char *list, const char *ih, long day, double mbps, int slow, char *out, size_t cap) {
   char k[13]; size_t o = 0; int n = 0; if (!cap) return; out[0] = 0;
   if (key_of(ih, k)) { int l = snprintf(out, cap, "%s:%ld:%.1f:%c", k, day, mbps, slow ? 's' : 'f'); if (l < 0 || (size_t)l >= cap) { out[0] = 0; return; } o = (size_t)l; n = 1; }

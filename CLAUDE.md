@@ -73,6 +73,17 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
   Las respuestas del reproductor, de la cuenta y de los addons se comprueban contra la película, el perfil y la cuenta de ese momento.
 - **Respuestas sin comprobar**: antes de decir que algo falta o está hecho, mirarlo (se dijo que el PR a Stremio Origin
   no llevaba el arreglo del salvapantallas y sí lo llevaba).
+- **«Buscando pares…» para siempre a los pocos minutos** (motor, hasta 1.7.6): en un torrent híbrido (huellas v1 y v2) la
+  ventana suelta piezas ya vistas, libtorrent vuelve a recibir sus huellas v2 y, al «no tenerlas», da el torrent por
+  contradictorio (`torrent_inconsistent_hashes`): 0 pares y nunca vuelve. Arreglado en dos parches de `engine.patch`
+  (`nuvio-dropped-hashes`, `nuvio-hashes-known`). Cualquier prueba de la ventana se hace **también con un torrent
+  híbrido** y un par v2 sin cifrar: el torrent de prueba era sólo v1 y no lo vio.
+- **Una pieza bajada, borrada y vuelta a bajar toda la película**: la pieza por la que se continúa se quedaba con la
+  prioridad más baja de libtorrent, no con ninguna. Al soltar una pieza, su prioridad va a cero. Se ve en el registro:
+  «refetched» no debe subir mientras nadie rebobina.
+- **Minuto perdido al cambiar de fuente**: si la tele rechaza el salto (error 700), la película empieza en 0 y ese 0 se
+  guardaba como el sitio. Mientras se deba un sitio (`place.h`) no se escribe el progreso, y la fuente siguiente sigue ahí.
+- **Lo aprendido de un torrent se perdía** al cerrar la app o apagar la tele: se apunta también mientras se ve.
 
 ## Otras reglas del proyecto
 

@@ -10,4 +10,7 @@
 void p2pseen_put(const char *list, const char *ih, long day, double mbps, int slow, char *out, size_t cap);
 /* 1 when the torrent played here lately: its best rate and whether it was too slow for its video */
 int  p2pseen_get(const char *list, const char *ih, long day, double *mbps, int *slow);
+/* what a torrent never played here will give, guess being what its listing promises: held against what the last four gave
+   (the geometric mean, the guess one voice among them), never over the guess. Nothing played lately: the guess */
+double p2pseen_expect(const char *list, long day, double guess);
 #endif

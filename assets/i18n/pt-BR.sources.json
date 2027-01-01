@@ -9,5 +9,6 @@
 "should play without stopping": "deve rodar sem travar",
 "just enough, may stop": "no limite, pode travar",
 "will probably stop": "provavelmente vai travar",
-"It can't keep up with this video now": "Agora não acompanha este vídeo"
+"It can't keep up with this video now": "Agora não acompanha este vídeo",
+"This source can't jump to {t}. Another one in Sources will": "Esta fonte não consegue pular para {t}. Escolha outra em Fontes"
 }

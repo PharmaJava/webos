@@ -2,6 +2,7 @@
 #include "core/best.h"
 #include "core/p2pseen.h"
 #include "core/p2p.h"
+#include "core/place.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +15,7 @@ const char *T1(const char *en, const char *k, const char *v) { char *o = tb[tn++
 const TvCaps *best_caps(void) { return NULL; }
 double best_net_mbps(void) { return line; }
 int p2p_seen(const char *u, double *m, int *s) { return p2pseen_get(seen, u + 6, 100, m, s); }
+double p2p_expect(double g) { return p2pseen_expect(seen, 100, g); }
 static Stream mk(char h, const char *name, const char *gb, int seeds) { Stream s; memset(&s, 0, sizeof s); s.p2p = 1; snprintf(s.url, sizeof s.url, "p2p://"); for (int i = 0; i < 40; i++) s.url[6 + i] = h; s.url[46] = '/'; s.url[47] = '0';
   snprintf(s.filename, sizeof s.filename, "%s", name); snprintf(s.title, sizeof s.title, "%s\n\xf0\x9f\x91\xa4 %d \xf0\x9f\x92\xbe %s GB", name, seeds, gb); return s; }
 static void remember(const Stream *s, double mbps, int slow) { char o[4096]; p2pseen_put(seen, s->url + 6, 100, mbps, slow, o, sizeof o); strcpy(seen, o); }
@@ -49,9 +51,20 @@ int main(void) {
     best_beside(a4, 5, 150, &tv, 210, &own, 1, k); OK(k[0] != &huge && k[1] != &huge && k[2] != &huge, "stopping: nothing heavier"); OK(k[1] != NULL && k[1] != &own, "but a lighter one"); OK(k[0] != &poor && k[0] != &small && k[2] != &poor, "never called better");
     best_beside(few, 2, 150, &tv, 210, &own, 1, k); OK(!k[0] && !k[1] && !k[2], "nothing lighter: nothing offered"); best_beside(few, 2, 150, &tv, 210, NULL, 0, k); OK(k[0] != NULL, "nothing playing: as Play's"); best_beside(few, 0, 150, &tv, 210, &own, 1, k); OK(!k[0] && !k[1] && !k[2], "no list");
     Stream dir = own; dir.p2p = 0; snprintf(dir.url, sizeof dir.url, "https://example.org/a.mkv"); const Stream *wd[] = { &own, &huge, &dir }; best_beside(wd, 3, 150, &tv, 210, &own, 1, k); OK(k[0] == &dir || k[1] == &dir, "a direct copy is offered while the torrent stops"); }
+  /* never played here: what the last ones gave counts, not its seeds alone */
+  { seen[0] = 0; Stream x = mk('b', "Open.Movie.2026.2160p.WEB-DL.x265.AAC.mkv", "9.6", 110), lt = mk('c', "Open.Movie.2026.1080p.WEB-DL.x264.AAC.mkv", "2.5", 110), hv = mk('d', "Open.Movie.2026.2160p.WEB-DL.HDR.x265.AC3.mkv", "30.3", 122), s1 = mk('e', "x", "13", 3000), s2 = mk('f', "x", "9", 200), dead = mk('0', "x", "9", 200);
+    OK(best_verdict(&x, 152, v, sizeof v) == 1, "its listing alone: %s", v); remember(&dead, 0.3, 1); OK(best_verdict(&x, 152, v, sizeof v) == 1, "a dead one says nothing of it: %s", v);
+    remember(&s1, 9, 1); remember(&s2, 6.6, 1); OK(best_verdict(&x, 152, v, sizeof v) > 1, "two that stopped: %s", v); OK(best_verdict(&hv, 152, v, sizeof v) == 3, "the heavy one: %s", v); OK(best_verdict(&lt, 152, v, sizeof v) == 1, "the light one still: %s", v);
+    const Stream *g3[] = { &hv, &x, &lt }; OK(best_pick(g3, 3, 152, &tv, 210, &b) != &hv, "the heavy one is not the best for this TV: %s", b.sum); best_extremes(g3, 3, 152, &tv, 210, &f, &q); OK(f.s == &lt, "the light one is the surest: %s", f.sum);
+    for (int i = 0; i < 4; i++) { Stream ok = mk((char)('1' + i), "x", "9", 200); remember(&ok, 60, 0); } OK(best_verdict(&x, 152, v, sizeof v) == 1, "good evenings again: %s", v);
+    OK(p2pseen_expect("", 100, 30) == 30 && p2pseen_expect(NULL, 100, 30) == 30 && p2pseen_expect("rubbish;:", 100, 30) == 30 && p2pseen_expect(seen, 100, 3) == 3, "nothing known, or a smaller guess: the guess");
+    OK(p2pseen_expect(seen, 100 + P2PSEEN_DAYS + 1, 30) == 30, "old ones forgotten"); seen[0] = 0; }
   /* a debrid file has no verdict; nothing at all: nothing */
   Stream d = mk('0', "Open.Movie.2026.1080p.mkv", "14", 30); d.p2p = 0; snprintf(d.url, sizeof d.url, "https://example.org/a.mkv"); OK(best_verdict(&d, 150, v, sizeof v) == 0 && !v[0], "direct");
   best_extremes(l, 0, 150, &c, 210, &f, &q); OK(!f.s && !q.s, "empty list");
+  /* the place a film is owed: asked for 32:12, refused, running from its start */
+  OK(place_owed_at(1932, 1932, 29) == 1932, "29 s in: 32:12 still"); OK(place_owed_at(1932, 1957, 54) == 1932, "a second try by hand refused too: the same place"); OK(place_owed_at(1932, 0, 29) == 0, "not refused"); OK(place_owed_at(1932, 1932, 1932) == 0 && place_owed_at(1932, 1932, 1910) == 0, "it is there");
+  OK(place_owed_at(1932, 1932, 601) == 0, "ten minutes seen from the start: that is the place"); OK(place_owed_at(0, 500, 20) == 0 && place_owed_at(12, 12, 1) == 0, "nothing was owed");
   /* the kept list */
   char a[4096], o[4096]; double m = 0; int s = 0; a[0] = 0;
   p2pseen_put("", "AAAAAAAAAAAAbbbb", 100, 12.34, 1, a, sizeof a); OK(!strcmp(a, "aaaaaaaaaaaa:100:12.3:s"), "%s", a);

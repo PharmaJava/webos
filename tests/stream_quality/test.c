@@ -17,6 +17,7 @@ void sb_stream_info(const Stream *s, char *out, size_t cap) {
 
 static int slowHere; /* what the last used torrent did here before */
 int p2p_seen(const char *u, double *m, int *slow) { if (!slowHere || strncmp(u, "p2p://", 6)) return 0; *m = 9; *slow = 1; return 1; }
+double p2p_expect(double guess) { return guess; }
 static int pins(void) { int k = 0; for (int i = 0; i < S.n; i++) k += S.itemGroup[i] == -1; return k; } /* the suggested, the surest, the best picture */
 static int has_kind(int k) { for (int i = 0; i < S.n; i++) if (S.kind[i] == k) return 1; return 0; }
 

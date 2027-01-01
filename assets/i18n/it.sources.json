@@ -9,5 +9,6 @@
 "should play without stopping": "dovrebbe andare senza interruzioni",
 "just enough, may stop": "al limite, può fermarsi",
 "will probably stop": "probabilmente si fermerà",
-"It can't keep up with this video now": "Ora non regge questo video"
+"It can't keep up with this video now": "Ora non regge questo video",
+"This source can't jump to {t}. Another one in Sources will": "Questa fonte non può saltare a {t}. Scegline un'altra in Fonti"
 }

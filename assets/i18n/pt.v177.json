@@ -4,5 +4,7 @@
 "Which source holds, and which looks best": "Que fonte aguenta e qual se vê melhor",
 "The list points out the source least likely to stop and the one with the best picture. A green, amber or red dot says whether each torrent keeps up with its video, and the app remembers how each one went on your TV.": "A lista assinala a fonte com menos risco de parar e a que tem melhor imagem. Um ponto verde, âmbar ou vermelho diz se cada torrent acompanha o seu vídeo, e a app lembra-se de como correu cada um na tua TV.",
 "Your choice stays first": "A tua escolha fica em primeiro",
-"The source you chose for a title opens the list, and nothing with a worse picture is suggested over it. A 4K squeezed into a few GB no longer beats a good 1080p.": "A fonte que escolheste para um título abre a lista, e não é sugerida outra com pior imagem. Um 4K comprimido em poucos GB já não ganha a um bom 1080p."
+"The source you chose for a title opens the list, and nothing with a worse picture is suggested over it. A 4K squeezed into a few GB no longer beats a good 1080p.": "A fonte que escolheste para um título abre a lista, e não é sugerida outra com pior imagem. Um 4K comprimido em poucos GB já não ganha a um bom 1080p.",
+"No more films stuck on “Finding peers…”": "Chega de filmes presos em “A procurar pares…”",
+"Some torrents lost everyone a few minutes in and never came back. That is fixed, and if one ever gives up, the app starts it again at the same moment. Resuming a film no longer downloads one part over and over.": "Alguns torrents ficavam sem ninguém ao fim de poucos minutos e nunca voltavam. Está corrigido e, se algum falhar, a app volta a iniciá-lo no mesmo momento. Retomar um filme já não descarrega a mesma parte vezes sem conta."
 }

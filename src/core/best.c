@@ -250,6 +250,9 @@ static int seen_here(const Stream *s, double *got) { *got = 0;
   return 0; }
 /* the same as p2p_cap, with what it gave here in place of what its listing promises */
 static double stream_cap(const Stream *s, double line, int sd) { double got, c = p2p_cap(line, sd); int k = seen_here(s, &got);
+#if !defined SB_BEST_PURE || defined SB_BEST_SEEN
+  if (!k) return p2p_expect(c); /* (a listing of 110 seeds gave 8 peers: what the last torrents gave counts too) */
+#endif
   return k == 2 ? fmin(c, got) : k == 1 ? fmin(line, fmax(c, got)) : c; }
 #if !defined SB_BEST_PURE || defined SB_BEST_SEEN
 #define PICTURE_RULES 1 /* (Stremio Claude) the picture judged by what it carries, not by its label; off only where the picks are held against the web app's */

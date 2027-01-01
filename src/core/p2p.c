@@ -381,7 +381,9 @@ static void keep_drop(void) { if (keepIh[0] && E && ENG() == ENG_ON) { E->remove
    only when that torrent was too slow for its video (a healthy swarm that wasn't pushed says nothing of the ceiling).
    Kept as p2pMbps; the best pick caps a torrent's capacity by it, so a 4K file the TV never got near is no longer
    "the best for this TV" because its listing claims many seeds */
-static struct { double peak; int slow, slowS; } L; /* slowS: the seconds the film waited for it in all */
+static struct { double peak; int slow, slowS; double noted; int notedSlow; } L; /* slowS: the seconds the film waited for it in all; noted: when remember last ran as it plays */
+/* (Stremio Claude) it can't keep up: 12 s waited, and more than a fiftieth of the time (a minute lost in two hours is no verdict) */
+static int too_slow(double t) { return L.slowS >= 12 && L.slowS * 50 >= t - A.startT0; }
 /* (Stremio Claude) and what this very torrent gave, for the lists and the best pick: one that played a minute, or that was
    given 20 s and never started for want of data (one that came fast enough and still did not play says nothing of its speed) */
 static long today(void) { return (long)(time(NULL) / 86400); }
@@ -389,12 +391,25 @@ static void remember(void) {
   const char *ih = A.ih[0] ? A.ih : R.on ? R.ih : ""; double secs = A.startT0 > 0 ? now_s() - A.startT0 : 0;
   if (!ih[0] || !(A.playedOnce ? secs >= 60 && L.peak > 0 : secs >= 20)) return;
   if (!A.playedOnce && A.size > 0 && L.peak >= (double)A.size / 5400) return;
-  char b[P2PSEEN_MAX * 40]; double got = L.peak * 8 / 1e6; int slow = L.slowS >= 12 || !A.playedOnce; /* (a wait of a few seconds, after a jump, is no verdict) */
+  char b[P2PSEEN_MAX * 40]; double got = L.peak * 8 / 1e6; int slow = !A.playedOnce || too_slow(now_s()); /* (a wait of a few seconds, after a jump, is no verdict) */
   if (A.playedOnce && slow && A.size > 0 && A.dur > 60) got = fmin(got, 0.75 * (double)A.size / A.dur * 8 / 1e6); /* (its best burst is not what it held: it could not keep up with its own film) */
   p2pseen_put(store_get("p2pSeen", ""), ih, today(), got, slow, b, sizeof b); store_set("p2pSeen", b);
   fprintf(stderr, "[p2p] this torrent: %.1f Mbps at best (%s), remembered\n", got, !A.playedOnce ? "never started" : slow ? "too slow" : "fine"); }
 int p2p_seen(const char *url, double *mbps, int *slow) { return url && !strncmp(url, "p2p://", 6) && p2pseen_get(store_get("p2pSeen", ""), url + 6, today(), mbps, slow); }
-int p2p_struggling(void) { return A.ih[0] && L.slowS >= 12; }
+int p2p_struggling(void) { return A.ih[0] && too_slow(now_s()); }
+/* (Stremio Claude) the engine gave the playing torrent up (an error of its own) and has nobody left for it: it never comes
+   back by itself, "Finding peers…" stayed for good (on the LG, a hybrid torrent, each time the window let a piece go) */
+int p2p_dead(void) {
+  static double at; static int dead; double t = now_s(), since = A.playedOnce ? A.stallT0 : A.startT0;
+  if (!E || ENG() != ENG_ON || !A.ih[0] || since <= 0 || t - since < 5) return 0;
+  if (t - at >= 1) { sbe_stats st; at = t; dead = E->files(A.ih, NULL, 0) == -2 && !E->stats(&st) && !st.peers; }
+  return dead; }
+double p2p_expect(double guess) { return p2pseen_expect(store_get("p2pSeen", ""), today(), guess); }
+/* noted as it plays too: a TV switched off or an app closed mid-film lost it, and a torrent that had stopped for an hour
+   was green in the list again. As soon as the verdict changes (a minute apart at least), and every five minutes */
+static void note_rate(double t) {
+  if (!A.playedOnce || t - A.startT0 < 60 || L.peak <= 0) return; int slow = too_slow(t); double since = L.noted > 0 ? t - L.noted : 1e9;
+  if (since < 60 || (since < 300 && slow == L.notedSlow)) return; L.noted = t; L.notedSlow = slow; remember(); }
 static void learn_rate(void) {
   remember();
   if (A.ih[0] && A.startT0 > 0 && now_s() - A.startT0 >= 60 && L.peak > 0) {
@@ -408,7 +423,8 @@ void p2p_player_switching(void) {
   if (!A.ih[0]) remember(); /* (one still resolving, before it is forgotten; a playing one: in learn_rate) */
   if (R.on) { R.on = 0; R.status[0] = 0; R.cb = NULL; } /* (a resolve in flight: its answer not wanted, the torrent kept as the playing one is) */
   if (keepIh[0] && strcmp(keepIh, was)) keep_drop(); /* (one kept from an earlier switch: it goes) */
-  if (was[0] && E && ENG() == ENG_ON) { snprintf(keepIh, sizeof keepIh, "%s", was); keepAt = now_s(); fprintf(stderr, "[p2p] switching sources: %s kept for the next one\n", was); } else if (!was[0]) keepIh[0] = 0;
+  if (was[0] && E && ENG() == ENG_ON && E->files(was, NULL, 0) == -2) { E->remove(was); keepIh[0] = 0; fprintf(stderr, "[p2p] switching sources: %s had failed, not kept\n", was); } /* (kept, the same one chosen again was the broken one) */
+  else if (was[0] && E && ENG() == ENG_ON) { snprintf(keepIh, sizeof keepIh, "%s", was); keepAt = now_s(); fprintf(stderr, "[p2p] switching sources: %s kept for the next one\n", was); } else if (!was[0]) keepIh[0] = 0;
   learn_rate(); memset(&A, 0, sizeof A); idleSince = now_s();
 }
 /* ---- a torrent server (Settings > Playback > Torrent server, this device only): a stremio-service elsewhere (a Raspberry
@@ -635,7 +651,7 @@ void p2p_pump(void) {
   double t = now_s(); int es = ENG();
   if (E && es == ENG_ON && (A.ih[0] || R.on)) { /* the measured rate: bytes received between looks, smoothed */
     if (t - A.lastT >= 1.0) { sbe_stats st; if (!E->stats(&st)) { if (A.lastT > 0 && st.downloaded >= A.lastBytes) { double r = (double)(st.downloaded - A.lastBytes) / (t - A.lastT); A.rate = A.rate * 0.6 + r * 0.4; if (A.ih[0] && t - A.startT0 > 15 && A.rate > L.peak) L.peak = A.rate; } A.lastBytes = st.downloaded; } A.lastT = t; }
-    if (A.ih[0]) watch_room(t); }
+    if (A.ih[0]) { watch_room(t); note_rate(t); } }
   watch_usb(t);
   if (!R.on) { if (E && es == ENG_ON && !A.ih[0] && idleSince > 0 && t - idleSince > idle_limit()) { ENG_SET(ENG_STOPPING); pthread_t th; if (!pthread_create(&th, NULL, engine_stop, NULL)) pthread_detach(th); else ENG_SET(ENG_ON); idleSince = 0; fprintf(stderr, "[p2p] engine stopped after %.0f idle seconds\n", idle_limit()); } return; }
   if (es == ENG_OFF) { if (ensure_engine()) { fail(T("Couldn’t start the torrent engine")); return; } }
