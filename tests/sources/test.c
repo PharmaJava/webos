@@ -41,6 +41,14 @@ int main(void) {
   const Stream *o4[4][2] = { { &tiny, &good }, { &ups, &good }, { &lite, &good }, { &good, &real4 } }; const Stream *w[4] = { &good, &good, &good, &real4 };
   for (int i = 0; i < 4; i++) { const Stream *p = best_pick(o4[i], 2, 150, &tv, 210, &b); OK(p == w[i], "picture %d: %s", i, p ? p->filename : "-"); best_extremes(o4[i], 2, 150, &tv, 210, &f, &q); OK(q.s == w[i], "best quality %d: %s", i, q.s ? q.s->filename : "-"); }
   OK(best_rate(&h1080, &tv, 210, 150, &b) && best_rate(&good, &tv, 210, 150, &f) && fabs(b.q - f.q) < 12, "8 GB of HEVC is about 14 GB of H.264: %.0f %.0f", b.q, f.q);
+  /* beside the one playing: the 13 GB 1080p that stops, and a 30 GB 4K, an HEVC of half its size, a small one, a worse 4K */
+  { Stream own = mk('7', "Open.Movie.2026.1080p.BluRay.x264.AC3.mkv", "13.2", 3321), huge = mk('8', "Open.Movie.2026.2160p.WEB-DL.HDR.x265.AC3.mkv", "30.3", 122), half = mk('9', "Open.Movie.2026.1080p.BluRay.x265.EAC3.mkv", "6", 300), poor = mk('a', "Open.Movie.2026.2160p.WEB-DL.x265.AAC.mkv", "4", 500);
+    const Stream *k[3], *a4[] = { &own, &huge, &half, &poor, &small }, *few[] = { &own, &huge }; seen[0] = 0;
+    best_beside(a4, 5, 150, &tv, 210, &own, 0, k); OK(k[0] != &own && k[1] != &own && k[2] != &own, "never the one playing"); OK(k[0] != &poor && k[2] != &poor && k[0] != &small, "no worse picture over it"); OK(k[0] == &huge || k[2] == &huge, "playing well: the real 4K is offered");
+    OK((!k[0] || (k[0] != k[1] && k[0] != k[2])) && (!k[1] || k[1] != k[2]), "each once");
+    best_beside(a4, 5, 150, &tv, 210, &own, 1, k); OK(k[0] != &huge && k[1] != &huge && k[2] != &huge, "stopping: nothing heavier"); OK(k[1] != NULL && k[1] != &own, "but a lighter one"); OK(k[0] != &poor && k[0] != &small && k[2] != &poor, "never called better");
+    best_beside(few, 2, 150, &tv, 210, &own, 1, k); OK(!k[0] && !k[1] && !k[2], "nothing lighter: nothing offered"); best_beside(few, 2, 150, &tv, 210, NULL, 0, k); OK(k[0] != NULL, "nothing playing: as Play's"); best_beside(few, 0, 150, &tv, 210, &own, 1, k); OK(!k[0] && !k[1] && !k[2], "no list");
+    Stream dir = own; dir.p2p = 0; snprintf(dir.url, sizeof dir.url, "https://example.org/a.mkv"); const Stream *wd[] = { &own, &huge, &dir }; best_beside(wd, 3, 150, &tv, 210, &own, 1, k); OK(k[0] == &dir || k[1] == &dir, "a direct copy is offered while the torrent stops"); }
   /* a debrid file has no verdict; nothing at all: nothing */
   Stream d = mk('0', "Open.Movie.2026.1080p.mkv", "14", 30); d.p2p = 0; snprintf(d.url, sizeof d.url, "https://example.org/a.mkv"); OK(best_verdict(&d, 150, v, sizeof v) == 0 && !v[0], "direct");
   best_extremes(l, 0, 150, &c, 210, &f, &q); OK(!f.s && !q.s, "empty list");

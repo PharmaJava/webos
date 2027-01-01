@@ -159,7 +159,7 @@ static struct {
   /* tray */ struct { int kind; /* 0 none 1 eps 2 src 3 aud 4 subs 5 epsrc */ char tabs[40][48]; int ntabs, tab, seasonList[40], season; int zone; /* 0 row 1 tabs 2 cols */ TItem row[MAXROW]; int n, idx, onBtn; TCol cols[4]; int ncols, c, r[4]; char title[300], epvid[SB_VID]; int backIdx, backTab; Mo open, openA; float ox, oy; Mo rowX, tabsX, colY[4], ringX, ringY, ringA, plY[4], plA[4]; float ringW, ringH; int loading; int armed; } tray;
   /* the sources tray's lists: one per addon serving the video (in the user's order), all asked as it opens; each stream
      read once as it comes (best_facts), the best fit for this TV among them all */
-  struct { char vid[SB_VID]; struct { char name[96]; Stream *items; BestFacts *f; int n, st, nf, came; unsigned tok; Mo ia; } g[SRC_G]; int ng, on, bg, bi; } srcs; /* st: 0 not asked, 1 asked (or came, its streams still being read: nf of n, came set), 2 shown, 3 came empty; ia: its rows fading in as they come; bg/bi: the best fit (-1 none) */
+  struct { char vid[SB_VID]; struct { char name[96]; Stream *items; BestFacts *f; int n, st, nf, came; unsigned tok; Mo ia; } g[SRC_G]; int ng, on, bg, bi, pn[2][2]; /* (Stremio Claude) pn: the surest and the best picture (addon, stream), -1 none */ } srcs; /* st: 0 not asked, 1 asked (or came, its streams still being read: nf of n, came set), 2 shown, 3 came empty; ia: its rows fading in as they come; bg/bi: the best fit (-1 none) */
   /* subs */ SubEntry *ext; int next_; int nExt, extLoading; char curSub[SB_SUB_URL + 8]; struct { int list; char addon[64], lang[24]; } pick; Cue *cues; int ncues; double subDelay; VidTrack emb[16]; int nEmb; int autoSubDone; unsigned subReq; unsigned trSubTok; int locDone;
   int curAud; int autoAudDone; int didResume;
   /* sound this TV can't decode (DTS, TrueHD): when the DTS track started playing, the codecs refused on this stream (error
@@ -1793,7 +1793,7 @@ static void cols_clear(void) { for (int i = 0; i < 4; i++) { free(P.tray.cols[i]
    A stream is one calm row: its facts in the accent (resolution, HDR, sound, languages), its size and source with the
    release's name, and the one thing that matters on this TV in coral when there is one (dimmed when it won't play
    here at all). Every addon is asked as the tray opens; everything is let go when it closes ---- */
-typedef struct { int k; /* 0 a note, 1 waiting, 3 a stream, 5 an addon's name, 6 the one playing, 7 the best fit */ int g, i; float y, h; } SRow;
+typedef struct { int k; /* 0 a note, 1 waiting, 3 a stream, 5 an addon's name, 6 the one playing, 7 the best fit, 8 the surest, 9 the best picture */ int g, i; float y, h; } SRow;
 static struct { SRow *r; int n, cap, idx, moved; Mo y, plY, plH, plA; float tot; } SR; /* moved: the viewer has moved in this list (until then the focus stays on its top: what plays, the best fit) */
 static unsigned srcAsk;
 /* the trays' small motions, all tweens on quads already drawn: the tab pill gliding (and lighting up when focused),
@@ -1869,17 +1869,22 @@ static void swatch_draw(int which, int v, float cx, float cy, float r) {
 #define SRC_LH 630.0f        /* the list's window at most (the tray stays clear of the clock) */
 #define SRC_VH (fminf(SRC_LH, fmaxf(150.0f, SR.tot - 10))) /* the list's window: as tall as what is in it (groups folded, it shrinks), up to SRC_LH */
 static int src_tray(void) { int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind; return ak == 2 || ak == 5; }
-static void srcs_free(void) { for (int i = 0; i < P.srcs.ng; i++) { free(P.srcs.g[i].items); free(P.srcs.g[i].f); } memset(&P.srcs, 0, sizeof P.srcs); P.srcs.bg = P.srcs.bi = -1; free(SR.r); SR.r = NULL; SR.n = SR.cap = 0; SR.idx = -1; }
+static void srcs_free(void) { for (int i = 0; i < P.srcs.ng; i++) { free(P.srcs.g[i].items); free(P.srcs.g[i].f); } memset(&P.srcs, 0, sizeof P.srcs); P.srcs.bg = P.srcs.bi = P.srcs.pn[0][0] = P.srcs.pn[1][0] = -1; free(SR.r); SR.r = NULL; SR.n = SR.cap = 0; SR.idx = -1; }
 static void src_rows(void);
 static void src_tabs(void);
 static void close_tray(void);
 static int src_find(unsigned tok) { if (!tok) return -1; for (int i = 0; i < P.srcs.ng; i++) if (P.srcs.g[i].tok == tok) return i; return -1; }
 static int src_on(const Stream *s) { char info[700]; sb_stream_info(s, info, sizeof info); return !strcmp(s->url, P.url) || !strcmp(s->url, P.st.url) || !strcmp(s->url, P.alt) || (P.sname[0] && !strncmp(info, P.sname, 200) && !strcmp(s->addon, P.saddon)); }
-/* the best fit for this TV among everything that came (the same pick as Play's) */
-static void src_best(void) { const Stream *all[600]; int gi[600], ii[600], n = 0;
+/* what is pinned on top: the best fit for this TV among everything that came (the same pick as Play's), the surest and the
+   best picture, held against the one playing (Stremio Claude: a 30 GB file was offered over a 13 GB one that stopped).
+   Again each time the list opens: the one playing may have begun to stop since */
+static int src_playing(int *g, int *i);
+static void src_best(void) { const Stream *all[600], *pick[3]; int gi[600], ii[600], n = 0, pg, pi;
   for (int g = 0; g < P.srcs.ng; g++) for (int i = 0; i < P.srcs.g[g].n && n < 600; i++) if (P.srcs.g[g].items[i].url[0]) { all[n] = &P.srcs.g[g].items[i]; gi[n] = g; ii[n] = i; n++; }
-  P.srcs.bg = P.srcs.bi = -1; if (!n) return; BestRate br; const Stream *b = best_pick(all, n, best_dur(P.meta, P.type), NULL, -1, &br);
-  for (int k = 0; k < n; k++) if (all[k] == b) { P.srcs.bg = gi[k]; P.srcs.bi = ii[k]; break; } }
+  P.srcs.bg = P.srcs.bi = P.srcs.pn[0][0] = P.srcs.pn[1][0] = -1; if (!n) return;
+  const Stream *own = src_playing(&pg, &pi) ? &P.srcs.g[pg].items[pi] : NULL;
+  best_beside(all, n, best_dur(P.meta, P.type), NULL, -1, own, own && own->p2p && p2p_struggling(), pick);
+  for (int k = 0; k < n; k++) { if (all[k] == pick[0]) { P.srcs.bg = gi[k]; P.srcs.bi = ii[k]; } for (int j = 0; j < 2; j++) if (all[k] == pick[j + 1]) { P.srcs.pn[j][0] = gi[k]; P.srcs.pn[j][1] = ii[k]; } } }
 static void on_src_part(StreamGroup *g, int gi, void *ud) { (void)gi; int k = P.open ? src_find((unsigned)(uintptr_t)ud) : -1; if (k < 0) { free(g->items); return; } /* a list for a tray since closed: dropped */
   free(P.srcs.g[k].items); free(P.srcs.g[k].f); P.srcs.g[k].items = g->items; P.srcs.g[k].n = g->n; P.srcs.g[k].nf = 0; P.srcs.g[k].f = calloc(g->n ? g->n : 1, sizeof(BestFacts)); /* the list is ours now; its streams are read a few a frame (src_tick) */
   if (!P.srcs.g[k].f) { free(g->items); P.srcs.g[k].items = NULL; P.srcs.g[k].n = 0; } }
@@ -1891,7 +1896,7 @@ static void on_src_done(int total, void *ud) { (void)total; int k = P.open ? src
 /* each stream read once (best_facts), 12 a frame at most: a big list never holds a frame on the TV */
 static void src_tick(float dt) { int budget = 12, dm = -1;
   for (int k = 0; k < P.srcs.ng; k++) { mo_tick(&P.srcs.g[k].ia, dt); __typeof__(P.srcs.g[0]) *g = &P.srcs.g[k];
-    while (budget > 0 && g->f && g->nf < g->n) { if (dm < 0) dm = best_dur(P.meta, P.type); best_facts(&g->items[g->nf], NULL, -1, dm, &g->f[g->nf]); g->nf++; budget--; }
+    while (budget > 0 && g->f && g->nf < g->n) { if (dm < 0) dm = best_dur(P.meta, P.type); best_facts(&g->items[g->nf], NULL, -1, dm, &g->f[g->nf]); g->f[g->nf].vlv = best_verdict(&g->items[g->nf], dm, g->f[g->nf].verdict, sizeof g->f[g->nf].verdict); g->nf++; budget--; }
     if (g->came && g->st == 1 && g->nf >= g->n) src_shown(k); } }
 static void src_ask(int k) { if (k < 0 || k >= P.srcs.ng || P.srcs.g[k].st) return; P.srcs.g[k].st = 1; if (!++srcAsk) ++srcAsk; P.srcs.g[k].tok = srcAsk;
   sb_streams_one(P.type, P.srcs.vid, k, on_src_part, on_src_done, (void *)(uintptr_t)srcAsk); } /* (an addon that is gone answers at once: empty) */
@@ -1918,7 +1923,7 @@ static void src_tabs(void) { int tot = 0; P.tray.ntabs = 0;
 #define SD_LH 31.0f
 #define SRC_RH (16 + SN_LH + 4 + SD_LH + 16)
 static SRow *sr_add(int k, int g, int i) { if (SR.n >= SR.cap) { int c = SR.cap ? SR.cap * 2 : 64; SRow *r = realloc(SR.r, c * sizeof *r); if (!r) return NULL; SR.r = r; SR.cap = c; } SRow *x = &SR.r[SR.n++]; memset(x, 0, sizeof *x); x->k = k; x->g = g; x->i = i; return x; }
-static int src_focusable(int i) { return i >= 0 && i < SR.n && (SR.r[i].k == 3 || SR.r[i].k == 6 || SR.r[i].k == 7); }
+static int src_focusable(int i) { return i >= 0 && i < SR.n && (SR.r[i].k == 3 || SR.r[i].k >= 6); }
 static int src_url_on(const Stream *s) { return s->url[0] && (!strcmp(s->url, P.url) || !strcmp(s->url, P.st.url) || !strcmp(s->url, P.alt)); }
 /* the one stream playing (an addon may list the same release twice: one only): its address first, its name when no address matches */
 static int src_playing(int *g, int *i) { if (P.tray.kind != 2 && P.tray.kind != -2) return 0;
@@ -1929,13 +1934,14 @@ static int srcPG = -1, srcPI = -1; /* (the one playing, as the rows were laid ou
 /* an addon's streams in its own order, the ones that won't play on this TV after the rest */
 static void src_add_group(int g) { int all = P.tray.tab == 0; /* (on All, what is pinned on top is not listed again) */
   for (int pass = 0; pass < 2; pass++) for (int i = 0; i < P.srcs.g[g].n; i++) if (P.srcs.g[g].items[i].url[0] && !!P.srcs.g[g].f[i].out == pass) {
-    if (all && ((g == srcPG && i == srcPI) || (g == P.srcs.bg && i == P.srcs.bi))) continue; sr_add(3, g, i); } }
+    if (all && ((g == srcPG && i == srcPI) || (g == P.srcs.bg && i == P.srcs.bi) || (g == P.srcs.pn[0][0] && i == P.srcs.pn[0][1]) || (g == P.srcs.pn[1][0] && i == P.srcs.pn[1][1]))) continue; sr_add(3, g, i); } }
 static void src_rows(void) {
   int fk = -1, fg = -1, fi = -1; if (SR.moved && src_focusable(SR.idx)) { fk = SR.r[SR.idx].k; fg = SR.r[SR.idx].g; fi = SR.r[SR.idx].i; }
   SR.n = 0; int tab = P.tray.tab, pg = -1, pi = -1, playing = src_playing(&pg, &pi); srcPG = playing ? pg : -1; srcPI = playing ? pi : -1;
   if (tab == 0) { /* All: what plays now, the best fit, then every addon under its name */
     if (playing) sr_add(6, pg, pi);
     if (P.srcs.bg >= 0 && !(playing && pg == P.srcs.bg && pi == P.srcs.bi)) sr_add(7, P.srcs.bg, P.srcs.bi);
+    for (int j = 0; j < 2; j++) if (P.srcs.pn[j][0] >= 0 && !(playing && pg == P.srcs.pn[j][0] && pi == P.srcs.pn[j][1])) sr_add(8 + j, P.srcs.pn[j][0], P.srcs.pn[j][1]);
     for (int g = 0; g < P.srcs.ng; g++) { int st = P.srcs.g[g].st; if (st == 3) continue; sr_add(5, g, -1);
       if (st <= 1) { sr_add(1, g, 0); sr_add(1, g, 1); } else src_add_group(g); }
     int any = 0; for (int i = 0; i < SR.n; i++) if (SR.r[i].k != 0) any = 1; if (!any) sr_add(0, -1, 0); }
@@ -1944,7 +1950,7 @@ static void src_rows(void) {
   float y = 0;
   for (int i = 0; i < SR.n; i++) { SRow *r = &SR.r[i];
     if (r->k == 5) { y += i ? 18 : 4; r->h = 40; }
-    else if (r->k == 3 || r->k == 6 || r->k == 7) r->h = SRC_RH + (P.srcs.g[r->g].f[r->i].warn[0] ? 4 + SD_LH : 0);
+    else if (r->k == 3 || r->k >= 6) r->h = SRC_RH + (P.srcs.g[r->g].f[r->i].warn[0] || P.srcs.g[r->g].f[r->i].vlv ? 4 + SD_LH : 0);
     else r->h = r->k == 1 ? SRC_RH : 64;
     r->y = y; y += r->h + (r->k == 5 ? 6 : 10); }
   SR.tot = y;
@@ -2094,7 +2100,7 @@ static void tray_data(void) {
       if (sp) { int k = 0, w = 0; const cJSON *q; cJSON_ArrayForEach(q, P.videos) { if (q == e) { w = k < WATCH_MAX && wf[k]; break; } k++; } x->hid = !x->on && (!ep_unaired(e) || (*js_str(e, "thumbnail", "") && spoil_blurable(x->th))) && spoil_hidden(P.id, js_str(e, "id", ""), w, P.next.has ? P.next.vid : NULL); } } /* (no still: nothing to blur, never a grey card) */
   } else if (t.kind == 2 || t.kind == 5) {
     if (t.kind == 2) snprintf(P.tray.title, 300, "%s", T("Sources"));
-    srcs_begin(t.kind == 5 ? P.tray.epvid : P.vid); src_tabs(); src_rows();
+    srcs_begin(t.kind == 5 ? P.tray.epvid : P.vid); src_best(); src_tabs(); src_rows();
   }
 }
 static void render_tray(int fresh) {
@@ -3752,8 +3758,8 @@ static void draw_srcs(float ix, float top, float W) {
       float l1 = y + 16 + (SN_LH - LN) / 2, l2 = y + 16 + SN_LH + 4 + (SD_LH - LD) / 2, right = RW - 22;
       if (on && r->k != 6) { float nw; const char *now = playing_tag(&nw); gfx_rrect(right - nw, y + 16 + SN_LH / 2 - (8 + text_line_height(20)) / 2, nw, 8 + text_line_height(20), 11, ACC); text_draw(now, right - nw + 13, y + 16 + SN_LH / 2 - (8 + text_line_height(20)) / 2 + 4, 20, 800, ACC_FG, 1, 0, ALIGN_LEFT); right -= nw + 16; }
       const char *nm = st->name[0] ? st->name : st->addon; char first[200]; { const char *e = strchr(nm, '\n'); snprintf(first, sizeof first, "%.*s", e ? (int)(e - nm) : (int)strlen(nm), nm); }
-      if (r->k == 6 || r->k == 7) { /* pinned: what it is, then its facts and size */
-        const char *lb = r->k == 6 ? T("Now playing") : T("Best fit for this TV"); icon_draw("play", 22, y + 16 + (SN_LH - 26) / 2, 26, ACC3);
+      if (r->k >= 6) { /* pinned: what it is, then its facts and size */
+        const char *lb = r->k == 6 ? T("Now playing") : r->k == 8 ? T("Least likely to stop") : r->k == 9 ? T("Best quality") : T("Best fit for this TV"); icon_draw("play", 22, y + 16 + (SN_LH - 26) / 2, 26, ACC3);
         text_draw(lb, 22 + 36, l1, SN_PX, 700, ACC3, 0.2f, right - 22 - 36 - 10, ALIGN_LEFT);
         char ln[300]; snprintf(ln, sizeof ln, "%s%s%s", bf->facts[0] ? bf->facts : first, bf->meta[0] ? "  \xc2\xb7  " : "", bf->meta); text_draw(ln, 22, l2, SD_PX, 500, WHITE_A(210), 0, RW - 44, ALIGN_LEFT); }
       else {
@@ -3761,6 +3767,9 @@ static void draw_srcs(float ix, float top, float W) {
         text_draw(bf->facts[0] ? bf->facts : first, 22, l1, SN_PX, 700, bf->facts[0] ? ACC3 : WHITE_A(240), 0.2f, right - 22 - (mw ? mw + 24 : 0), ALIGN_LEFT);
         char rl[300]; snprintf(rl, sizeof rl, "%s", bf->rel[0] ? bf->rel : bf->facts[0] ? first : st->addon); text_draw(rl, 22, l2, SD_PX, 400, WHITE_A(155), 0, RW - 44, ALIGN_LEFT); }
       if (bf->warn[0]) { float wy = y + 16 + SN_LH + 4 + SD_LH + 4; icon_draw("minus", 22, wy + (SD_LH - 22) / 2, 22, CORAL); text_draw(bf->warn, 22 + 32, wy + (SD_LH - text_line_height(22)) / 2, 22, 700, CORAL, 0, RW - 44 - 32, ALIGN_LEFT); }
+      else if (bf->vlv) { /* (Stremio Claude) does it keep up with its video; the one playing, as it goes now */
+        static const uint32_t DOT[4] = { 0, RGB(0x58, 0xd6, 0x8d), RGB(0xf5, 0xc0, 0x4a), RGB(0xf0, 0x65, 0x5a) }; int bad = on && p2p_struggling(); float wy = y + 16 + SN_LH + 4 + SD_LH + 4;
+        gfx_circle(22 + 11, wy + SD_LH / 2, 6, DOT[bad ? 3 : bf->vlv]); text_draw(bad ? T("It can't keep up with this video now") : bf->verdict, 22 + 32, wy + (SD_LH - text_line_height(22)) / 2, 22, 600, WHITE_A(200), 0, RW - 44 - 32, ALIGN_LEFT); }
       if (bf->out && !f) gfx_opacity_pop(); }
     gfx_opacity_pop(); }
   gfx_offset_pop(); gfx_clip_pop();

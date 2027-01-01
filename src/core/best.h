@@ -58,6 +58,10 @@ const Stream *best_pick(const Stream *const *list, int n, double durMin, const T
    can carry and what its video needs; past 4 times over all are as good, and the better one wins) and the one with the best
    picture and sound this TV plays, however slow. Only among the streams best_pick would consider; NULL when none */
 void best_extremes(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *fast, BestRate *qual);
+/* beside the one playing (own, NULL none), which the person chose: pick[0] the best fit, [1] the surest, [2] the best
+   picture, each once, NULL when there is nothing to say. Nothing of a worse picture is called the best fit or the best
+   picture over it; while it is not keeping up (stopping) no torrent nearly as heavy is offered at all */
+void best_beside(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, const Stream *own, int stopping, const Stream *pick[3]);
 /* whether a torrent keeps up with its video, in one short line ("Needs 1.6 MB/s · may stop, about 0.9 MB/s expected"):
    0 nothing to say (not a torrent, its size or seeds unknown), 1 it should, 2 tight, 3 it probably won't */
 int  best_verdict(const Stream *s, double durMin, char *out, size_t cap);
@@ -75,7 +79,7 @@ void best_audio_of(const char *label, char *out, size_t cap);
    "12.1 GB  ·  484 seeds"), the release's name (the file's, else the title's line most like one; may be empty), and
    the one thing that matters most on this TV (warn, may be empty; out: it won't play here at all). c NULL = the kept
    caps; mbps < 0 = the measured speed; durMin <= 0 = a film's */
-typedef struct { char facts[128], meta[96], rel[256], warn[160]; int out; } BestFacts;
+typedef struct { char facts[128], meta[96], rel[256], warn[160]; int out; char verdict[128]; int vlv; /* (Stremio Claude) best_verdict: does this torrent keep up with its video */ } BestFacts;
 void best_facts(const Stream *s, const TvCaps *c, double mbps, double durMin, BestFacts *f);
 
 /* ---- choosing for Play ---- */

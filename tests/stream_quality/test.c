@@ -15,6 +15,11 @@ void sb_stream_info(const Stream *s, char *out, size_t cap) {
   snprintf(out, cap, "%s %s %s", s->name, s->title, s->filename);
 }
 
+static int slowHere; /* what the last used torrent did here before */
+int p2p_seen(const char *u, double *m, int *slow) { if (!slowHere || strncmp(u, "p2p://", 6)) return 0; *m = 9; *slow = 1; return 1; }
+static int pins(void) { int k = 0; for (int i = 0; i < S.n; i++) k += S.itemGroup[i] == -1; return k; } /* the suggested, the surest, the best picture */
+static int has_kind(int k) { for (int i = 0; i < S.n; i++) if (S.kind[i] == k) return 1; return 0; }
+
 int main(void) {
   Stream *rows = calloc(1600, sizeof *rows);
   assert(rows);
@@ -27,9 +32,9 @@ int main(void) {
   S.asked = 2; S.filter = -1; S.open = 1;
   add(rows, 1600, 1, "Torrentio", 0);
   /* a stream suggested without the automatic pick: first of all, under the focus */
-  assert(S.n == STORE_MAX - PER_ALL + (S.best != NULL) && S.choices == 4);
+  assert(pins() <= 3 && S.n == STORE_MAX - PER_ALL + pins() && S.choices == 4);
   add(rows, 50, 2, "Other", 0);
-  assert(S.total == STORE_MAX && S.n == STORE_MAX + (S.best != NULL) && S.itemGroup[40 + (S.best != NULL)] == 2);
+  assert(S.total == STORE_MAX && S.n == STORE_MAX + pins() && S.itemGroup[40 + pins()] == 2);
   chip_act(1, 0);
   assert(S.n == 960);
   assert(next_quality(1) == Q_4K);
@@ -44,7 +49,7 @@ int main(void) {
   assert(S.n == 1 && S.items[0]->size == 1599);
   groups_clear(); assert(!S.best); free(rows);
 
-  /* the suggestion with "Play the best stream automatically" off: row 0, before the last one used, and the focus on it */
+  /* the suggestion with "Play the best stream automatically" off: after the last one used, which the person chose (the focus on that one); row 0 when there is none */
   memset(&S, 0, sizeof S); S.open = 1; S.filter = -1; S.asked = 2; strcpy(S.type, "movie");
   Stream last = { 0 }, a[2] = { 0 }, b[1] = { 0 };
   strcpy(last.name, "Resume last stream"); strcpy(last.url, "https://x/last"); add(&last, 1, 0, "Last used", 1);
@@ -52,11 +57,20 @@ int main(void) {
   strcpy(a[0].name, "Addon 720p"); strcpy(a[0].url, "https://x/a0"); strcpy(a[0].title, "Film 2020 720p WEB-DL x264 1.5 GB");
   strcpy(a[1].name, "Addon 480p"); strcpy(a[1].url, "https://x/a1"); strcpy(a[1].title, "Film 2020 480p WEB x264 700 MB");
   add(a, 2, 1, "A", 0);
-  assert(S.kind[0] == R_BEST && S.items[0]->url[10] == 'a' && !strcmp(S.items[0]->url, "https://x/a0") && S.kind[1] == R_RESUME && S.idx == 0);
+  assert(S.kind[0] == R_RESUME && S.kind[1] == R_BEST && !strcmp(S.items[1]->url, "https://x/a0") && S.idx == 0);
   strcpy(b[0].name, "Addon 1080p"); strcpy(b[0].url, "https://x/b0"); strcpy(b[0].title, "Film 2020 1080p WEB-DL x264 4 GB");
-  add(b, 1, 2, "B", 0); /* a better one later: it takes the first row, the focus still there */
-  assert(S.kind[0] == R_BEST && !strcmp(S.items[0]->url, "https://x/b0") && S.idx == 0 && S.n == 5);
+  add(b, 1, 2, "B", 0); /* a better one later: it takes that row */
+  assert(S.kind[0] == R_RESUME && S.kind[1] == R_BEST && !strcmp(S.items[1]->url, "https://x/b0") && S.idx == 0 && S.n == 5);
   S.idx = 2; S.moved = 1; const Stream *sel = S.items[2]; rebuild(); assert(S.items[S.idx] == sel); /* a row chosen by hand: kept */
+  /* nothing of a worse picture over the chosen one; and when that one stopped here, nothing as heavy, but a lighter one */
+  S.resumeQ = 1e6; S.resumeNeed = 20; S.moved = 0; rebuild(); assert(S.kind[0] == R_RESUME && !has_kind(R_BEST) && !has_kind(R_QUAL));
+  strcpy(last.url, "p2p://0123456789012345678901234567890123456789/0"); last.p2p = 1; groups_clear(); add(&last, 1, 0, "Last used", 1);
+  Stream t[2] = { 0 }; for (int i = 0; i < 2; i++) { t[i].p2p = 1; snprintf(t[i].url, sizeof t[i].url, "p2p://%040d/0", i + 1); strcpy(t[i].name, i ? "T 1080p" : "T 4K"); }
+  strcpy(t[0].title, "Film 2020 2160p WEB-DL HDR x265 EAC3\n\xf0\x9f\x91\xa4 122 \xf0\x9f\x92\xbe 30.3 GB"); strcpy(t[1].title, "Film 2020 1080p WEB-DL x264 AAC\n\xf0\x9f\x91\xa4 900 \xf0\x9f\x92\xbe 3 GB");
+  S.resumeQ = 1; S.resumeNeed = 20; slowHere = 0; add(t, 2, 1, "T", 0); assert(S.qual.s == &S.groups[1].items[0] && (has_kind(R_BEST) || has_kind(R_QUAL)));
+  slowHere = 1; rebuild(); assert(S.kind[0] == R_RESUME); for (int i = 1; i < S.n; i++) if (S.itemGroup[i] == -1) assert(strstr(S.items[i]->title, "1080p"));
+  assert(has_kind(R_FAST) || has_kind(R_BEST)); slowHere = 0;
+  groups_clear(); add(b, 1, 2, "B", 0); assert(S.kind[0] == R_BEST && S.idx == 0); /* nothing chosen before: the suggestion first, as always */
   groups_clear(); strcpy(S.type, "tv"); add(a, 2, 1, "A", 0); assert(!S.best && S.kind[0] == R_PLAIN); groups_clear(); /* channels: as before */
   puts("Streams OK");
 }

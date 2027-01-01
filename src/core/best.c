@@ -408,6 +408,15 @@ void best_extremes(const Stream *const *list, int n, double durMin, const TvCaps
     if (!qual->s || r.q > qual->q) *qual = r;
     if (r.mute || (res && res < 720) || r.need <= 0 || (r.s->p2p && best_stream_seeds(r.s) < 0)) continue; /* (a tiny old file is no answer to "which goes faster") */
     double m = fmin(4, r.cap / r.need); if (!fast->s || m > fr + 0.05 || (m > fr - 0.05 && r.q > fast->q)) { fr = m; *fast = r; } } }
+void best_beside(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, const Stream *own, int stopping, const Stream *pick[3]) {
+  BestRate me, b, fast, qual; pick[0] = pick[1] = pick[2] = NULL; if (n <= 0) return;
+  int has = own && best_rate(own, c, mbps, durMin, &me); const Stream **l = malloc(n * sizeof *l); if (!l) return; int m = 0;
+  for (int i = 0; i < n; i++) { BestRate r; if (has && stopping && me.s->p2p && list[i]->p2p && best_rate(list[i], c, mbps, durMin, &r) && r.need > me.need * 0.75) continue; l[m++] = list[i]; }
+  pick[0] = best_pick(l, m, durMin, c, mbps, &b); best_extremes(l, m, durMin, c, mbps, &fast, &qual); pick[1] = fast.s; pick[2] = qual.s;
+  if (pick[0] && (pick[0] == own || (has && b.q <= me.q + 1))) pick[0] = NULL;
+  if (pick[1] && (pick[1] == own || pick[1] == pick[0])) pick[1] = NULL;
+  if (pick[2] && (pick[2] == own || pick[2] == pick[0] || pick[2] == pick[1] || (has && qual.q <= me.q + 1))) pick[2] = NULL;
+  free(l); }
 /* a rate in Mbps, said as the player says it */
 static const char *mbs(double mbps) { static char b[2][16]; static int k; k ^= 1; snprintf(b[k], sizeof b[k], "%.1f", fmax(0.1, mbps / 8)); return b[k]; }
 int best_verdict(const Stream *s, double durMin, char *out, size_t cap) {

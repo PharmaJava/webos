@@ -1,6 +1,21 @@
 {
- "version": "1.7.6",
+ "version": "1.7.7",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Films stop less",
+   "text": "Torrents now keep up to four minutes of film on the TV ahead of you, and delete what you have watched. Pause a slow one for a while and it goes on filling up."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Which source holds, and which looks best",
+   "text": "The list points out the source least likely to stop and the one with the best picture. A green, amber or red dot says whether each torrent keeps up with its video, and the app remembers how each one went on your TV."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Your choice stays first",
+   "text": "The source you chose for a title opens the list, and nothing with a worse picture is suggested over it. A 4K squeezed into a few GB no longer beats a good 1080p."
+  },
   {
    "icon": "wn_new",
    "title": "The film goes on where it was",

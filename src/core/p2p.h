@@ -18,6 +18,7 @@ void p2p_pace(int playing, int buffering, double durationSec); /* the player, ab
 void p2p_player_closed(void);                   /* torrents and their data go; the engine stays warm a while */
 void p2p_player_switching(void); /* another source inside the player: the torrent kept until the next one is known (reused when it is the same) */
 int  p2p_seen(const char *p2pUrl, double *mbps, int *slow); /* (Stremio Claude) this torrent played here in the last two weeks: its best rate (Mbps), and whether it was too slow for its video */
+int  p2p_struggling(void); /* (Stremio Claude) the torrent playing now has kept its film waiting 12 s or more */
 int  p2p_moved_recently(void);                  /* the window changed place in the last 30 s (a USB drive went): a stream error then is worth one retry */
 void p2p_pump(void);
 void p2p_connections_changed(void);              /* Settings > Playback > Torrent connections changed: applied at once */

@@ -394,6 +394,7 @@ static void remember(void) {
   p2pseen_put(store_get("p2pSeen", ""), ih, today(), got, slow, b, sizeof b); store_set("p2pSeen", b);
   fprintf(stderr, "[p2p] this torrent: %.1f Mbps at best (%s), remembered\n", got, !A.playedOnce ? "never started" : slow ? "too slow" : "fine"); }
 int p2p_seen(const char *url, double *mbps, int *slow) { return url && !strncmp(url, "p2p://", 6) && p2pseen_get(store_get("p2pSeen", ""), url + 6, today(), mbps, slow); }
+int p2p_struggling(void) { return A.ih[0] && L.slowS >= 12; }
 static void learn_rate(void) {
   remember();
   if (A.ih[0] && A.startT0 > 0 && now_s() - A.startT0 >= 60 && L.peak > 0) {

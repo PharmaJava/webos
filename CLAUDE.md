@@ -40,6 +40,12 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
 - **"El mejor para esta TV" elegía un 4K que se cortaba** (hasta 1.7.1): se fiaba de las semillas del indexador (84
   anunciadas, 4 conectadas) sin techo. Ahora `p2p_cap` en `src/core/best.c` (0,5 Mb/s por semilla, 30 como máximo hasta
   medir, y lo aprendido en `p2pMbps`). No volver a quitar ese techo ni lo aprendido.
+- **Parones de torrents con sitio libre en la tele** (hasta 1.7.6): el motor solo movía la zona a descargar cuando al
+  reproductor le faltaba un trozo, con un tope fijo de 72 MB por delante, así que el colchón se vaciaba entero cada vez.
+  Al rehacer `tools/engine/engine.patch` con otra versión del motor, conservar lo marcado «Stremio Claude»: el ancla
+  que sigue al lector, `maximum_window_front_bytes` y `sequential_download`; `streaming_window_test` (300 MB) lo vigila.
+- **La sugerencia tenía peor imagen que lo elegido** (hasta 1.7.6): mandaba la etiqueta «4K» aunque fuera de 4 GB, y salía
+  por delante de «Última usada». Ver `PICTURE_RULES` en `best.c` y `tests/sources/run.sh`.
 - **Salvapantallas de LG sobre la película**: hay que renovar `registerScreenSaverRequest` (al empezar, al volver al
   frente y cuando la tele lo da de baja) y dar a la ventana exportada la pantalla entera también con bandas negras
   (`is_fitted_full` en `video_webos.c`, Stremio Origin #92). No tocar sin probar una película 2.39:1 en una LG.
