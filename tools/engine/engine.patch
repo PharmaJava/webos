@@ -11,36 +11,42 @@ index fd78423..2a494ad 100644
      target_link_libraries(nuvio_engine PRIVATE $<BUILD_INTERFACE:torrent-rasterbar>)
      target_compile_definitions(nuvio_engine PRIVATE NUVIO_ENGINE_HAS_LIBTORRENT=1)
 diff --git a/cmake/Dependencies.cmake b/cmake/Dependencies.cmake
-index 8a04890..40f243a 100644
+index 8a04890..d7bc4fd 100644
 --- a/cmake/Dependencies.cmake
 +++ b/cmake/Dependencies.cmake
-@@ -73,6 +73,9 @@ function(nuvio_engine_add_libtorrent)
+@@ -73,6 +73,11 @@ function(nuvio_engine_add_libtorrent)
          "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/libtorrent-2.0.12-nuvio-top-priority-first.patch"
          "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/libtorrent-2.0.12-nuvio-metadata-pipeline.patch"
          "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/libtorrent-2.0.12-nuvio-urgent-hedge.patch"
 +        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/libtorrent-2.0.12-nuvio-drop-piece.patch"
 +        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/libtorrent-2.0.12-nuvio-forget-all.patch"
 +        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/libtorrent-2.0.12-nuvio-reject-piece.patch"
++        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/libtorrent-2.0.12-nuvio-dropped-hashes.patch"
++        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/libtorrent-2.0.12-nuvio-hashes-known.patch"
      )
      set(
          nuvio_libtorrent_patch_files
-@@ -88,6 +91,9 @@ function(nuvio_engine_add_libtorrent)
+@@ -88,6 +93,11 @@ function(nuvio_engine_add_libtorrent)
          "src/piece_picker.cpp"
          "src/ut_metadata.cpp"
          "src/torrent.cpp"
 +        "src/torrent_handle.cpp"
 +        "src/torrent_handle.cpp"
 +        "src/peer_connection.cpp"
++        "src/torrent.cpp"
++        "src/hash_picker.cpp"
      )
      set(
          nuvio_libtorrent_patch_sentinels
-@@ -103,6 +109,9 @@ function(nuvio_engine_add_libtorrent)
+@@ -103,6 +113,11 @@ function(nuvio_engine_add_libtorrent)
          "nuvio_top"
          "nuvio_metadata_pipeline"
          "nuvio_hedge_blocks"
 +        "nuvio_drop_piece"
 +        "nuvio_forget_all"
 +        "nuvio_reject_safe"
++        "nuvio_dropped_hashes"
++        "nuvio_hashes_known"
      )
      list(LENGTH nuvio_libtorrent_patches nuvio_libtorrent_patch_count)
      math(EXPR nuvio_libtorrent_last_patch "${nuvio_libtorrent_patch_count} - 1")
@@ -139,6 +145,33 @@ index 0000000..1647f4d
 + 	void torrent_handle::clear_piece_deadlines() const
 + 	{
 + #ifndef TORRENT_DISABLE_STREAMING
+diff --git a/cmake/patches/libtorrent-2.0.12-nuvio-dropped-hashes.patch b/cmake/patches/libtorrent-2.0.12-nuvio-dropped-hashes.patch
+new file mode 100644
+index 0000000..752938f
+--- /dev/null
++++ b/cmake/patches/libtorrent-2.0.12-nuvio-dropped-hashes.patch
+@@ -0,0 +1,21 @@
++--- a/src/torrent.cpp
+++++ b/src/torrent.cpp
++@@ -7123,11 +7123,14 @@
++ 		}
++ 		for (piece_index_t p : result.hash_passed)
++ 		{
+++			// nuvio_dropped_hashes: the streaming window lets go of pieces already
+++			// played. In a hybrid torrent their v2 hashes may come only later (from
+++			// the first v2 peer) and prove them good: a piece we no longer have, not
+++			// a torrent whose v1 and v2 hashes disagree (that stopped it for good,
+++			// mid-film). A piece that failed v1 never gets here: its block hashes
+++			// are not added to the tree. Downloaded again, it is checked again.
++ 			if (torrent_file().info_hashes().has_v1() && !have_piece(p))
++-			{
++-				handle_inconsistent_hashes(p);
++-				return result.valid;
++-			}
+++				continue;
++ 
++ 			// it's possible the piece has already passed because we finished
++ 			// downloading it, and we could compute the full piece hash without
 diff --git a/cmake/patches/libtorrent-2.0.12-nuvio-forget-all.patch b/cmake/patches/libtorrent-2.0.12-nuvio-forget-all.patch
 new file mode 100644
 index 0000000..adf816a
@@ -234,6 +267,27 @@ index 0000000..adf816a
 + 	void torrent_handle::clear_piece_deadlines() const
 + 	{
 + #ifndef TORRENT_DISABLE_STREAMING
+diff --git a/cmake/patches/libtorrent-2.0.12-nuvio-hashes-known.patch b/cmake/patches/libtorrent-2.0.12-nuvio-hashes-known.patch
+new file mode 100644
+index 0000000..754b0e8
+--- /dev/null
++++ b/cmake/patches/libtorrent-2.0.12-nuvio-hashes-known.patch
+@@ -0,0 +1,15 @@
++--- a/src/hash_picker.cpp
+++++ b/src/hash_picker.cpp
++@@ -282,6 +282,12 @@
++ 		ret.hash_failed = std::move(results->failed);
++ 		ret.hash_passed = std::move(results->passed);
++ 
+++		// nuvio_hashes_known: proved against the root, so these pieces' hashes are
+++		// known for good. Without this the same ones were asked for again every few
+++		// seconds for the whole film, and every piece held hashed again each time.
+++		if (req.base == m_piece_layer)
+++			m_piece_hash_requested[req.file][req.index / 512].have = true;
+++
++ 		return ret;
++ 	}
++ 
 diff --git a/cmake/patches/libtorrent-2.0.12-nuvio-reject-piece.patch b/cmake/patches/libtorrent-2.0.12-nuvio-reject-piece.patch
 new file mode 100644
 index 0000000..8c12362
@@ -1790,7 +1844,7 @@ index bb2d232..4e94d56 100644
  
  }
 diff --git a/src/torrent/libtorrent_stream_bridge.cpp b/src/torrent/libtorrent_stream_bridge.cpp
-index 3e218b9..85e5b6f 100644
+index 3e218b9..3e62f43 100644
 --- a/src/torrent/libtorrent_stream_bridge.cpp
 +++ b/src/torrent/libtorrent_stream_bridge.cpp
 @@ -9,6 +9,7 @@
@@ -1801,7 +1855,16 @@ index 3e218b9..85e5b6f 100644
  #include <atomic>
  #include <chrono>
  #include <cctype>
-@@ -59,6 +60,79 @@ std::uint64_t readahead_for_disk_budget(const std::uint64_t disk_capacity_bytes)
+@@ -48,6 +49,8 @@ constexpr std::uint32_t critical_piece_limit = 16;
+ constexpr std::uint64_t playback_window_bytes = 32 * 1024 * 1024;
+ constexpr std::uint64_t minimum_readahead_bytes = 64 * 1024 * 1024;
+ constexpr std::uint64_t maximum_readahead_bytes = 256 * 1024 * 1024;
++// Stremio Claude: the most a streaming window keeps in front of the playhead
++constexpr std::uint64_t maximum_window_front_bytes = 1024ULL * 1024 * 1024;
+ constexpr std::uint64_t metadata_tail_bytes = 2 * 1024 * 1024;
+ constexpr std::uint64_t block_bytes = 16 * 1024;
+ 
+@@ -59,6 +62,79 @@ std::uint64_t readahead_for_disk_budget(const std::uint64_t disk_capacity_bytes)
      );
  }
  
@@ -1848,7 +1911,7 @@ index 3e218b9..85e5b6f 100644
 +        window_behind_bytes(window_bytes) + window_critical_bytes(window_bytes);
 +    const auto low = window_low_water(window_bytes);
 +    const auto available = low > fixed ? low - fixed : 0;
-+    return std::clamp(available / 4 * 3, 4 * mib, maximum_readahead_bytes);
++    return std::clamp(available / 4 * 3, 4 * mib, maximum_window_front_bytes);
 +}
 +
 +scheduler::StreamWindow make_stream_window(
@@ -1864,10 +1927,10 @@ index 3e218b9..85e5b6f 100644
 +            metadata_tail_bytes,
 +        };
 +    }
-+    const auto front = std::min(
-+        window_front_bytes(window_bytes),
-+        readahead_for_disk_budget(disk_capacity_bytes)
-+    );
++    // Stremio Claude: the window alone says how far ahead to read. A quarter of
++    // the disk budget also capped it (64 MB for any window up to 256 MB), so a
++    // bigger window only kept more of what had played, never more to come.
++    const auto front = window_front_bytes(window_bytes);
 +    const auto playback = std::min(playback_window_bytes, std::max(front / 3 * 2, 4 * mib));
 +    return {
 +        window_critical_bytes(window_bytes),
@@ -1881,7 +1944,7 @@ index 3e218b9..85e5b6f 100644
  std::string torrent_id(const lt::torrent_handle& handle) {
      const auto hashes = handle.info_hashes();
      if (hashes.has_v1()) {
-@@ -217,7 +291,12 @@ struct LibtorrentStreamBridge::Impl {
+@@ -217,7 +293,12 @@ struct LibtorrentStreamBridge::Impl {
          std::uint64_t file_size = 0;
          std::filesystem::path payload_path;
          std::shared_ptr<StreamActivity> activity;
@@ -1894,7 +1957,7 @@ index 3e218b9..85e5b6f 100644
      };
  
      using PieceKey = cache::PieceCacheKey;
-@@ -236,6 +315,7 @@ struct LibtorrentStreamBridge::Impl {
+@@ -236,6 +317,7 @@ struct LibtorrentStreamBridge::Impl {
  
      struct DemandState {
          std::atomic_bool cancelled = false;
@@ -1902,7 +1965,7 @@ index 3e218b9..85e5b6f 100644
      };
  
      enum class CommandType {
-@@ -307,15 +387,15 @@ struct LibtorrentStreamBridge::Impl {
+@@ -307,15 +389,15 @@ struct LibtorrentStreamBridge::Impl {
          const std::uint16_t requested_port,
          const std::uint64_t memory_capacity_bytes,
          const std::uint64_t disk_capacity_bytes,
@@ -1926,7 +1989,7 @@ index 3e218b9..85e5b6f 100644
            inactivity_timeout(inactivity),
            piece_cache(memory_capacity_bytes),
            server(std::make_unique<http::LoopbackServer>(
-@@ -328,7 +408,9 @@ struct LibtorrentStreamBridge::Impl {
+@@ -328,7 +410,9 @@ struct LibtorrentStreamBridge::Impl {
                    handle_http(request, writer, token);
                },
                stream_worker_count
@@ -1937,7 +2000,7 @@ index 3e218b9..85e5b6f 100644
      }
  
      ~Impl() {
-@@ -366,14 +448,27 @@ struct LibtorrentStreamBridge::Impl {
+@@ -366,14 +450,27 @@ struct LibtorrentStreamBridge::Impl {
                  handle.status(lt::torrent_handle::query_save_path).save_path
              )),
              std::make_shared<StreamActivity>(std::chrono::steady_clock::now()),
@@ -1966,7 +2029,7 @@ index 3e218b9..85e5b6f 100644
                      previous_streams.push_back(existing.stream_id);
                  }
              }
-@@ -388,7 +483,12 @@ struct LibtorrentStreamBridge::Impl {
+@@ -388,7 +485,12 @@ struct LibtorrentStreamBridge::Impl {
          next_progress_sample = {};
          last_ready_pieces.erase(id);
          revoked_torrents.erase(id);
@@ -1980,7 +2043,7 @@ index 3e218b9..85e5b6f 100644
              anchors.insert_or_assign(id, StreamAnchor{
                  route,
                  bounded_demand_range(route, {0, route.file_size - 1}, 0),
-@@ -408,9 +508,16 @@ struct LibtorrentStreamBridge::Impl {
+@@ -408,9 +510,16 @@ struct LibtorrentStreamBridge::Impl {
          const std::stop_token token
      ) {
          StreamRoute route;
@@ -1998,7 +2061,7 @@ index 3e218b9..85e5b6f 100644
              if (found == routes.end()) {
                  const auto response = http::build_error_response(http::ResponseStatus::not_found);
                  static_cast<void>(writer(response));
-@@ -432,6 +539,7 @@ struct LibtorrentStreamBridge::Impl {
+@@ -432,6 +541,7 @@ struct LibtorrentStreamBridge::Impl {
  
          const auto demand_id = next_demand_id.fetch_add(1);
          auto demand_state = std::make_shared<DemandState>();
@@ -2006,7 +2069,7 @@ index 3e218b9..85e5b6f 100644
          if (!enqueue({
                  CommandType::begin_demand,
                  demand_id,
-@@ -560,7 +668,10 @@ struct LibtorrentStreamBridge::Impl {
+@@ -560,7 +670,10 @@ struct LibtorrentStreamBridge::Impl {
          };
          auto cursor = slice.begin;
          auto deadline = std::chrono::steady_clock::now() + piece_wait_timeout;
@@ -2018,7 +2081,7 @@ index 3e218b9..85e5b6f 100644
          std::vector<char> buffer;
          while (cursor < slice.end) {
              std::shared_ptr<std::vector<char>> verified;
-@@ -583,10 +694,9 @@ struct LibtorrentStreamBridge::Impl {
+@@ -583,10 +696,9 @@ struct LibtorrentStreamBridge::Impl {
                  if (waiter->done) {
                      verified = waiter->data;
                  } else if (unverified_ready()) {
@@ -2032,7 +2095,7 @@ index 3e218b9..85e5b6f 100644
                      );
                  } else {
                      waiter->cancelled = true;
-@@ -607,13 +717,22 @@ struct LibtorrentStreamBridge::Impl {
+@@ -607,13 +719,22 @@ struct LibtorrentStreamBridge::Impl {
                  add_delivered_bytes(route.counters, static_cast<std::uint64_t>(bytes.size()));
                  return true;
              }
@@ -2060,7 +2123,7 @@ index 3e218b9..85e5b6f 100644
                  payload_readable = false;
                  continue;
              }
-@@ -669,7 +788,109 @@ struct LibtorrentStreamBridge::Impl {
+@@ -669,7 +790,109 @@ struct LibtorrentStreamBridge::Impl {
          wake = std::move(callback);
      }
  
@@ -2170,7 +2233,7 @@ index 3e218b9..85e5b6f 100644
          std::deque<HttpCommand> available;
          {
              std::lock_guard lock(commands_mutex);
-@@ -726,8 +947,293 @@ struct LibtorrentStreamBridge::Impl {
+@@ -726,8 +949,297 @@ struct LibtorrentStreamBridge::Impl {
          for (const auto& id : changed_torrents) {
              recompute_schedule(id);
          }
@@ -2451,8 +2514,12 @@ index 3e218b9..85e5b6f 100644
 +            window_unsupported_reason = error;
 +            return FreeResult::unsupported;
 +        }
-+        // 3. libtorrent forgets it; a later demand downloads it again
++        // 3. libtorrent forgets it; a later demand downloads it again. Only a
++        // demand: a piece whose deadline was reset keeps the lowest priority
++        // (libtorrent's doing), so the one a film was resumed at came down, was
++        // freed and came down again for the whole film
 +        try {
++            route.handle.piece_priority(index, lt::dont_download);
 +            route.handle.nuvio_drop_piece(index);
 +        } catch (...) {
 +        }
@@ -2464,7 +2531,7 @@ index 3e218b9..85e5b6f 100644
      }
  
      void reissue_stalled_reads() {
-@@ -873,7 +1379,9 @@ struct LibtorrentStreamBridge::Impl {
+@@ -873,7 +1385,9 @@ struct LibtorrentStreamBridge::Impl {
          }
          const PieceKey key{command.route.torrent_id, command.piece};
          if (auto cached = piece_cache.get(key)) {
@@ -2475,7 +2542,7 @@ index 3e218b9..85e5b6f 100644
              demand.needs_data = false;
              complete_waiter(command.waiter, std::move(cached), {});
              return;
-@@ -881,16 +1389,20 @@ struct LibtorrentStreamBridge::Impl {
+@@ -881,16 +1395,20 @@ struct LibtorrentStreamBridge::Impl {
          piece_waiters[key].push_back(command.waiter);
          demand.needs_data = !piece_available(command.route, command.piece);
          if (!demand.needs_data) {
@@ -2505,7 +2572,7 @@ index 3e218b9..85e5b6f 100644
              return;
          }
          auto partial = partial_blocks.find(key);
-@@ -1016,7 +1528,9 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1016,15 +1534,45 @@ struct LibtorrentStreamBridge::Impl {
                  demand.route.file_size,
                  demand.route.piece_size,
                  demand.range,
@@ -2516,9 +2583,33 @@ index 3e218b9..85e5b6f 100644
                  partial == partial_blocks.end() ||
                      std::ranges::none_of(partial->second, [](const bool finished) {
                          return finished;
-@@ -1024,7 +1538,11 @@ struct LibtorrentStreamBridge::Impl {
+                     }),
              });
          }
++        // Stremio Claude: a reader served from what is already here moves the
++        // window on too. The anchor only followed readers that were missing a
++        // piece, so nothing more was asked for until the player had used up
++        // all of the read-ahead: on an uneven swarm it ran dry every time.
++        // A reader in the file's index (its end) is not the playhead.
++        if (demands.empty()) {
++            const ActiveDemand* playhead = nullptr;
++            for (const auto& [demand_id, demand] : active_demands) {
++                static_cast<void>(demand_id);
++                const auto index_bytes =
++                    std::max(window.tail_bytes, demand.route.file_size / 64);
++                if (demand.route.torrent_id == id &&
++                    demand.range.start + index_bytes < demand.route.file_size &&
++                    (playhead == nullptr || demand.id > playhead->id)) {
++                    playhead = &demand;
++                }
++            }
++            if (playhead != nullptr) {
++                anchors.insert_or_assign(
++                    id,
++                    StreamAnchor{playhead->route, playhead->range, false}
++                );
++            }
++        }
          const auto anchor = anchors.find(id);
 -        if (demands.empty() && anchor != anchors.end()) {
 +        // Stremio Origin: preview reads alone never stand in for the playhead
@@ -2529,7 +2620,7 @@ index 3e218b9..85e5b6f 100644
              handle = anchor->second.route.handle;
              demands.push_back({
                  0,
-@@ -1054,6 +1572,27 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1054,6 +1602,27 @@ struct LibtorrentStreamBridge::Impl {
          } catch (...) {
              return;
          }
@@ -2557,7 +2648,18 @@ index 3e218b9..85e5b6f 100644
          if (const auto focused = active_demands.find(plan.focused_demand_id);
              focused != active_demands.end()) {
              anchors.insert_or_assign(id, StreamAnchor{
-@@ -1245,6 +1784,20 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1084,6 +1653,10 @@ struct LibtorrentStreamBridge::Impl {
+ 
+         try {
+             if (previous == current_schedules.end()) {
++                // Stremio Claude: the read-ahead is filled from the playhead on.
++                // Rarest first left it full of holes: hundreds of MB here and a
++                // player still waiting for the next ones.
++                handle->set_flags(lt::torrent_flags::sequential_download);
+                 const auto metadata = handle->torrent_file();
+                 if (metadata) {
+                     std::vector<lt::download_priority_t> priorities(
+@@ -1245,6 +1818,20 @@ struct LibtorrentStreamBridge::Impl {
          };
          requested_reads.erase(key);
          partial_blocks.erase(key);
@@ -2578,7 +2680,7 @@ index 3e218b9..85e5b6f 100644
          if (alert.error || !alert.buffer || alert.size <= 0) {
              fail_piece(key, alert.error ? alert.error.message() : "verified piece is empty");
              return;
-@@ -1265,6 +1818,16 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1265,6 +1852,16 @@ struct LibtorrentStreamBridge::Impl {
          piece_waiters.erase(found);
      }
  
@@ -2595,7 +2697,7 @@ index 3e218b9..85e5b6f 100644
      static void complete_waiter(
          const std::shared_ptr<PieceWaiter>& waiter,
          std::shared_ptr<std::vector<char>> data,
-@@ -1311,7 +1874,15 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1311,7 +1908,15 @@ struct LibtorrentStreamBridge::Impl {
      }
  
      void remove_torrent(const std::string& id) {
@@ -2611,7 +2713,7 @@ index 3e218b9..85e5b6f 100644
          anchors.erase(id);
          piece_cache.erase_torrent(id);
          last_ready_pieces.erase(id);
-@@ -1351,6 +1922,18 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1351,6 +1956,18 @@ struct LibtorrentStreamBridge::Impl {
          }
      }
  
@@ -2630,7 +2732,7 @@ index 3e218b9..85e5b6f 100644
      bool has_stream_for_torrent(const std::string& id) {
          std::lock_guard lock(routes_mutex);
          return std::ranges::any_of(routes, [&](const auto& route) {
-@@ -1473,6 +2056,9 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1473,6 +2090,9 @@ struct LibtorrentStreamBridge::Impl {
                  return result;
              }
              const auto status = route.handle.status(lt::torrent_handle::query_pieces);
@@ -2640,7 +2742,7 @@ index 3e218b9..85e5b6f 100644
              bool contiguous = true;
              for (auto piece = first_piece; piece <= last_piece; ++piece) {
                  const auto piece_number = static_cast<int>(piece);
-@@ -1537,6 +2123,13 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1537,6 +2157,13 @@ struct LibtorrentStreamBridge::Impl {
          }
          result.pending_piece_reads = static_cast<std::uint32_t>(pending_reads);
          result.cache = piece_cache.stats();
@@ -2654,7 +2756,7 @@ index 3e218b9..85e5b6f 100644
          return result;
      }
  
-@@ -1585,9 +2178,15 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1585,9 +2212,15 @@ struct LibtorrentStreamBridge::Impl {
          stream_progress_cache.clear();
      }
  
@@ -2671,7 +2773,7 @@ index 3e218b9..85e5b6f 100644
      std::unordered_map<std::string, StreamRoute> routes;
      std::vector<BackendStats::Stream> stream_progress_cache;
      std::chrono::steady_clock::time_point next_progress_sample{};
-@@ -1611,6 +2210,19 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1611,6 +2244,19 @@ struct LibtorrentStreamBridge::Impl {
      cache::VerifiedPieceCache piece_cache;
      std::atomic_bool shutting_down = false;
      std::unique_ptr<http::LoopbackServer> server;
@@ -2691,7 +2793,7 @@ index 3e218b9..85e5b6f 100644
  
      static std::uint32_t saturating_count(const std::size_t count) {
          return static_cast<std::uint32_t>(std::min(
-@@ -1624,13 +2236,17 @@ LibtorrentStreamBridge::LibtorrentStreamBridge(
+@@ -1624,13 +2270,17 @@ LibtorrentStreamBridge::LibtorrentStreamBridge(
      const std::uint16_t requested_port,
      const std::uint64_t memory_capacity_bytes,
      const std::uint64_t disk_capacity_bytes,
@@ -2711,7 +2813,7 @@ index 3e218b9..85e5b6f 100644
        )) {
  }
  
-@@ -1653,6 +2269,14 @@ void LibtorrentStreamBridge::poll() {
+@@ -1653,6 +2303,14 @@ void LibtorrentStreamBridge::poll() {
      impl_->poll();
  }
  
@@ -2726,7 +2828,7 @@ index 3e218b9..85e5b6f 100644
  std::vector<StoppedStream> LibtorrentStreamBridge::pop_expired_streams() {
      return impl_->pop_expired_streams();
  }
-@@ -1673,6 +2297,10 @@ std::string LibtorrentStreamBridge::stop_stream(const std::string& stream_id) {
+@@ -1673,6 +2331,10 @@ std::string LibtorrentStreamBridge::stop_stream(const std::string& stream_id) {
      return impl_->stop_stream(stream_id);
  }
  
@@ -2876,10 +2978,10 @@ index 157451c..f6bfea1 100644
 +endif()
 diff --git a/tests/streaming_window_test.cpp b/tests/streaming_window_test.cpp
 new file mode 100644
-index 0000000..225dd16
+index 0000000..220d774
 --- /dev/null
 +++ b/tests/streaming_window_test.cpp
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,509 @@
 +// Streaming window, end to end and offline:
 +//
 +//   source file (deterministic bytes) -> .torrent with a web seed served by a
@@ -3216,6 +3318,30 @@ index 0000000..225dd16
 +    return position - first;
 +}
 +
++// A player that asks for the whole file, takes the first bytes and stops
++// reading without closing: the socket, for the caller to close.
++int open_and_stop(const UrlParts& url, const std::uint64_t bytes) {
++    const int socket = ::socket(AF_INET, SOCK_STREAM, 0);
++    sockaddr_in address{};
++    address.sin_family = AF_INET;
++    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    address.sin_port = htons(url.port);
++    if (::connect(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
++        fail("connect to stream");
++    }
++    const auto request = "GET " + url.path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=0-\r\n\r\n";
++    send_all(socket, request.data(), request.size());
++    std::vector<char> buffer(256 * 1024);
++    for (std::uint64_t taken = 0; taken < bytes;) {
++        const auto received = ::recv(socket, buffer.data(), buffer.size(), 0);
++        if (received <= 0) {
++            fail("stream ended before the pause");
++        }
++        taken += static_cast<std::uint64_t>(received);
++    }
++    return socket;
++}
++
 +}
 +
 +int main() {
@@ -3299,6 +3425,28 @@ index 0000000..225dd16
 +    // 1. header + tail like a player probing the container
 +    verified += read_range(url, 0, 1 * mib - 1);
 +    verified += read_range(url, file_size - 2 * mib, file_size - 1);
++    // Stremio Claude: a player that is paused keeps its connection open and
++    // stops reading: the window goes on filling up in front of it
++    {
++        const int paused = open_and_stop(url, 4 * mib);
++        // what it reads ahead: 3/4 of what is left of 3/4 of the window after
++        // its head, tail, look-behind and critical bytes (96 MB at most)
++        const auto low = window_bytes / 4 * 3;
++        const auto want = low > 96 * mib ? (low - 96 * mib) / 4 * 3 : std::uint64_t{0};
++        const auto until = std::chrono::steady_clock::now() + 12s;
++        auto held = allocated_bytes(payload_root);
++        while (held < want && std::chrono::steady_clock::now() < until) {
++            std::this_thread::sleep_for(100ms);
++            held = allocated_bytes(payload_root);
++        }
++        std::this_thread::sleep_for(1s);
++        held = allocated_bytes(payload_root);
++        std::cout << "paused: " << held / mib << " MiB held of a " << window_bytes / mib << " MiB window (wants " << want / mib << ")\n";
++        ::close(paused);
++        if (held < want) {
++            fail("a paused stream leaves its window mostly empty");
++        }
++    }
 +    // 2. play sequentially to the end
 +    verified += read_range(url, 0, file_size - 1);
 +    const auto after_play = stats_of(engine.handle);

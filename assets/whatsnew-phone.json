@@ -1,6 +1,21 @@
 {
- "version": "1.7.6",
+ "version": "1.7.7",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Films stop less",
+   "text": "Torrents now keep more of the film on the device ahead of you, and delete what you have watched. Pause a slow one for a while and it goes on filling up."
+  },
+  {
+   "icon": "wn_new",
+   "title": "No more films stuck on “Finding peers…”",
+   "text": "Some torrents lost everyone a few minutes in and never came back. That is fixed, and if one ever gives up, the app starts it again at the same moment. Resuming a film no longer downloads one part over and over."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Does this source keep up?",
+   "text": "In the list of streams, a green, amber or red dot says whether each torrent keeps up with its video, and the app remembers how each one went here."
+  },
   {
    "icon": "wn_new",
    "title": "The film goes on where it was",

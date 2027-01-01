@@ -80,6 +80,7 @@ static int surfW = 1920, surfH = 1080;
 /* the main thread's own (seek debounce, recovery) */
 static int seekWait; static Uint32 seekWaitAt; /* a seek sent, its seekDone not yet seen */
 static double seekSentT; static Uint32 progAt; /* where the last seek went; the TV's last sign of moving on (a time, playing, buffering over) */
+static double seekLost; /* where a seek refused for good was going */
 static double seekTarget = -1; static Uint32 seekAt; static int seekRefusedTries; static Uint32 seekRetryAt;
 static struct { int on; double at; int aud, txt, pause; } resume; /* pause: paused again once loaded (a film that died behind another app, paused: #69) */
 extern int app_behind(void); /* core/away.c */
@@ -290,12 +291,12 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
   if (strstr(p, "\"playing\"")) { S.pos = pos_now(); posAt = SDL_GetTicks() / 1000.0; S.playing = 1; S.live = 1; S.st = VID_PLAYING; if (acb || expWin[0]) S.bindWanted |= 2; if (rate != rateOn) rateWant = 1; } /* (a speed asked before this stream ran: sent now, once; the pipeline starts each stream at 1x) */ /* the plane's rectangle again with the stream running */
   if (strstr(p, "\"paused\"")) { S.pos = pos_now(); posAt = SDL_GetTicks() / 1000.0; S.playing = 0; if (S.pausedByUs) S.st = VID_PAUSED; }
   if (strstr(p, "endOfStream")) { S.playing = 0; S.ended = 1; S.st = VID_ENDED; }
-  if (strstr(p, "seekDone")) { seekRefusedTries = 0; seekWait = 0; }
+  if (strstr(p, "seekDone")) { seekRefusedTries = 0; seekWait = 0; seekLost = 0; }
   if (strstr(p, "errorText") && !strstr(p, "\"No Error\"")) {
     double code = num_of(p, "\"errorCode\":"); char txt[96]; str_in(p, NULL, "\"errorText\":\"", txt, sizeof txt);
     if (code == 200) S.audioUnsup = 1;                                        /* the picture goes on without this audio */
     else if (strstr(p, "is not running")) S.died = 1;                         /* the pipeline died: loaded again by video_pump */
-    else if (strstr(p, "seek Failure") || code == 108 || code == 107) { if (seekRefusedTries < 3) { seekRefusedTries++; seekRetryAt = SDL_GetTicks() + 800u * seekRefusedTries; } }
+    else if (strstr(p, "seek Failure") || code == 108 || code == 107) { if (seekRefusedTries < 3) { seekRefusedTries++; seekRetryAt = SDL_GetTicks() + 800u * seekRefusedTries; } else { if (seekLost <= 0) fprintf(stderr, "[video] seek refused for good: this stream stays where it is\n"); seekLost = seekSentT > 1 ? seekSentT : 1; } }
     else if (code != 0) { size_t l = S.error ? strlen(S.err) : 0; if (l < sizeof S.err - 8) snprintf(S.err + l, sizeof S.err - l, "%s%.0f %s", l ? "; " : "", code, txt); S.error = 1; S.playing = 0; S.st = VID_ERROR; if (code == 601) hungAt = SDL_GetTicks() / 1000.0; /* (601: the decoder still held for an earlier load) */ } /* every code of the failure ("202 Media Not Found; 100 Playing error; 203 ..."): the player reads the reason from them */
   }
   { double v = num_of(p, "\"currentTime\":"); int wait = seekWait && SDL_GetTicks() - seekWaitAt < 8000; /* (a seek on its way: the old place may still be reported) */
@@ -402,7 +403,7 @@ double video_decoder_busy_left(void) { double l = hungAt + 22 - SDL_GetTicks() /
 int video_load_completed(void) { pthread_mutex_lock(&mu); int l = S.loaded; pthread_mutex_unlock(&mu); return l; }
 static void stop_session(void) {
   pthread_mutex_lock(&mu); char mid[64]; snprintf(mid, sizeof mid, "%s", S.mediaId); if (mid[0] && !S.loaded && !S.error) hungAt = SDL_GetTicks() / 1000.0; session++; memset(&S, 0, sizeof S); S.st = VID_IDLE; S.curTxt = -1; pthread_mutex_unlock(&mu);
-  seekTarget = -1; seekRefusedTries = 0; seekRetryAt = 0; seekWait = 0; hold = 0; lastCT = -1;
+  seekTarget = -1; seekRefusedTries = 0; seekRetryAt = 0; seekWait = 0; seekLost = 0; hold = 0; lastCT = -1;
   pthread_mutex_unlock(&mu);
   if (mid[0]) { char b[128]; snprintf(b, sizeof b, "{\"mediaId\":\"%s\"}", mid); call("unload", b, NULL, NULL); }
 }
@@ -498,6 +499,7 @@ int video_seek_hung(double *to) {
   Uint32 n = SDL_GetTicks(); if (n - seekWaitAt < 20000 || (progAt && n - progAt < 20000)) goto out;
   r = 1;
 out: pthread_mutex_unlock(&mu); if (r && to) *to = t; return r; } /* (Stremio Claude: read under the lock, as the rest) */
+double video_seek_refused(void) { pthread_mutex_lock(&mu); double t = seekLost; pthread_mutex_unlock(&mu); return t; }
 int video_settling(void) { pthread_mutex_lock(&mu); int s = seekTarget >= 0 || (seekWait && SDL_GetTicks() - seekWaitAt < 8000); pthread_mutex_unlock(&mu); return s; }
 int video_width(void) { pthread_mutex_lock(&mu); int w = S.w; pthread_mutex_unlock(&mu); return w; }
 int video_height(void) { pthread_mutex_lock(&mu); int h = S.h; pthread_mutex_unlock(&mu); return h; }

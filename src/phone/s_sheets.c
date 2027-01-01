@@ -32,8 +32,11 @@ static struct { Item it; char vid[SB_VID], ep[300]; Stream *s; int n; char grp[M
 static void st_best(void) { S.best = -1; if (live_type(S.it.type)) return;
   static const Stream *all[MAXS]; for (int i = 0; i < S.n; i++) all[i] = &S.s[i];
   BestRate r; const Stream *b = S.n ? best_pick(all, S.n, best_dur(sb_meta_cached(S.it.type, S.it.id), S.it.type), NULL, -1, &r) : NULL; if (b) S.best = (int)(b - S.s); }
-static void on_caps(const TvCaps *c, void *ud) { (void)c; (void)ud; if (S.s && S.n) st_best(); }
-static void part(StreamGroup *g, int gi, void *ud) { (void)gi; (void)ud; for (int i = 0; i < g->n && S.n < MAXS; i++) { S.s[S.n] = g->items[i]; snprintf(S.grp[S.n], 96, "%s", g->name); S.n++; } free(g->items); st_best(); }
+/* (Stremio Claude) under each torrent, whether it keeps up with its video (best_verdict); worked out as the streams come, not in every frame */
+static char stV[MAXS][128]; static unsigned char stVl[MAXS];
+static void st_verdicts(int from) { double dm = best_dur(sb_meta_cached(S.it.type, S.it.id), S.it.type); for (int i = from; i < S.n; i++) { stV[i][0] = 0; stVl[i] = live_type(S.it.type) ? 0 : (unsigned char)best_verdict(&S.s[i], dm, stV[i], sizeof stV[i]); } }
+static void on_caps(const TvCaps *c, void *ud) { (void)c; (void)ud; if (S.s && S.n) { st_best(); st_verdicts(0); } }
+static void part(StreamGroup *g, int gi, void *ud) { (void)gi; (void)ud; int from = S.n; for (int i = 0; i < g->n && S.n < MAXS; i++) { S.s[S.n] = g->items[i]; snprintf(S.grp[S.n], 96, "%s", g->name); S.n++; } free(g->items); st_best(); st_verdicts(from); }
 static void done(int total, void *ud) { (void)total; (void)ud; S.done = 1; S.tok = 0; }
 static void ans(int pending, int count, void *ud) { (void)ud; S.pending = pending; S.count = count; }
 static double rowAt[MAXS]; static int stFresh; /* rowAt: when each stream's card first came (0 not yet, -1 shown with its list: no motion of its own); stFresh: a new list (the tabs' widths set, not glided) */
@@ -135,7 +138,7 @@ static void st_draw(float a) { ph_fly_ready(&S.it);
     if (rowAt[i] == 0) rowAt[i] = stFresh || listA.v < 0.99f || a < 0.99f ? -1 : now + 0.05 * (newN < 8 ? newN++ : 8); /* a card that came while its list was in view: in after the one before it */
     float rk = rowAt[i] < 0 ? 1 : ease_apply(EASE_OUT, clampf((float)((now - rowAt[i]) / 0.34), 0, 1)); if (rk < 0.999f) { gfx_opacity_push(rk); gfx_offset_push(0, 26 * (1 - rk)); }
     StInfo si; st_info(s2, &si); float rx = PAD - 6, rw = cw + 12, iw = rw - 40 - 84; int best = i == S.best;
-    int nt = si.title[0] ? text_wrap_count(si.title, iw, 4, F_TINY + 1, 500, 0) : 0; float lh = 30, rh = 22 + 40 + nt * lh + (si.stats[0] ? 40 : 0) + 18; if (rh < 104) rh = 104;
+    int nt = si.title[0] ? text_wrap_count(si.title, iw, 4, F_TINY + 1, 500, 0) : 0; float lh = 30, rh = 22 + 40 + nt * lh + (si.stats[0] ? 40 : 0) + 18; int vl = dlMode ? 0 : stVl[i]; if (vl) rh += 38; if (rh < 104) rh = 104;
     if (ry + rh > top - 10 && ry < bot + 10) {
       float pk = press_k(rx, ry, rw - 84, rh), sc = 1 - 0.015f * pk; gfx_scale_push(sc, sc, rx + rw / 2, ry + rh / 2);
       gfx_rrect(rx, ry, rw, rh, 22, best ? col_alpha(ACC, 0.18f) : WHITE_A(pk > 0 ? (int)(10 + 20 * pk) : 8)); if (best) gfx_ring(rx, ry, rw, rh, 22, 1.5f, col_alpha(ACC2, 0.7f));
@@ -144,7 +147,8 @@ static void st_draw(float a) { ph_fly_ready(&S.it);
       if (s2->p2p) { float bw = text_width("P2P", F_TINY, 800, 0.5f) + 20; gfx_rrect(x, y1 + 3, bw, 30, 15, col_alpha(ACC, 0.4f)); text_draw("P2P", x + 10, y1 + 18 - text_line_height(F_TINY) / 2.0f, F_TINY, 800, ACC3, 0.5f, 0, ALIGN_LEFT); x += bw + 8; }
       if (best) { const char *bl = T("Best fit"); float bw = text_width(bl, F_TINY, 800, 0) + 20; gfx_rrect(x, y1 + 3, bw, 30, 15, ACC); text_draw(bl, x + 10, y1 + 18 - text_line_height(F_TINY) / 2.0f, F_TINY, 800, ACC_FG, 0, 0, ALIGN_LEFT); }
       float ty2 = y1 + 46; if (nt) { text_draw_wrapped(si.title, rx + 20, ty2, iw, 4, F_TINY + 1, 500, WHITE_A(200), 0, ALIGN_START, lh); ty2 += nt * lh; }
-      if (si.stats[0]) text_draw(si.stats, rx + 20, ty2 + 8, F_TINY, 700, TXT3, 0, iw, ALIGN_START);
+      if (si.stats[0]) { text_draw(si.stats, rx + 20, ty2 + 8, F_TINY, 700, TXT3, 0, iw, ALIGN_START); ty2 += 40; }
+      if (vl) { static const uint32_t DOT[4] = { 0, RGB(0x58, 0xd6, 0x8d), RGB(0xf5, 0xc0, 0x4a), RGB(0xf0, 0x65, 0x5a) }; float vh = text_line_height(F_TINY); gfx_circle(rx + 28, ty2 + 8 + vh / 2, 7, DOT[vl]); text_draw(stV[i], rx + 46, ty2 + 8, F_TINY, 600, WHITE_A(200), 0, iw - 26, ALIGN_START); }
       gfx_scale_pop(); hit_act(rx, ry, rw - 84, rh, play_act, i, 0);
       { float fx, fy, fx0, fy0; int held; static int fired; int down = ph_finger(&fx, &fy, &fx0, &fy0, &held); if (!down) { fired = 0; stHoldSkip = 0; } if (stHoldSkip) fired = 1; /* a hold on the card: its menu */
         if (down && held && !fired && stPop < 0 && fx0 >= rx && fx0 < rx + rw && fy0 >= ry && fy0 < ry + rh && fy0 > top && fy0 < bot) { fired = 1; stPop = i; stPopArmed = 0; stHoldAt = app_now(); ph_hold_mark(); pplat_haptic_k(HK_POP, 0.8f); } }
