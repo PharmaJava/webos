@@ -22,6 +22,7 @@
 #include "core/stremio.h"
 #include "core/json.h"
 #include "core/p2p.h"
+#include "core/store.h"
 
 #define MAXG 24
 #define MAXITEMS 154 /* 150, the last one used and the pinned ones on top */
@@ -66,6 +67,7 @@ static void render_chips(void) { S.chipsLaid = 0;
   int k = 0; for (int i = 0; i < S.nchips; i++) if (S.chips[i] == curG) k = i; S.chipIdx = k;
 }
 static int was_seen(const Stream *s) { for (int i = 0; i < S.nseen; i++) if (S.seen[i] == s) return 1; return 0; }
+static int is_live(const char *t) { return !strcmp(t, "events") || !strcmp(t, "event") || !strcmp(t, "sport") || !strcmp(t, "sports") || !strcmp(t, "live") || !strcmp(t, "tv") || !strcmp(t, "channel"); } /* (a channel has no length or size to judge) */
 static void rebuild(void) {
   const Stream *sel = S.idx < S.n ? S.items[S.idx] : NULL; int selKind = S.idx < S.n ? S.kind[S.idx] : 0; double now = app_now();
   int n = 0; double nw[MAXITEMS];
@@ -79,7 +81,7 @@ static void rebuild(void) {
   S.best = S.fast.s = S.qual.s = NULL;
   if (best_on() && S.filter < 0 && n) { const Stream *list[MAXITEMS]; int m = 0; for (int i = 0; i < n; i++) if (S.kind[i] == R_PLAIN) list[m++] = S.items[i];
     int dm = best_dur(sb_meta_cached(S.type, S.id), S.type); BestRate r; S.best = m ? best_pick(list, m, dm, NULL, -1, &r) : NULL;
-    if (S.best) { snprintf(S.bestSum, sizeof S.bestSum, "%s", r.sum); S.bestQ = r.q; S.bestNeed = r.need; if (m > 1) best_extremes(list, m, dm, NULL, -1, &S.fast, &S.qual); }
+    if (S.best) { snprintf(S.bestSum, sizeof S.bestSum, "%s", r.sum); S.bestQ = r.q; S.bestNeed = r.need; if (m > 1 && !is_live(S.type)) best_extremes(list, m, dm, NULL, -1, &S.fast, &S.qual); }
     int own = S.kind[0] == R_RESUME, at = own; const Stream *px[3] = { S.best, S.fast.s, S.qual.s }; const int pk[3] = { R_BEST, R_FAST, R_QUAL };
     double got; int slow = 0; if (own && !p2p_seen(S.items[0]->url, &got, &slow)) slow = 0;
     if (own && S.best && (S.bestQ <= S.resumeQ + 1 || (slow && S.best->p2p && S.bestNeed >= S.resumeNeed * 0.75))) px[0] = NULL;
@@ -113,7 +115,7 @@ static float sheet_x(void) { return app_rtl() ? 0 : SB_W - SW; }
 static char emptyNote[200]; /* said instead of "No streams found." (an episode that has not aired) */
 void streams_empty_note(const char *t) { snprintf(emptyNote, sizeof emptyNote, "%s", t ? t : ""); }
 void streams_show(const char *type, const char *id, const char *vid, const char *title, const char *epLabel) {
-  emptyNote[0] = 0;
+  emptyNote[0] = 0; best_set_langs(store_get("defaultAudioTrack", ""), store_get("subsLang", "")); /* (the person's languages, as Play's own pick) */
   char k[160]; snprintf(k, sizeof k, "%s|%s", type, vid);
   float cur = S.closing ? S.out.v : S.open ? S.op.v : 0; S.open = 1; S.closing = 0; S.zone = 0; if (app_overlay != &sheet) sUnder = app_overlay; app_overlay = &sheet; /* (over All channels: it has the keys again after) */
   /* from closed: it slides in once with its glass baked; reopened mid-close: the slide just turns back */

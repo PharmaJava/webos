@@ -21,6 +21,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <unistd.h>
+#include <math.h>
 #include <time.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -487,7 +488,7 @@ void p2p_resolve(const char *url, P2pCb cb, void *ud) {
   { char ni[41] = ""; int k = 0; const char *u = url + 6; while (k < 40 && isxdigit((unsigned char)u[k])) { ni[k] = (char)tolower((unsigned char)u[k]); k++; } ni[k] = 0;
     if (keepIh[0]) { if (!strcmp(keepIh, ni)) fprintf(stderr, "[p2p] the same torrent as before: it goes on as it is\n"); else keep_drop(); keepIh[0] = 0; } }
   memset(&R, 0, sizeof R); R.cb = cb; R.ud = ud; R.t0 = now_s();
-  memset(&A, 0, sizeof A); A.startT0 = R.t0;
+  learn_rate(); memset(&A, 0, sizeof A); A.startT0 = R.t0;
   /* p2p://<ih>/<idx>?tr=<encoded>&tr=... */
   const char *p = url + 6; int n = 0; while (n < 40 && isxdigit((unsigned char)p[n])) { R.ih[n] = (char)tolower((unsigned char)p[n]); n++; }
   R.ih[n] = 0; if (n != 40) { R.on = 1; fail(T("Couldn’t start the torrent engine")); return; }
@@ -634,6 +635,7 @@ void p2p_player_closed(void) {
   remote_drop(); /* (a film from the torrent server: it lets it go) */
   keepIh[0] = 0; /* (every torrent goes below) */
   if (R.on) p2p_cancel();
+  learn_rate(); /* (before the engine lets it go: it asks it about the torrent) */
   if (E && ENG() == ENG_ON) E->remove_all(); /* the engine deletes each torrent's payload with it */
   memset(&A, 0, sizeof A); idleSince = now_s();
 }

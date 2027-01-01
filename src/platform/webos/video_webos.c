@@ -479,7 +479,7 @@ double video_buffered_end(void) { pthread_mutex_lock(&mu); double b = S.bufEnd; 
 VidState video_state(void) { pthread_mutex_lock(&mu); VidState s = S.st; pthread_mutex_unlock(&mu); return s; }
 const char *video_error(void) { return S.err; }
 int video_live(void) { pthread_mutex_lock(&mu); int l = S.live; pthread_mutex_unlock(&mu); return l; }
-double video_seek_refused(void) { return seekLost; }
+double video_seek_refused(void) { pthread_mutex_lock(&mu); double t = seekLost; pthread_mutex_unlock(&mu); return t; }
 int video_settling(void) { return seekTarget >= 0 || (seekWait && SDL_GetTicks() - seekWaitAt < 8000); }
 int video_width(void) { return S.w; }
 int video_height(void) { return S.h; }
