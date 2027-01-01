@@ -14,11 +14,14 @@
 #include "core/app.h"
 #include "core/json.h"
 #include "core/net.h"
+#include "core/p2p.h"
 #include "core/store.h"
 #include "platform/plat.h"
 #include <pthread.h>
 #include <time.h>
 #include <SDL2/SDL.h>
+#elif defined SB_BEST_SEEN
+#include "core/p2p.h"
 #endif
 
 /* ---- reading the text ----------------------------------------------------------------------------- */
@@ -237,6 +240,29 @@ static double p2p_cap(double line, int sd) {
   got = atof(store_get("p2pMbps", "0"));
 #endif
   return fmin(c, got > 0 ? got * 1.25 : 30); }
+/* (Stremio Claude) what this torrent gave here lately (p2p_seen): 0 never played, 1 it kept up, 2 too slow for its video */
+static int seen_here(const Stream *s, double *got) { *got = 0;
+#if !defined SB_BEST_PURE || defined SB_BEST_SEEN /* (SB_BEST_SEEN: tests/sources gives its own) */
+  int slow = 0; if (s->p2p && p2p_seen(s->url, got, &slow)) return slow ? 2 : 1;
+#else
+  (void)s;
+#endif
+  return 0; }
+/* the same as p2p_cap, with what it gave here in place of what its listing promises */
+static double stream_cap(const Stream *s, double line, int sd) { double got, c = p2p_cap(line, sd); int k = seen_here(s, &got);
+  return k == 2 ? fmin(c, got) : k == 1 ? fmin(line, fmax(c, got)) : c; }
+#if !defined SB_BEST_PURE || defined SB_BEST_SEEN
+#define PICTURE_RULES 1 /* (Stremio Claude) the picture judged by what it carries, not by its label; off only where the picks are held against the web app's */
+#else
+#define PICTURE_RULES 0
+#endif
+/* (Stremio Claude) the resolution a file really has to show: an upscale has no more than the 1080p it came from, and a
+   4K or 1080p squeezed under what its codec needs (Mbps) looks worse than a good file one step down */
+static int true_res(int r, double need, int known, int modern, const char *l) {
+  if (!PICTURE_RULES) return r;
+  if (r > 1080 && (strstr(l, "upscale") || strstr(l, "up scale"))) r = 1080;
+  double least = (r == 2160 ? 7 : r == 1440 ? 4 : r == 1080 ? 2.2 : 0) * (modern ? 1 : 1.6);
+  return known && need < least ? (r > 1080 ? 1080 : 720) : r; }
 static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestRate *o, int *resOut) {
   char t[2048], l[2048]; best_stream_info(s, t, sizeof t); lower(t, l, sizeof l); blank(l, "._-[]()");
   int p2p = s->p2p;
@@ -249,6 +275,9 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   const char *rl = best_res_of(t); int r = res_n(rl), rr = r ? r : 720; char hd[32], au[32], a0[32]; best_hdr_of(t, hd, sizeof hd); best_audio_of(t, au, sizeof au);
   snprintf(a0, sizeof a0, "%s", au); { char *sp = strchr(a0, ' '); if (sp) *sp = 0; }
   if (r > (c->maxRes ? c->maxRes : 1080)) return 0; /* above the panel's resolution: the TV fails to play it */
+  double mb = size_mb(t), need = mb ? mb * 8 / (dur * 60) : by_res(rr, 22, 12, 8, 4, 2);
+  int modern = has_word(l, "x265") || has_word(l, "hevc") || has_word(l, "h265") || strstr(l, "h 265") || has_word(l, "av1");
+  { int tr = true_res(rr, need, mb > 0, modern, l); if (tr != rr) { rr = tr; if (r) r = tr; } }
   double sc = by_res(rr, 400, 340, 300, 200, 80);
   if (!r) sc -= 40;
   sc += strstr(l, "remux") ? 30 : (strstr(l, "bluray") || strstr(l, "blu ray") || strstr(l, "bdrip") || strstr(l, "brrip")) ? 24 : (strstr(l, "webdl") || strstr(l, "web dl") || strstr(l, "webrip") || has_word(l, "web")) ? 20 : strstr(l, "hdtv") ? 4 : 0;
@@ -266,15 +295,15 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     if ((has_word(l, "hi10") || has_word(l, "hi10p") || (ten && avc)) && !hevc) return 0; /* 10-bit H.264 (Hi10P, common in anime): no TV's decoder takes it, the player only fails */
     if (hevc && ten && best_fmt_avoided(FMT_HEVC10)) return 0; } /* (HEVC 10-bit this TV refused twice) */
   sc += lang_score(t, l); /* the user's languages (settings) */
-  double mb = size_mb(t), need = mb ? mb * 8 / (dur * 60) : by_res(rr, 22, 12, 8, 4, 2);
-  if (mb) sc += fmin(18, need / by_res(rr, 20, 10, 6, 3, 1.5) * 8); /* more bitrate for the same picture: better */
-  double line = mbps ? mbps : (p2p ? 40 : 100), cap = p2p ? p2p_cap(line, sd) : line;
+  if (mb && !PICTURE_RULES) sc += fmin(18, need / by_res(rr, 20, 10, 6, 3, 1.5) * 8); /* more bitrate for the same picture: better */
+  if (mb && PICTURE_RULES) sc += fmin(40, 20 * log(1 + need * (modern ? 1.6 : 1) / by_res(rr, 20, 10, 6, 3, 1.5)) / M_LN2); /* (five times the picture's data must count for more than a sound format's name) */
+  double line = mbps ? mbps : (p2p ? 40 : 100), cap = p2p ? stream_cap(s, line, sd) : line, q = sc + fmin(40, need) * 0.5 - (nodec ? 1000 : 0) - (mute ? 60 : 0);
   sc += p2p ? (sd < 0 ? -80 : fmin(45, 7 * log(sd + 1) / M_LN2) - 35) : 40; /* seeds unknown: its health can't be told */
 #ifndef SB_BEST_PURE
   if (!p2p && debrid_cached_mark(nt)) sc += 8; /* instant cached debrid ([TB+], [RD+], ⚡) ahead of unmarked direct links */
 #endif
   if (!o) return 1;
-  o->s = s; o->sc = sc; o->need = need; o->cap = cap; o->mute = mute; o->nodec = nodec; if (resOut) *resOut = r;
+  o->s = s; o->sc = sc; o->need = need; o->cap = cap; o->q = q; o->mute = mute; o->nodec = nodec; if (resOut) *resOut = r;
   /* the summary: "4K  ·  DV HDR10  ·  EAC3 Atmos 5.1  ·  29.3 GB  ·  484 seeds" */
   char parts[5][48]; int np = 0;
   if (*rl) snprintf(parts[np++], 48, "%s", rl);
@@ -323,7 +352,7 @@ void best_facts(const Stream *s, const TvCaps *c, double mbps, double durMin, Be
   int maxr = c->maxRes ? c->maxRes : 1080;
   int unc = 0; if (!p2p) { char nt[1100], raw[1100]; snprintf(raw, sizeof raw, "%s %s", s->name, s->title); lower(raw, nt, sizeof nt); unc = debrid_uncached(nt); }
   int dm = best_dts_mode(), dts = dm != 2 && strstr(au, "DTS") != NULL, thd = strstr(au, "TrueHD") != NULL, cdts = dm == 1 ? 1 : c->dts, mute = ((dts && !cdts) || (thd && !c->truehd)) && !other_audio(l);
-  double need = mb ? mb * 8 / (durMin * 60) * (p2p ? 1.6 : 1.15) : 0, /* (the pick's own headroom: the warning agrees with it) */ line = mbps > 0 ? mbps : 0, cap = p2p ? p2p_cap(line > 0 ? line : 1e9, sd) : line;
+  double need = mb ? mb * 8 / (durMin * 60) * (p2p ? 1.6 : 1.15) : 0, /* (the pick's own headroom: the warning agrees with it) */ line = mbps > 0 ? mbps : 0, cap = p2p ? stream_cap(s, line > 0 ? line : 1e9, sd) : line;
   char rb[16]; snprintf(rb, sizeof rb, "%dp", maxr >= 2160 ? 2160 : maxr);
   if (cam) { f->out = 1; snprintf(f->warn, sizeof f->warn, "%s", T("Camera recording")); }
   else if (hi10) { f->out = 1; snprintf(f->warn, sizeof f->warn, "%s", T("The video format isn\xe2\x80\x99t supported by this TV")); }
@@ -368,6 +397,32 @@ const Stream *best_pick(const Stream *const *list, int n, double durMin, const T
   const Stream *s = best ? best->s : NULL; if (best && out) *out = *best;
   free(rs); free(tk); return s;
 }
+
+void best_extremes(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *fast, BestRate *qual) {
+  if (!c) { c = best_caps(); if (!c) c = &FALLBACK; }
+  if (mbps < 0) mbps = best_net_mbps();
+  if (durMin <= 0) durMin = 100;
+  memset(fast, 0, sizeof *fast); memset(qual, 0, sizeof *qual); double fr = 0;
+  for (int i = 0; i < n; i++) { BestRate r; int res = 0; memset(&r, 0, sizeof r);
+    if (!list[i] || !list[i]->url[0] || !rate(list[i], c, mbps, durMin, &r, &res) || r.nodec) continue;
+    if (!qual->s || r.q > qual->q) *qual = r;
+    if (r.mute || (res && res < 720) || r.need <= 0 || (r.s->p2p && best_stream_seeds(r.s) < 0)) continue; /* (a tiny old file is no answer to "which goes faster") */
+    double m = fmin(4, r.cap / r.need); if (!fast->s || m > fr + 0.05 || (m > fr - 0.05 && r.q > fast->q)) { fr = m; *fast = r; } } }
+/* a rate in Mbps, said as the player says it */
+static const char *mbs(double mbps) { static char b[2][16]; static int k; k ^= 1; snprintf(b[k], sizeof b[k], "%.1f", fmax(0.1, mbps / 8)); return b[k]; }
+int best_verdict(const Stream *s, double durMin, char *out, size_t cap) {
+  if (cap) out[0] = 0; if (!s->p2p) return 0;
+  char t[2048]; best_stream_info(s, t, sizeof t); double mb = size_mb(t), got; if (!mb && s->size > 0) mb = s->size / 1048576.0;
+  int sd = seeds_of(t), k = seen_here(s, &got); if (mb <= 0 || (sd < 0 && !k)) return 0;
+  if (durMin <= 0) durMin = 110;
+  double need = mb * 8 / (durMin * 60), line = best_net_mbps(), have = k == 1 && sd < 0 ? got : stream_cap(s, line > 0 ? line : 1e9, sd), m = have / need; char nd[80];
+  snprintf(nd, sizeof nd, "%s", T1("Needs {v} MB/s", "v", mbs(need)));
+  if (k == 2) { snprintf(out, cap, "%s  \xc2\xb7  %s", nd, T("too slow here last time")); return 3; }
+  if (k == 1 && m >= 1) { snprintf(out, cap, "%s  \xc2\xb7  %s", nd, T("played well here")); return 1; }
+  if (sd >= 0 && sd < 8) { snprintf(out, cap, "%s  \xc2\xb7  %s", nd, T("few seeds, will stop")); return 3; }
+  int lv = m >= 2.5 ? 1 : m >= 1.3 ? 2 : 3;
+  snprintf(out, cap, "%s  \xc2\xb7  %s", nd, lv == 1 ? T("should play without stopping") : lv == 2 ? T("just enough, may stop") : T("will probably stop"));
+  return lv; }
 
 #ifdef SB_BEST_PURE
 int best_dts_mode(void) { return 0; } /* the scoring test: Auto, as the web app scores */

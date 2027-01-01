@@ -1,6 +1,8 @@
 #include "platform/plat.h"
 #include "platform/mem.h"
 #include "core/p2p.h"
+#include "core/p2pseen.h"
+#include "core/best.h"
 #include "core/sbengine.h"
 #include "core/store.h"
 #include "core/i18n.h"
@@ -20,6 +22,7 @@
 #include <math.h>
 #include <dirent.h>
 #include <unistd.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #ifdef __linux__
@@ -44,6 +47,8 @@ static const char *PUBLIC_TRACKERS[] = {
 #define W_GOOD  64      /* MB: below this a location is "short" and the next one is tried */
 #define START_SLOW 7.0  /* s before a slow start explains itself */
 #define STALL_SLOW 3.0  /* s of buffering mid-film before it explains itself */
+#define W_STORE_MAX 1024 /* MB: the most it takes of the flash or a disk */
+#define AHEAD_S 240     /* s of the film in front of what plays, where there is storage for it (Stremio Claude) */
 #define W_USB_MAX 8192  /* MB: a USB drive holds the whole film up to this */
 #define SEG_MB 16       /* MB: segment files on drives that cannot free bytes inside a file (FAT32, exFAT) */
 
@@ -64,6 +69,7 @@ typedef struct {
   int loc; char root[1024];                    /* where the window lives */
   long budget, reserve;                        /* MB the window may use there at start; MB kept free there */
   long window, target, wmax;                   /* MB: the window now, the one the bitrate asks for, the ceiling */
+  long enough;                                 /* MB: the window that already plays well (about 40 s in front): less is "low storage" */
   int lowStorage;                              /* flash was short (memory used) or the window is below what the film wants */
   int flashShort;
   long seg; char usbMnt[512], usbFs[24];       /* MB per segment file (0: holes); the USB drive in use */
@@ -176,18 +182,27 @@ static long flash_reserve(void) { if (keep_override() >= 0) return keep_override
 }
 static long ram_free_now(const char *root) { long m = plat_mem_free_mb(); long t = free_mb(root); if (t >= 0 && (m < 0 || t < m)) m = t; return m; }
 
-/* the window a film wants: about 40 s in front at its bitrate, the same again for the trims' slack, plus head, tail
-   and a short look-behind (see the engine's window split) */
-static long want_window(double bps) { if (bps <= 0) bps = 1 * MB; long w = (long)(2.2 * bps * 40 / MB) + 32; return w; }
+/* the window that plays well: about 40 s in front at the film's bitrate, the same again for the trims' slack, plus head,
+   tail and a short look-behind (see the engine's window split). All it takes in RAM, where every MB counts */
+static long want_short(double bps) { if (bps <= 0) bps = 1 * MB; long w = (long)(2.2 * bps * 40 / MB) + 32; return w; }
+/* (Stremio Claude) the window in flash or on a disk: AHEAD_S of film in front. A torrent comes in bursts, and a pause or a
+   good minute is worth keeping: with 40 s in front it stopped downloading as soon as those were in, and the first slow
+   minute stopped the film (a 14 GB film, 1 GB of flash free). More pieces wanted at once also gives more peers something
+   to send. It writes no more than before: the same film, earlier. The engine reads ahead 3/4 of what is left of 3/4 of the
+   window after its head, tail, look-behind and critical bytes (96 MB at most) */
+static long want_window(double bps) { if (bps <= 0) bps = 1 * MB; double front = bps * AHEAD_S / MB; return (long)((front * 4 / 3 + 96) * 4 / 3); }
 static long want_for(const Prof *P, double bps, uint64_t size) { /* a USB drive: the whole film (seeks back and forth stay on it) */
-  if (P->loc == LOC_USB) return size ? (long)(size / MB) + 64 : P->wmax; return want_window(bps); }
+  if (P->loc == LOC_USB) return size ? (long)(size / MB) + 64 : P->wmax;
+  if (P->loc == LOC_RAM) return want_short(bps);
+  long w = want_window(bps); if (size && w > (long)(size / MB) + 64) w = (long)(size / MB) + 64; return w; } /* (a short video: all of it) */
+static long enough_for(const Prof *P, double bps) { return P->loc == LOC_USB ? P->target : want_short(bps); }
 static long clamp_in(const Prof *P, long want, long room) {
   long w = want; if (w > P->wmax) w = P->wmax; if (w > room) w = room; if (w < W_FLOOR) w = W_FLOOR; return w;
 }
 static long clamp_window(long want, long room) { return clamp_in(&PF, want, room); }
 /* short of room: the window smaller than it would be with room enough (a film bigger than a USB drive's 8 GB cap is not
    short: that window is all it ever takes) */
-static int low_of(const Prof *P, long w) { long full = P->target < P->wmax ? P->target : P->wmax; return P->flashShort || w < full; }
+static int low_of(const Prof *P, long w) { long full = P->enough < P->target ? P->enough : P->target; if (full > P->wmax) full = P->wmax; return P->flashShort || w < full; }
 
 /* runs on a thread (the engine's start, a move): probes write to each place */
 static void choose_profile(Prof *P) {
@@ -204,7 +219,7 @@ static void choose_profile(Prof *P) {
     if (!stat(ur, &st) && S_ISDIR(st.st_mode) && !access(ur, W_OK) && bud >= W_GOOD) {
       P->loc = LOC_USB; snprintf(P->root, sizeof P->root, "%s", ur); P->budget = bud; P->reserve = uf - bud; P->wmax = W_USB_MAX;
       P->seg = d.punch ? 0 : SEG_MB; snprintf(P->usbMnt, sizeof P->usbMnt, "%s", d.mnt); snprintf(P->usbFs, sizeof P->usbFs, "%s", d.fs);
-      P->target = want_for(P, 0, 0); P->window = clamp_in(P, P->target, P->budget);
+      P->target = want_for(P, 0, 0); P->enough = enough_for(P, 0); P->window = clamp_in(P, P->target, P->budget);
       fprintf(stderr, "[p2p] window in usb %s (%s%s), %ld MB free, %ld MB now, up to %ld MB\n", P->root, d.fs, P->seg ? ", 16 MB segment files" : "", uf, P->window, P->budget);
       return; }
     fprintf(stderr, "[p2p] usb %s not usable now (%ld MB free)\n", d.mnt, uf); }
@@ -224,8 +239,11 @@ static void choose_profile(Prof *P) {
   if (pick == 0) { P->loc = LOC_FLASH; snprintf(P->root, sizeof P->root, "%s", fr); P->budget = fBud; P->reserve = fRes; }
   else { P->loc = rKind; snprintf(P->root, sizeof P->root, "%s", ram); P->budget = rBud; P->reserve = rRes; }
   if (pick == 0 && ram) rmdir(ram); else if (pick == 1) rmdir(fr); /* the probe's empty folder where the window is not */
+  if (P->loc != LOC_RAM) { /* room for minutes of film, and a quarter of what is free (256 MB at most) left to the TV and its other apps */
+    long f = pick == 0 ? fFree : rFree, keep = f / 4; if (keep > 256) keep = 256; if (keep_override() >= 0) keep = 0;
+    P->wmax = W_STORE_MAX; if (keep > P->reserve) { P->reserve = keep; P->budget = f - keep; } }
   if (P->budget < W_FLOOR) P->budget = W_FLOOR; /* never "not possible": the smallest window, wherever there is most room */
-  P->target = want_window(0); P->window = clamp_in(P, P->target, P->budget);
+  P->target = want_for(P, 0, 0); P->enough = enough_for(P, 0); P->window = clamp_in(P, P->target, P->budget);
   P->lowStorage = low_of(P, P->window);
   char fs[96], rs[96];
   if (fOk) snprintf(fs, sizeof fs, "%ld MB free, keeps %ld -> %ld MB", fFree, fRes, fBud); else snprintf(fs, sizeof fs, "not usable");
@@ -316,7 +334,7 @@ static void watch_usb(double t) {
     if (!__atomic_load_n(&relocReady, __ATOMIC_ACQUIRE)) return;
     relocating = 0; relocReady = 0;
     if (relocRun != engRun || !strcmp(relocTo.root, PF.root)) return; /* worked out for an engine that stopped since, or no change */
-    Prof n = relocTo; n.target = want_for(&n, A.bps, A.size); n.window = clamp_in(&n, n.target, n.budget); n.lowStorage = low_of(&n, n.window);
+    Prof n = relocTo; n.target = want_for(&n, A.bps, A.size); n.enough = enough_for(&n, A.bps); n.window = clamp_in(&n, n.target, n.budget); n.lowStorage = low_of(&n, n.window);
     if (E->relocate(n.root, (uint64_t)n.seg * MB)) { fprintf(stderr, "[p2p] window could not move to %s\n", n.root); return; }
     char *old = strdup(PF.root); int was = PF.loc; long ww = PF.window;
     PF = n; snprintf(cacheDir, sizeof cacheDir, "%s", PF.root); E->window((uint64_t)PF.window * MB); A.lastWatch = 0; relocAt = now_s();
@@ -363,8 +381,21 @@ static void keep_drop(void) { if (keepIh[0] && E && ENG() == ENG_ON) { E->remove
    only when that torrent was too slow for its video (a healthy swarm that wasn't pushed says nothing of the ceiling).
    Kept as p2pMbps; the best pick caps a torrent's capacity by it, so a 4K file the TV never got near is no longer
    "the best for this TV" because its listing claims many seeds */
-static struct { double peak; int slow; } L;
+static struct { double peak; int slow, slowS; } L; /* slowS: the seconds the film waited for it in all */
+/* (Stremio Claude) and what this very torrent gave, for the lists and the best pick: one that played a minute, or that was
+   given 20 s and never started for want of data (one that came fast enough and still did not play says nothing of its speed) */
+static long today(void) { return (long)(time(NULL) / 86400); }
+static void remember(void) {
+  const char *ih = A.ih[0] ? A.ih : R.on ? R.ih : ""; double secs = A.startT0 > 0 ? now_s() - A.startT0 : 0;
+  if (!ih[0] || !(A.playedOnce ? secs >= 60 && L.peak > 0 : secs >= 20)) return;
+  if (!A.playedOnce && A.size > 0 && L.peak >= (double)A.size / 5400) return;
+  char b[P2PSEEN_MAX * 40]; double got = L.peak * 8 / 1e6; int slow = L.slowS >= 12 || !A.playedOnce; /* (a wait of a few seconds, after a jump, is no verdict) */
+  if (A.playedOnce && slow && A.size > 0 && A.dur > 60) got = fmin(got, 0.75 * (double)A.size / A.dur * 8 / 1e6); /* (its best burst is not what it held: it could not keep up with its own film) */
+  p2pseen_put(store_get("p2pSeen", ""), ih, today(), got, slow, b, sizeof b); store_set("p2pSeen", b);
+  fprintf(stderr, "[p2p] this torrent: %.1f Mbps at best (%s), remembered\n", got, !A.playedOnce ? "never started" : slow ? "too slow" : "fine"); }
+int p2p_seen(const char *url, double *mbps, int *slow) { return url && !strncmp(url, "p2p://", 6) && p2pseen_get(store_get("p2pSeen", ""), url + 6, today(), mbps, slow); }
 static void learn_rate(void) {
+  remember();
   if (A.ih[0] && A.startT0 > 0 && now_s() - A.startT0 >= 60 && L.peak > 0) {
     double got = L.peak * 8 / 1e6, old = atof(store_get("p2pMbps", "0")), nw = old;
     if (got > old) nw = old > 0 ? old * 0.3 + got * 0.7 : got; else if (L.slow) nw = old * 0.6 + got * 0.4;
@@ -373,6 +404,7 @@ static void learn_rate(void) {
   memset(&L, 0, sizeof L); }
 void p2p_player_switching(void) {
   const char *ih = A.ih[0] ? A.ih : R.on ? R.ih : ""; char was[41]; snprintf(was, sizeof was, "%s", ih);
+  if (!A.ih[0]) remember(); /* (one still resolving, before it is forgotten; a playing one: in learn_rate) */
   if (R.on) { R.on = 0; R.status[0] = 0; R.cb = NULL; } /* (a resolve in flight: its answer not wanted, the torrent kept as the playing one is) */
   if (keepIh[0] && strcmp(keepIh, was)) keep_drop(); /* (one kept from an earlier switch: it goes) */
   if (was[0] && E && ENG() == ENG_ON) { snprintf(keepIh, sizeof keepIh, "%s", was); keepAt = now_s(); fprintf(stderr, "[p2p] switching sources: %s kept for the next one\n", was); } else if (!was[0]) keepIh[0] = 0;
@@ -463,7 +495,7 @@ void p2p_resolve(const char *url, P2pCb cb, void *ud) {
   if (p2p_server_set()) { remote_start(); return; } /* (a torrent server: it downloads, this device plays) */
   if (ensure_engine()) fail(T("Couldn’t start the torrent engine"));
 }
-void p2p_cancel(void) { if (RM.on) { RM.on = 0; RM.stage = 0; char u[400]; snprintf(u, sizeof u, "%s/%s/remove", RM.srv, RM.ih); net_get_timeout(u, 5000, NULL, NULL); } if (!R.on) return; R.on = 0; R.status[0] = 0; R.cb = NULL; if (E && ENG() == ENG_ON) E->remove(R.ih); idleSince = now_s(); }
+void p2p_cancel(void) { if (RM.on) { RM.on = 0; RM.stage = 0; char u[400]; snprintf(u, sizeof u, "%s/%s/remove", RM.srv, RM.ih); net_get_timeout(u, 5000, NULL, NULL); } if (!R.on) return; if (!A.ih[0]) remember(); R.on = 0; R.status[0] = 0; R.cb = NULL; if (E && ENG() == ENG_ON) E->remove(R.ih); idleSince = now_s(); }
 const char *p2p_status(void) { return R.on ? R.status : ""; }
 
 static int is_video(const char *n) { const char *d = strrchr(n, '.'); if (!d) return 0; static const char *ext[] = { ".mp4", ".mkv", ".avi", ".ts", ".m4v", ".webm", ".mov" };
@@ -495,7 +527,7 @@ int p2p_peer_line(char *out, int cap) {
 static void window_follow(double bps) {
   if (!E || ENG() != ENG_ON || bps <= 0) return;
   if (A.bps > 0 && bps > A.bps * 0.85 && bps < A.bps * 1.15) return;
-  A.bps = bps; PF.target = want_for(&PF, bps, A.size);
+  A.bps = bps; PF.target = want_for(&PF, bps, A.size); PF.enough = enough_for(&PF, bps);
   A.lastWatch = 0; /* the watcher applies it at its next look */
 }
 /* every 2 s while a torrent is active: what is free where the window lives; the window shrinks when the room runs low
@@ -525,8 +557,9 @@ static void watch_room(double t) {
     PF.window = w; E->window((uint64_t)w * MB); }
 }
 
-/* full speed at the start, after a seek and while the player waits; after 15 s of smooth play, at most
-   twice the file's average bitrate (at least 1 MB/s) so the rest of the home line stays free */
+/* full speed at the start, after a seek and while the player waits; after 15 s of smooth play, at most twice the file's
+   average bitrate (at least 1 MB/s), or 60 % of the measured line when that is more (Stremio Claude: a good minute fills
+   the window for the bad ones, and it stops by itself once full), so some of the home line always stays free */
 void p2p_pace(int playing, int buffering, double dur) {
   if (!E || ENG() != ENG_ON || !A.ih[0]) return;
   if (dur > 60 && A.size > 0 && dur != A.dur) { A.dur = dur; window_follow((double)A.size / dur); }
@@ -535,6 +568,7 @@ void p2p_pace(int playing, int buffering, double dur) {
   if (gentle == A.gentle) return;
   A.gentle = gentle;
   double cap = 2.0 * (double)A.size / dur; if (cap < 1048576) cap = 1048576;
+  { double line = best_net_mbps() * 1e6 / 8 * 0.6; if (line > cap) cap = line; }
   E->limits(gentle ? (uint64_t)cap : 0, upload_bps());
 }
 
@@ -551,7 +585,7 @@ static int reason_now(char *o, size_t n) { /* the kind of reason (for the log), 
     return secs >= 30 ? 2 : st.peers ? 3 : 1; }
   if (!st.peers) { snprintf(o, n, "%s", T("Finding peers…")); return 1; }
   double need = A.size > 0 && A.dur > 60 ? (double)A.size / A.dur : 0;
-  if (need > 0 && A.rate < need * 0.9) { if (A.playedOnce) L.slow = 1; fmt_mbs(A.rate, r, sizeof r); fmt_mbs(need, v, sizeof v); snprintf(o, n, "%s", T2("Slow source: {r} for a {v} video", "r", r, "v", v)); return 4; }
+  if (need > 0 && A.rate < need * 0.9) { if (A.playedOnce) { L.slow = 1; L.slowS++; } fmt_mbs(A.rate, r, sizeof r); fmt_mbs(need, v, sizeof v); snprintf(o, n, "%s", T2("Slow source: {r} for a {v} video", "r", r, "v", v)); return 4; }
   if (st.peers < 5) { fmt_rate(A.rate, r, sizeof r); snprintf(pe, sizeof pe, "%u", st.peers); snprintf(o, n, "%s", T2("Few peers ({n}) · {r}", "n", pe, "r", r)); return 5; }
   { /* storage: said only when it is what holds the film back, and only now and then. Room short of the ideal is the
        usual state on a TV and harmless; it matters once a playing film stalls and the engine is fetching again pieces

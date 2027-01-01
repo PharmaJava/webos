@@ -1,0 +1,12 @@
+{
+"Least likely to stop": "La più veloce",
+"Best quality": "La qualità migliore",
+"Least likely to stop, and best quality": "La più veloce e la qualità migliore",
+"Needs {v} MB/s": "Richiede {v} MB/s",
+"too slow here last time": "qui l’ultima volta era lenta",
+"played well here": "qui è andata bene",
+"few seeds, will stop": "pochi seed, si fermerà",
+"should play without stopping": "dovrebbe andare senza interruzioni",
+"just enough, may stop": "al limite, può fermarsi",
+"will probably stop": "probabilmente si fermerà"
+}

@@ -1,0 +1,55 @@
+/* Which source a list points out: made-up releases, what they gave here before, and the words each row gets */
+#include "core/best.h"
+#include "core/p2pseen.h"
+#include "core/p2p.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+static int bad, all; static char seen[4096]; static double line = 210;
+#define OK(c, ...) do { all++; if (!(c)) { bad++; printf("FAIL %d: ", __LINE__); printf(__VA_ARGS__); puts(""); } } while (0)
+static char tb[4][256]; static int tn;
+const char *T(const char *en) { return en; }
+const char *T1(const char *en, const char *k, const char *v) { char *o = tb[tn++ & 3], key[40]; snprintf(key, sizeof key, "{%s}", k); const char *p = strstr(en, key);
+  if (!p) snprintf(o, 256, "%s", en); else snprintf(o, 256, "%.*s%s%s", (int)(p - en), en, v, p + strlen(key)); return o; }
+const TvCaps *best_caps(void) { return NULL; }
+double best_net_mbps(void) { return line; }
+int p2p_seen(const char *u, double *m, int *s) { return p2pseen_get(seen, u + 6, 100, m, s); }
+static Stream mk(char h, const char *name, const char *gb, int seeds) { Stream s; memset(&s, 0, sizeof s); s.p2p = 1; snprintf(s.url, sizeof s.url, "p2p://"); for (int i = 0; i < 40; i++) s.url[6 + i] = h; s.url[46] = '/'; s.url[47] = '0';
+  snprintf(s.filename, sizeof s.filename, "%s", name); snprintf(s.title, sizeof s.title, "%s\n\xf0\x9f\x91\xa4 %d \xf0\x9f\x92\xbe %s GB", name, seeds, gb); return s; }
+static void remember(const Stream *s, double mbps, int slow) { char o[4096]; p2pseen_put(seen, s->url + 6, 100, mbps, slow, o, sizeof o); strcpy(seen, o); }
+int main(void) {
+  TvCaps c = { 2160, 1, 1, 0, 0, 0 }; BestRate f, q, b; char v[160];
+  Stream big = mk('a', "Open.Movie.2026.1080p.BluRay.x264.AC3.mkv", "14", 30), small = mk('b', "Open.Movie.2026.1080p.WEB-DL.x264.AAC.mkv", "2.5", 300),
+    uhd = mk('c', "Open.Movie.2026.2160p.WEB-DL.HDR.x265.EAC3.mkv", "24", 20), thin = mk('d', "Open.Movie.2026.1080p.WEB-DL.x264.AAC.mkv", "3", 3), old = mk('e', "Open.Movie.2026.480p.WEBRip.x264.AAC.mkv", "0.7", 900);
+  const Stream *l[] = { &big, &small, &uhd, &thin, &old };
+  best_extremes(l, 5, 150, &c, 210, &f, &q);
+  OK(f.s == &small, "the light one with many seeds is the surest"); OK(q.s == &uhd, "the 4K HDR one looks best");
+  OK(f.s != &old, "never a 480p one"); OK(f.sum[0] && q.sum[0], "both with their summary");
+  /* the words */
+  OK(best_verdict(&small, 150, v, sizeof v) == 1, "small: %s", v); OK(best_verdict(&uhd, 150, v, sizeof v) == 3, "uhd: %s", v); OK(strstr(v, "MB/s") != NULL, "says what it needs: %s", v);
+  OK(best_verdict(&thin, 150, v, sizeof v) == 3 && strstr(v, "few seeds"), "thin: %s", v); OK(best_verdict(&big, 150, v, sizeof v) == 2, "big: %s", v);
+  /* many seeds on paper, slow here: no longer the surest, nor the pick */
+  const Stream *two[] = { &small, &big }; Stream lie = mk('f', "Open.Movie.2026.1080p.WEB-DL.x264.EAC3.mkv", "10", 800); const Stream *tr[] = { &lie, &small };
+  const Stream *p0 = best_pick(tr, 2, 150, &c, 210, &b); OK(p0 == &lie, "before: its 800 seeds win"); remember(&lie, 4, 1);
+  OK(best_pick(tr, 2, 150, &c, 210, &b) == &small, "after it stopped here: the other"); best_extremes(tr, 2, 150, &c, 210, &f, &q); OK(f.s == &small, "nor the surest"); OK(q.s == &lie, "still the best looking");
+  OK(best_verdict(&lie, 150, v, sizeof v) == 3 && strstr(v, "last time"), "lie: %s", v);
+  remember(&big, 55, 0); OK(best_verdict(&big, 150, v, sizeof v) == 1 && strstr(v, "played well"), "big played: %s", v); best_extremes(two, 2, 150, &c, 210, &f, &q); OK(f.s == &big, "both 4 times over or near: the better looking, known good one");
+  /* the picture, not its label */
+  seen[0] = 0; TvCaps tv = { 2160, 1, 1, 0, 0, 0 };
+  Stream good = mk('1', "Open.Movie.2026.1080p.BluRay.x264.AC3.mkv", "14", 84), tiny = mk('2', "Open.Movie.2026.2160p.WEB-DL.x265.AAC.mkv", "5", 400), ups = mk('3', "Open.Movie.2026.2160p.Upscaled.WEB-DL.x265.AAC.mkv", "12", 400),
+    lite = mk('4', "Open.Movie.2026.1080p.WEB-DL.x264.EAC3.Atmos.mkv", "3", 400), real4 = mk('5', "Open.Movie.2026.2160p.WEB-DL.HDR.x265.EAC3.mkv", "20", 200), h1080 = mk('6', "Open.Movie.2026.1080p.BluRay.x265.EAC3.mkv", "8", 200);
+  const Stream *o4[4][2] = { { &tiny, &good }, { &ups, &good }, { &lite, &good }, { &good, &real4 } }; const Stream *w[4] = { &good, &good, &good, &real4 };
+  for (int i = 0; i < 4; i++) { const Stream *p = best_pick(o4[i], 2, 150, &tv, 210, &b); OK(p == w[i], "picture %d: %s", i, p ? p->filename : "-"); best_extremes(o4[i], 2, 150, &tv, 210, &f, &q); OK(q.s == w[i], "best quality %d: %s", i, q.s ? q.s->filename : "-"); }
+  OK(best_rate(&h1080, &tv, 210, 150, &b) && best_rate(&good, &tv, 210, 150, &f) && fabs(b.q - f.q) < 12, "8 GB of HEVC is about 14 GB of H.264: %.0f %.0f", b.q, f.q);
+  /* a debrid file has no verdict; nothing at all: nothing */
+  Stream d = mk('0', "Open.Movie.2026.1080p.mkv", "14", 30); d.p2p = 0; snprintf(d.url, sizeof d.url, "https://example.org/a.mkv"); OK(best_verdict(&d, 150, v, sizeof v) == 0 && !v[0], "direct");
+  best_extremes(l, 0, 150, &c, 210, &f, &q); OK(!f.s && !q.s, "empty list");
+  /* the kept list */
+  char a[4096], o[4096]; double m = 0; int s = 0; a[0] = 0;
+  p2pseen_put("", "AAAAAAAAAAAAbbbb", 100, 12.34, 1, a, sizeof a); OK(!strcmp(a, "aaaaaaaaaaaa:100:12.3:s"), "%s", a);
+  p2pseen_put(a, "bbbbbbbbbbbbcccc", 101, 50, 0, o, sizeof o); OK(p2pseen_get(o, "aaaaaaaaaaaaffff", 101, &m, &s) && m > 12.2 && m < 12.4 && s == 1, "kept"); OK(p2pseen_get(o, "bbbbbbbbbbbb", 101, &m, &s) && !s, "new");
+  p2pseen_put(o, "aaaaaaaaaaaa", 102, 30, 0, a, sizeof a); OK(p2pseen_get(a, "aaaaaaaaaaaa", 102, &m, &s) && m == 30 && !s, "replaced"); OK(strstr(strstr(a, "aaaaaaaaaaaa") + 1, "aaaaaaaaaaaa") == NULL, "once");
+  OK(!p2pseen_get(a, "aaaaaaaaaaaa", 102 + P2PSEEN_DAYS + 1, &m, &s), "forgotten after a while"); OK(!p2pseen_get(a, "zz", 102, &m, &s) && !p2pseen_get("rubbish;;:::;", "aaaaaaaaaaaa", 1, &m, &s) && !p2pseen_get(NULL, "aaaaaaaaaaaa", 1, &m, &s), "bad input");
+  a[0] = 0; for (int i = 0; i < 200; i++) { char h[16]; snprintf(h, sizeof h, "%012x", i); p2pseen_put(a, h, 100, 10, 0, o, sizeof o); strcpy(a, o); } int n = 1; for (char *p = a; *p; p++) n += *p == ';'; OK(n == P2PSEEN_MAX, "%d kept", n); OK(p2pseen_get(a, "0000000000c7", 100, &m, &s), "the newest stays");
+  char t[40]; p2pseen_put(a, "0000000000c8", 100, 10, 0, t, sizeof t); OK(strlen(t) < sizeof t && p2pseen_get(t, "0000000000c8", 100, &m, &s), "a short buffer: whole entries only: %s", t);
+  printf("%d checks, %d failed\n", all, bad); return bad != 0; }
