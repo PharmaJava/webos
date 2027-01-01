@@ -123,6 +123,12 @@ svg { fill: currentColor; display: block; width: 100%; height: 100%; }
 .item .t { font-weight: 700; font-size: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item .d { color: #d3d0db; max-height: 108px; overflow: hidden; white-space: pre-line; word-wrap: break-word; }
 .item .warn { color: #ffbe6b; font-weight: 600; }
+.item.srctop .t { white-space: normal; }
+.item .ver { font-weight: 700; line-height: 42px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .dot { display: inline-block; width: 30px; height: 30px; margin-right: 12px; border-radius: 50%; line-height: 30px; text-align: center; font-size: 21px; font-weight: 700; color: #17131f; }
+.item .v1 { color: #6fe39a; } .item .v2 { color: #ffbe6b; } .item .v3 { color: #ff8f86; }
+.v1 .dot { background: #35c46a; } .v2 .dot { background: #ffb020; } .v3 .dot { background: #ff6a60; }
+.item.focus .ver { color: #fff; }
 .item .i { display: inline-block; width: 28px; height: 28px; vertical-align: -5px; margin: 0 10px 0 -4px; }
 .dim { color: #aba7b8; }
 

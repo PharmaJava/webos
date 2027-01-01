@@ -4,4 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 V=$(sed -n "s/^var VERSION = '\([0-9.]*\)'.*/\1/p" app/app.js)
 grep -q " version=\"$V\"" app/config.xml || { echo "app.js and config.xml have different versions" >&2; exit 1; }
-O="$PWD/stremio-claude-samsung-2017-$V.wgt"; rm -f "$O"; (cd app && zip -qX -9 "$O" config.xml index.html app.css app.js data.js faces.png inter-400.woff2 inter-500.woff2 inter-600.woff2 inter-700.woff2 INTER-LICENSE.txt icon.png logo.png service.js engine-licenses.txt); sha256sum "$O"
+O="$PWD/stremio-claude-samsung-2017.wgt"; rm -f "$O"; (cd app && python3 -c 'import sys,zipfile
+z=zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED,compresslevel=9)
+for f in sys.argv[2:]: z.writestr(zipfile.ZipInfo(f,(2027,1,1,0,0,0)),open(f,"rb").read(),zipfile.ZIP_DEFLATED,9)
+z.close()' "$O" config.xml index.html app.css app.js data.js faces.png inter-400.woff2 inter-500.woff2 inter-600.woff2 inter-700.woff2 INTER-LICENSE.txt icon.png logo.png service.js engine-licenses.txt); sha256sum "$O"
