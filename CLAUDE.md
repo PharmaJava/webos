@@ -78,6 +78,12 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
   contradictorio (`torrent_inconsistent_hashes`): 0 pares y nunca vuelve. Arreglado en dos parches de `engine.patch`
   (`nuvio-dropped-hashes`, `nuvio-hashes-known`). Cualquier prueba de la ventana se hace **también con un torrent
   híbrido** y un par v2 sin cifrar: el torrent de prueba era sólo v1 y no lo vio.
+- **La ventana de los torrents se pasaba de su tamaño al saltar lejos** (1-1-2027, también en la 1.7.6): `trim_route` soltaba los
+  trozos uno a uno y cada uno esperaba al hilo de libtorrent (`have_piece`), así que lo nuevo llegaba antes de haber hecho sitio
+  (hasta 172 MB de 160 con el procesador justo). Ahora pregunta una vez por todos (`status(query_pieces)`) y les quita la prioridad en
+  una sola llamada. `nuvio_engine_streaming_window_test` lo comprueba: pásala también con `taskset -c 0,1`, que se parece más a una tele.
+- **El motor llevaba la ruta del ordenador** si se compilaba con `ENGINE_DEPS` fuera de `ENGINE_WORK`: `private-check.py` no dejó cerrar
+  el paquete de Samsung. `build-engine.sh` cubre ya esa carpeta (`-ffile-prefix-map=$DEPS=`).
 - **Un torrent lento no es culpa de la línea**: una fuente nunca vista salía en rojo «Demasiado pesado para tu velocidad
   de internet» con 217 Mbps, porque el aviso usaba lo que dieron los últimos torrents. Para un torrent, ese aviso sólo
   compara con la línea medida; cómo irá lo dice `best_verdict`, con sus palabras. Y los datos de la app en la LG están en
