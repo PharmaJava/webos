@@ -1669,7 +1669,7 @@ index bb2d232..7236eae 100644
  
  }
 diff --git a/src/torrent/libtorrent_stream_bridge.cpp b/src/torrent/libtorrent_stream_bridge.cpp
-index 3e218b9..c636498 100644
+index 3e218b9..0cd1b07 100644
 --- a/src/torrent/libtorrent_stream_bridge.cpp
 +++ b/src/torrent/libtorrent_stream_bridge.cpp
 @@ -9,6 +9,7 @@
@@ -1995,7 +1995,7 @@ index 3e218b9..c636498 100644
          std::deque<HttpCommand> available;
          {
              std::lock_guard lock(commands_mutex);
-@@ -726,8 +928,243 @@ struct LibtorrentStreamBridge::Impl {
+@@ -726,8 +928,271 @@ struct LibtorrentStreamBridge::Impl {
          for (const auto& id : changed_torrents) {
              recompute_schedule(id);
          }
@@ -2174,11 +2174,37 @@ index 3e218b9..c636498 100644
 +            return left.distance > right.distance;
 +        });
 +
++        // Stremio Claude: a freed piece comes back only for a demand. One whose
++        // deadline was reset keeps the lowest priority (libtorrent's doing), so
++        // the piece a film was resumed at came down, was freed and came down
++        // again for the whole film. All of them in one call, and what is here
++        // asked once: each call waits for libtorrent's own thread, and a far
++        // seek frees dozens while the new place is already coming down.
++        lt::typed_bitfield<lt::piece_index_t> have;
++        if (committed_bytes > target && !candidates.empty()) {
++            const auto count = std::min<std::uint64_t>(
++                candidates.size(),
++                (committed_bytes - target + piece_size - 1) / piece_size
++            );
++            std::vector<std::pair<lt::piece_index_t, lt::download_priority_t>> let_go;
++            let_go.reserve(static_cast<std::size_t>(count));
++            for (std::size_t i = 0; i < count; ++i) {
++                let_go.emplace_back(
++                    lt::piece_index_t(static_cast<int>(candidates[i].piece)),
++                    lt::dont_download
++                );
++            }
++            try {
++                route.handle.prioritize_pieces(let_go);
++                have = route.handle.status(lt::torrent_handle::query_pieces).pieces;
++            } catch (...) {
++            }
++        }
 +        for (const auto& candidate : candidates) {
 +            if (committed_bytes <= target) {
 +                break;
 +            }
-+            const auto result = free_piece(route, candidate.piece);
++            const auto result = free_piece(route, candidate.piece, &have);
 +            if (result == FreeResult::unsupported) {
 +                break;
 +            }
@@ -2192,12 +2218,18 @@ index 3e218b9..c636498 100644
 +
 +    enum class FreeResult { freed, skipped, unsupported };
 +
-+    FreeResult free_piece(const StreamRoute& route, const std::uint32_t piece) {
++    FreeResult free_piece(
++        const StreamRoute& route,
++        const std::uint32_t piece,
++        const lt::typed_bitfield<lt::piece_index_t>* have = nullptr
++    ) {
 +        const auto index = lt::piece_index_t(static_cast<int>(piece));
 +        try {
 +            // only verified pieces: a piece still downloading may be read
 +            // block by block from the file by an HTTP worker
-+            if (!route.handle.is_valid() || !route.handle.have_piece(index)) {
++            if (!route.handle.is_valid() ||
++                !(have != nullptr ? index < have->end_index() && have->get_bit(index)
++                                  : route.handle.have_piece(index))) {
 +                return FreeResult::skipped;
 +            }
 +        } catch (...) {
@@ -2222,12 +2254,8 @@ index 3e218b9..c636498 100644
 +            window_unsupported_reason = error;
 +            return FreeResult::unsupported;
 +        }
-+        // 3. libtorrent forgets it; a later demand downloads it again. Only a
-+        // demand: a piece whose deadline was reset keeps the lowest priority
-+        // (libtorrent's doing), so the one a film was resumed at came down, was
-+        // freed and came down again for the whole film
++        // 3. libtorrent forgets it; a later demand downloads it again
 +        try {
-+            route.handle.piece_priority(index, lt::dont_download);
 +            route.handle.nuvio_drop_piece(index);
 +        } catch (...) {
 +        }
@@ -2239,7 +2267,7 @@ index 3e218b9..c636498 100644
      }
  
      void reissue_stalled_reads() {
-@@ -881,16 +1318,18 @@ struct LibtorrentStreamBridge::Impl {
+@@ -881,16 +1346,18 @@ struct LibtorrentStreamBridge::Impl {
          piece_waiters[key].push_back(command.waiter);
          demand.needs_data = !piece_available(command.route, command.piece);
          if (!demand.needs_data) {
@@ -2268,7 +2296,7 @@ index 3e218b9..c636498 100644
              return;
          }
          auto partial = partial_blocks.find(key);
-@@ -1023,6 +1462,30 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1023,6 +1490,30 @@ struct LibtorrentStreamBridge::Impl {
                      }),
              });
          }
@@ -2299,7 +2327,7 @@ index 3e218b9..c636498 100644
          const auto anchor = anchors.find(id);
          if (demands.empty() && anchor != anchors.end()) {
              handle = anchor->second.route.handle;
-@@ -1084,6 +1547,10 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1084,6 +1575,10 @@ struct LibtorrentStreamBridge::Impl {
  
          try {
              if (previous == current_schedules.end()) {
@@ -2310,7 +2338,7 @@ index 3e218b9..c636498 100644
                  const auto metadata = handle->torrent_file();
                  if (metadata) {
                      std::vector<lt::download_priority_t> priorities(
-@@ -1245,6 +1712,20 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1245,6 +1740,20 @@ struct LibtorrentStreamBridge::Impl {
          };
          requested_reads.erase(key);
          partial_blocks.erase(key);
@@ -2331,7 +2359,7 @@ index 3e218b9..c636498 100644
          if (alert.error || !alert.buffer || alert.size <= 0) {
              fail_piece(key, alert.error ? alert.error.message() : "verified piece is empty");
              return;
-@@ -1265,6 +1746,16 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1265,6 +1774,16 @@ struct LibtorrentStreamBridge::Impl {
          piece_waiters.erase(found);
      }
  
@@ -2348,7 +2376,7 @@ index 3e218b9..c636498 100644
      static void complete_waiter(
          const std::shared_ptr<PieceWaiter>& waiter,
          std::shared_ptr<std::vector<char>> data,
-@@ -1311,7 +1802,15 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1311,7 +1830,15 @@ struct LibtorrentStreamBridge::Impl {
      }
  
      void remove_torrent(const std::string& id) {
@@ -2364,7 +2392,7 @@ index 3e218b9..c636498 100644
          anchors.erase(id);
          piece_cache.erase_torrent(id);
          last_ready_pieces.erase(id);
-@@ -1537,6 +2036,13 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1537,6 +2064,13 @@ struct LibtorrentStreamBridge::Impl {
          }
          result.pending_piece_reads = static_cast<std::uint32_t>(pending_reads);
          result.cache = piece_cache.stats();
@@ -2378,7 +2406,7 @@ index 3e218b9..c636498 100644
          return result;
      }
  
-@@ -1585,9 +2091,15 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1585,9 +2119,15 @@ struct LibtorrentStreamBridge::Impl {
          stream_progress_cache.clear();
      }
  
@@ -2395,7 +2423,7 @@ index 3e218b9..c636498 100644
      std::unordered_map<std::string, StreamRoute> routes;
      std::vector<BackendStats::Stream> stream_progress_cache;
      std::chrono::steady_clock::time_point next_progress_sample{};
-@@ -1611,6 +2123,19 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1611,6 +2151,19 @@ struct LibtorrentStreamBridge::Impl {
      cache::VerifiedPieceCache piece_cache;
      std::atomic_bool shutting_down = false;
      std::unique_ptr<http::LoopbackServer> server;
@@ -2415,7 +2443,7 @@ index 3e218b9..c636498 100644
  
      static std::uint32_t saturating_count(const std::size_t count) {
          return static_cast<std::uint32_t>(std::min(
-@@ -1624,13 +2149,17 @@ LibtorrentStreamBridge::LibtorrentStreamBridge(
+@@ -1624,13 +2177,17 @@ LibtorrentStreamBridge::LibtorrentStreamBridge(
      const std::uint16_t requested_port,
      const std::uint64_t memory_capacity_bytes,
      const std::uint64_t disk_capacity_bytes,
@@ -2435,7 +2463,7 @@ index 3e218b9..c636498 100644
        )) {
  }
  
-@@ -1653,6 +2182,14 @@ void LibtorrentStreamBridge::poll() {
+@@ -1653,6 +2210,14 @@ void LibtorrentStreamBridge::poll() {
      impl_->poll();
  }
  
@@ -2563,10 +2591,10 @@ index 157451c..f6bfea1 100644
 +endif()
 diff --git a/tests/streaming_window_test.cpp b/tests/streaming_window_test.cpp
 new file mode 100644
-index 0000000..220d774
+index 0000000..5a8e318
 --- /dev/null
 +++ b/tests/streaming_window_test.cpp
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,510 @@
 +// Streaming window, end to end and offline:
 +//
 +//   source file (deterministic bytes) -> .torrent with a web seed served by a
@@ -3071,7 +3099,8 @@ index 0000000..220d774
 +    if (peak.load() > window_bytes + margin_bytes) {
 +        fail("payload on disk went past the window: " + std::to_string(peak.load() / mib) + " MiB");
 +    }
-+    engine = Engine{};
++    nuvio_engine_destroy(engine.handle); // (before its folder goes: it saves its state there)
++    engine.handle = nullptr;
 +    fs::remove_all(root);
 +    std::cout << "PASS\n";
 +    return 0;
