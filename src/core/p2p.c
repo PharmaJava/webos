@@ -639,8 +639,9 @@ void p2p_player_closed(void) {
   remote_drop(); /* (a film from the torrent server: it lets it go) */
   keepIh[0] = 0; /* (every torrent goes below) */
   if (R.on) p2p_cancel();
+  learn_rate(); /* (before the engine lets it go: it asks it about the torrent) */
   if (E && ENG() == ENG_ON) E->remove_all(); /* the engine deletes each torrent's payload with it */
-  learn_rate(); memset(&A, 0, sizeof A); idleSince = now_s();
+  memset(&A, 0, sizeof A); idleSince = now_s();
 }
 void p2p_pump(void) {
   usb_pump(); remote_pump();

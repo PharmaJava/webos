@@ -72,9 +72,9 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
 - **Samsung 2017: filas de fuentes descolocadas con todas las pruebas en verde** (0.5.0, visto antes de publicar): la clase nueva
   `pin` ya era la de la pantalla del PIN. Antes de estrenar una clase, buscarla en `app/app.css`, y mirar siempre la captura;
   `tests/run.js` comprueba ahora que cada fila está en su sitio.
-- **Pendiente para la próxima versión, en main, phone y samsung** (visto el 2-1-2027 al revisar el PR de stremio-origin): en
-  `p2p_player_closed` (`src/core/p2p.c`) `learn_rate()` va después de `remove_all()`, y el motor ya no sabe del torrent: lo último
-  que dio no se apunta, y uno que nunca arrancó no queda en rojo al darle a Atrás. Ponerlo antes, como en ese PR.
+- **Un torrent que nunca arrancó no quedaba en rojo al darle a Atrás** (1.7.7): en `p2p_player_closed` (`src/core/p2p.c`)
+  `learn_rate()` iba después de `remove_all()`, y el motor ya no sabía del torrent, así que no se apuntaba nada. Lo que pregunta al
+  motor va siempre antes de soltar el torrent; `tests/p2pclose/run.sh` lo comprueba en las tres ramas.
 - **Samsung 2017: avanzar dos veces seguidas volvía al principio** (hasta 0.3.0): la respuesta de un salto anterior borraba el nuevo.
   Las respuestas del reproductor, de la cuenta y de los addons se comprueban contra la película, el perfil y la cuenta de ese momento.
 - **Respuestas sin comprobar**: antes de decir que algo falta o está hecho, mirarlo (se dijo que el PR a Stremio Origin
