@@ -59,6 +59,16 @@ int main(void) {
     for (int i = 0; i < 4; i++) { Stream ok = mk((char)('1' + i), "x", "9", 200); remember(&ok, 60, 0); } OK(best_verdict(&x, 152, v, sizeof v) == 1, "good evenings again: %s", v);
     OK(p2pseen_expect("", 100, 30) == 30 && p2pseen_expect(NULL, 100, 30) == 30 && p2pseen_expect("rubbish;:", 100, 30) == 30 && p2pseen_expect(seen, 100, 3) == 3, "nothing known, or a smaller guess: the guess");
     OK(p2pseen_expect(seen, 100 + P2PSEEN_DAYS + 1, 30) == 30, "old ones forgotten"); seen[0] = 0; }
+  /* 13.5 GB and 90 seeds, never played, after two that stopped: on a 210 Mbps line it is not "too heavy for your internet speed" */
+  { seen[0] = 0; Stream mid = mk('b', "Open.Movie.2026.1080p.BluRay.x264.AC3.mkv", "13.5", 90), s1 = mk('1', "x", "9", 200), s2 = mk('2', "y", "9", 200), s3 = mk('3', "z", "3", 200), huge = mk('c', "Open.Movie.2026.2160p.WEB-DL.x265.AC3.mkv", "60", 900); BestFacts w;
+    remember(&s1, 7.3, 1); remember(&s2, 9.5, 1); remember(&s3, 45.9, 0); memset(&w, 0, sizeof w); best_facts(&mid, &tv, 210, 151, &w); OK(!w.warn[0], "no blame on the line: %s", w.warn); OK(best_verdict(&mid, 151, v, sizeof v) == 2, "just enough, not red: %s", v);
+    memset(&w, 0, sizeof w); best_facts(&mid, &tv, 15, 151, &w); OK(strstr(w.warn, "Too heavy") != NULL, "a slow line is still said: %s", w.warn);
+    memset(&w, 0, sizeof w); best_facts(&huge, &tv, 210, 151, &w); OK(!w.warn[0] && best_verdict(&huge, 151, v, sizeof v) == 3, "60 GB: its people's fault, in its own words: %s", v); seen[0] = 0; }
+  /* two 4Ks alike: the one with people is the best quality; a clearly better picture still wins with few */
+  { Stream few8 = mk('a', "Open.Movie.2026.2160p.WEB-DL.x265.Hindi.English.mkv", "30.9", 8), many = mk('b', "Open.Movie.2026.2160p.HEVC.AC3.mkv", "30.3", 989), low = mk('c', "Open.Movie.2026.1080p.WEB-DL.x264.AC3.mkv", "3", 900);
+    const Stream *o[3][3] = { { &few8, &many, &low }, { &many, &low, &few8 }, { &low, &few8, &many } };
+    for (int i = 0; i < 3; i++) { best_extremes(o[i], 3, 151, &tv, 210, &f, &q); OK(q.s == &many, "alike, order %d: %s", i, q.s ? q.s->filename : "-"); }
+    const Stream *t2[] = { &low, &few8 }; best_extremes(t2, 2, 151, &tv, 210, &f, &q); OK(q.s == &few8, "the 4K over a small 1080p"); }
   /* a debrid file has no verdict; nothing at all: nothing */
   Stream d = mk('0', "Open.Movie.2026.1080p.mkv", "14", 30); d.p2p = 0; snprintf(d.url, sizeof d.url, "https://example.org/a.mkv"); OK(best_verdict(&d, 150, v, sizeof v) == 0 && !v[0], "direct");
   best_extremes(l, 0, 150, &c, 210, &f, &q); OK(!f.s && !q.s, "empty list");

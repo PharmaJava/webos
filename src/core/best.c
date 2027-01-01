@@ -365,7 +365,8 @@ void best_facts(const Stream *s, const TvCaps *c, double mbps, double durMin, Be
   else if (unc) snprintf(f->warn, sizeof f->warn, "%s", T("Not cached yet: slow to start"));
   else if (p2p && sd >= 0 && sd < 8) snprintf(f->warn, sizeof f->warn, "%s", T("Few seeds: slow to start")); /* (how many is in its meta; a number here would need each language's plural forms) */
   else if (mute) snprintf(f->warn, sizeof f->warn, "%s", dts ? T("DTS sound: this TV can\xe2\x80\x99t play it") : T("This TV can\xe2\x80\x99t play this video\xe2\x80\x99s sound (DTS or TrueHD)"));
-  else if (need > 0 && cap > 0 && need > cap) snprintf(f->warn, sizeof f->warn, "%s", T("Too heavy for your internet speed"));
+  else if (need > 0 && (p2p && PICTURE_RULES ? line : cap) > 0 && need > (p2p && PICTURE_RULES ? line : cap)) /* (Stremio Claude: a torrent's people are not the line's fault; best_verdict says how it will go) */
+    snprintf(f->warn, sizeof f->warn, "%s", T("Too heavy for your internet speed"));
 }
 /* The TV's own resolution first (never above it), lower pictures only after it, and only among streams the line
    carries without buffering: a file's average bitrate (its size over the running time) plus headroom must fit the
@@ -405,12 +406,14 @@ void best_extremes(const Stream *const *list, int n, double durMin, const TvCaps
   if (!c) { c = best_caps(); if (!c) c = &FALLBACK; }
   if (mbps < 0) mbps = best_net_mbps();
   if (durMin <= 0) durMin = 100;
-  memset(fast, 0, sizeof *fast); memset(qual, 0, sizeof *qual); double fr = 0;
+  memset(fast, 0, sizeof *fast); memset(qual, 0, sizeof *qual); double fr = 0, qe = 1; int qr = 0; BestRate can[2]; memset(can, 0, sizeof can);
   for (int i = 0; i < n; i++) { BestRate r; int res = 0; memset(&r, 0, sizeof r);
     if (!list[i] || !list[i]->url[0] || !rate(list[i], c, mbps, durMin, &r, &res) || r.nodec) continue;
-    if (!qual->s || r.q > qual->q) *qual = r;
+    double ease = r.need > 0 ? r.cap / r.need : 1; if (!qual->s || r.q > qual->q) { *qual = r; qe = ease; qr = res; } if (ease >= 0.8 && (!can[res >= 2160].s || r.q > can[res >= 2160].q)) can[res >= 2160] = r;
     if (r.mute || (res && res < 720) || r.need <= 0 || (r.s->p2p && best_stream_seeds(r.s) < 0)) continue; /* (a tiny old file is no answer to "which goes faster") */
-    double m = fmin(4, r.cap / r.need); if (!fast->s || m > fr + 0.05 || (m > fr - 0.05 && r.q > fast->q)) { fr = m; *fast = r; } } }
+    double m = fmin(4, r.cap / r.need); if (!fast->s || m > fr + 0.05 || (m > fr - 0.05 && r.q > fast->q)) { fr = m; *fast = r; } }
+  /* (one that can't play gives its place to another of its resolution that can: a 4K of 8 seeds was the best quality beside one of 989) */
+  const BestRate *o = &can[qr >= 2160]; if (qual->s && qe < 0.35 && o->s && o->q > qual->q - 90) *qual = *o; }
 void best_beside(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, const Stream *own, int stopping, const Stream *pick[3]) {
   BestRate me, b, fast, qual; pick[0] = pick[1] = pick[2] = NULL; if (n <= 0) return;
   int has = own && best_rate(own, c, mbps, durMin, &me); const Stream **l = malloc(n * sizeof *l); if (!l) return; int m = 0;

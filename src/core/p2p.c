@@ -391,6 +391,7 @@ static void remember(void) {
   const char *ih = A.ih[0] ? A.ih : R.on ? R.ih : ""; double secs = A.startT0 > 0 ? now_s() - A.startT0 : 0;
   if (!ih[0] || !(A.playedOnce ? secs >= 60 && L.peak > 0 : secs >= 20)) return;
   if (!A.playedOnce && A.size > 0 && L.peak >= (double)A.size / 5400) return;
+  if (E && ENG() == ENG_ON && E->files(ih, NULL, 0) == -2) return; /* (the engine's own error stopped it, not its people) */
   char b[P2PSEEN_MAX * 40]; double got = L.peak * 8 / 1e6; int slow = !A.playedOnce || too_slow(now_s()); /* (a wait of a few seconds, after a jump, is no verdict) */
   if (A.playedOnce && slow && A.size > 0 && A.dur > 60) got = fmin(got, 0.75 * (double)A.size / A.dur * 8 / 1e6); /* (its best burst is not what it held: it could not keep up with its own film) */
   p2pseen_put(store_get("p2pSeen", ""), ih, today(), got, slow, b, sizeof b); store_set("p2pSeen", b);

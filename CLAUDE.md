@@ -78,6 +78,10 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
   contradictorio (`torrent_inconsistent_hashes`): 0 pares y nunca vuelve. Arreglado en dos parches de `engine.patch`
   (`nuvio-dropped-hashes`, `nuvio-hashes-known`). Cualquier prueba de la ventana se hace **también con un torrent
   híbrido** y un par v2 sin cifrar: el torrent de prueba era sólo v1 y no lo vio.
+- **Un torrent lento no es culpa de la línea**: una fuente nunca vista salía en rojo «Demasiado pesado para tu velocidad
+  de internet» con 217 Mbps, porque el aviso usaba lo que dieron los últimos torrents. Para un torrent, ese aviso sólo
+  compara con la línea medida; cómo irá lo dice `best_verdict`, con sus palabras. Y los datos de la app en la LG están en
+  `/media/developer/apps/usr/palm/data/tv.stremioorigin.app`, no en la carpeta `data/` de la aplicación (es una copia vieja).
 - **Una pieza bajada, borrada y vuelta a bajar toda la película**: la pieza por la que se continúa se quedaba con la
   prioridad más baja de libtorrent, no con ninguna. Al soltar una pieza, su prioridad va a cero. Se ve en el registro:
   «refetched» no debe subir mientras nadie rebobina.
