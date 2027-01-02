@@ -1,6 +1,6 @@
 {
   "id": "tv.stremioorigin.app",
-  "version": "1.7.8",
+  "version": "1.7.9",
   "vendor": "Stremio Claude",
   "type": "native",
   "main": "stremioorigin",

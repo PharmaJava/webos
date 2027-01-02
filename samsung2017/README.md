@@ -14,6 +14,8 @@ en la 0.4.1, falta verlo en la TV).
 - Fuentes (0.5.0), con las reglas de la app de la LG: cada torrent dice si aguantará (verde, ámbar, rojo) y cuántos MB/s necesita,
   según su tamaño, sus semillas y lo que dio de verdad en esta TV (se recuerda dos semanas). Arriba, la última usada, la mejor
   para la TV, la que menos se parará y la de mejor calidad. «Continuar» sigue solo con la última fuente usada.
+- Idiomas de las fuentes (0.7.0): fila con los idiomas, orden por estabilidad, imagen, semillas e idioma (*Ajustes > Reproducción > Idioma de las fuentes*; inglés y luego español),
+  los subtítulos no cuentan como audio, y el audio real de lo ya abierto se recuerda.
 - USB para los torrents (0.6.0): *Ajustes > Torrents > Guardar los torrents en un USB* (apagado de serie). La página pregunta a la TV
   qué unidades hay (`tizen.filesystem`) y `engine/usb.js` solo usa una unidad montada aparte de la memoria de la TV, tras escribir y
   leer en ella: hasta el 70 % de lo libre, 8 GB como mucho, en `stremio-claude-torrents/`. Se borra al cerrar la película y, si la TV

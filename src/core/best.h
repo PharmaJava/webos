@@ -48,7 +48,7 @@ void best_speed_cancel(void);          /* stops the downloads; cb is not called 
 int  best_on(void);                    /* the setting */
 
 /* ---- the score (pure: no state, unit-testable) ---- */
-typedef struct { const Stream *s; double sc, need, cap, q; /* q: how good it looks and sounds here, whatever its speed */ int mute, nodec; char sum[192]; } BestRate;   /* mute: its text names only DTS / TrueHD and this TV can't decode it (converted: a soft preference); nodec: its picture won't decode here (AV1 without the decoder): left out while anything else can play */
+typedef struct { const Stream *s; double sc, need, cap, q; /* q: how good it looks and sounds here, whatever its speed */ int mute, nodec; int lang; /* (Stremio Claude) best_langs' rank */ char sum[192]; } BestRate;   /* mute: its text names only DTS / TrueHD and this TV can't decode it (converted: a soft preference); nodec: its picture won't decode here (AV1 without the decoder): left out while anything else can play */
 /* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel) */
 int  best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, BestRate *out);
 /* the pick among n streams: the panel's own resolution first, then lower ones, each only among streams the line
@@ -90,6 +90,21 @@ void best_facts(const Stream *s, const TvCaps *c, double mbps, double durMin, Be
    the call. Returns a token for best_choose_cancel. */
 typedef void (*BestStatusCb)(const char *text, void *ud);
 typedef void (*BestDoneCb)(const Stream *s, const BestRate *r, void *ud);
+/* ---- (Stremio Claude) languages of a list's streams: the sound's, never the subtitles' ---- */
+unsigned long long best_langs(const Stream *s, int *real, int *rank); /* a bit a language (best_lang_name), 0 none said; real: heard here; rank: 0 first language, 1 second, 2 not said, 3 others */
+int  best_lang_count(void);
+const char *best_lang_name(int i);
+const char *best_lang_label(int i);                /* its name in English (T() it) */
+const char *best_lang_code(int i);
+int  best_lang_first(int k);                       /* the first (0) and the second (1) language, as a bit's place; -1 none */
+int  best_lang_note(const Stream *s, char *out, size_t cap); /* what opening it here showed: 0 nothing, 1 yours, 3 neither */
+void best_sort(Stream *v, int n, double durMin);   /* how it holds, its picture, its people and its language, weighed together */
+const char *best_lang_tag(const char *tag);        /* a track's tag in our codes, "oth" another, NULL none */
+void best_set_order(const char *a, const char *b);
+void best_audio_list(const char *list);
+int  best_audio_put(const char *list, const Stream *s, const char *langs, char *out, size_t cap);
+void best_langs_load(void);                        /* both, from the store */
+void best_audio_learn(const Stream *s, const char *langs); /* "eng+spa", read from the file playing */
 void best_set_langs(const char *audio, const char *subs); /* the user's languages: streams in them first, ones naming only others last */
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud);
 void best_choose_cancel(unsigned tok);
