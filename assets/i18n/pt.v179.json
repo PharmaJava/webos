@@ -1,0 +1,17 @@
+{
+"Sources by language": "Fontes por idioma",
+"The list of sources has a new row with the languages each one names, so you can see only those in English, in Spanish or in any other. One with several languages counts for all of them.": "A lista de fontes tem uma nova linha com os idiomas que cada uma indica, para ver só as que estão em inglês, em espanhol ou em qualquer outro. Uma com vários idiomas conta para todos.",
+"The best sources on top": "As melhores fontes em cima",
+"Each addon's list now opens with the ones that should play without stopping and look best, with more seeds. Between similar ones, English comes first and Spanish second. Change it in Settings > Audio and subtitles.": "A lista de cada addon começa agora pelas que devem correr sem parar e se veem melhor, com mais seeds. Entre parecidas, primeiro inglês e depois espanhol. Muda-se em Definições > Áudio e legendas.",
+"Flags that don't lie": "Bandeiras que não enganam",
+"Spanish subtitles no longer count as Spanish audio. And once you open a source, the list remembers the languages its sound really has and tells you, in red when it is in neither of yours.": "Legendas em espanhol já não contam como áudio em espanhol. E quando abres uma fonte, a lista lembra-se dos idiomas reais do som e diz-te, a vermelho se não estiver em nenhum dos teus.",
+"Other": "Outro",
+"All languages": "Todos os idiomas",
+"Not stated": "Não indicado",
+"Not in your languages. Its audio: {l}": "Não está nos teus idiomas. O áudio: {l}",
+"Audio checked here: {l}": "Áudio verificado: {l}",
+"Sources: first language": "Fontes: primeiro idioma",
+"Sources: second language": "Fontes: segundo idioma",
+"Picture and stability count first. Between similar sources, one in this language wins": "Primeiro contam a imagem e a estabilidade. Entre parecidas, ganha a deste idioma",
+"The next one. Sources in neither go last": "O seguinte. As que não têm nenhum dos dois ficam no fim"
+}

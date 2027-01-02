@@ -1,0 +1,17 @@
+{
+"Sources by language": "Sources par langue",
+"The list of sources has a new row with the languages each one names, so you can see only those in English, in Spanish or in any other. One with several languages counts for all of them.": "La liste des sources a une nouvelle ligne avec les langues que chacune indique, pour ne voir que celles en anglais, en espagnol ou dans une autre langue. Une source en plusieurs langues compte pour toutes.",
+"The best sources on top": "Les meilleures sources en haut",
+"Each addon's list now opens with the ones that should play without stopping and look best, with more seeds. Between similar ones, English comes first and Spanish second. Change it in Settings > Audio and subtitles.": "La liste de chaque addon commence maintenant par celles qui devraient passer sans coupure et sont les plus belles, avec plus de seeds. À qualité proche, l'anglais d'abord, puis l'espagnol. Cela se change dans Réglages > Audio et sous-titres.",
+"Flags that don't lie": "Des drapeaux qui ne mentent plus",
+"Spanish subtitles no longer count as Spanish audio. And once you open a source, the list remembers the languages its sound really has and tells you, in red when it is in neither of yours.": "Des sous-titres espagnols ne comptent plus comme un son espagnol. Et une fois une source ouverte, la liste retient les langues réelles de son audio et vous le dit, en rouge si aucune n'est la vôtre.",
+"Other": "Autre",
+"All languages": "Toutes les langues",
+"Not stated": "Non indiquée",
+"Not in your languages. Its audio: {l}": "Pas dans vos langues. Son audio : {l}",
+"Audio checked here: {l}": "Audio vérifié : {l}",
+"Sources: first language": "Sources : première langue",
+"Sources: second language": "Sources : deuxième langue",
+"Picture and stability count first. Between similar sources, one in this language wins": "L'image et la stabilité d'abord. À qualité proche, celle dans cette langue l'emporte",
+"The next one. Sources in neither go last": "La suivante. Celles sans aucune des deux passent en dernier"
+}

@@ -176,9 +176,9 @@ static int other_audio(const char *l) {
 static char prefAudio[8], prefSubs[8];
 void best_set_langs(const char *audio, const char *subs) { snprintf(prefAudio, sizeof prefAudio, "%s", audio ? audio : ""); snprintf(prefSubs, sizeof prefSubs, "%s", subs ? subs : ""); }
 static const struct { const char *code, *w[9], *flag, *flag2; } LANG[] = {
-  { "eng", { "english", "eng", NULL }, "\xf0\x9f\x87\xac\xf0\x9f\x87\xa7", "\xf0\x9f\x87\xba\xf0\x9f\x87\xb8" },
+  { "eng", { "english", "eng", "ingles", "ingl\xc3\xa9s", "ing", NULL }, "\xf0\x9f\x87\xac\xf0\x9f\x87\xa7", "\xf0\x9f\x87\xba\xf0\x9f\x87\xb8" },
   { "fre", { "french", "fre", "fra", "vf", "vff", "vfq", "vfi", "truefrench", "francais" }, "\xf0\x9f\x87\xab\xf0\x9f\x87\xb7", NULL },
-  { "spa", { "spanish", "spa", "esp", "castellano", "latino", "espanol", NULL }, "\xf0\x9f\x87\xaa\xf0\x9f\x87\xb8", "\xf0\x9f\x87\xb2\xf0\x9f\x87\xbd" },
+  { "spa", { "spanish", "spa", "esp", "castellano", "latino", "espanol", "espa\xc3\xb1ol", NULL }, "\xf0\x9f\x87\xaa\xf0\x9f\x87\xb8", "\xf0\x9f\x87\xb2\xf0\x9f\x87\xbd" },
   { "ger", { "german", "ger", "deu", "deutsch", NULL }, "\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa", NULL },
   { "ita", { "italian", "ita", "italiano", NULL }, "\xf0\x9f\x87\xae\xf0\x9f\x87\xb9", NULL },
   { "por", { "portuguese", "por", "dublado", "portugues", NULL }, "\xf0\x9f\x87\xb5\xf0\x9f\x87\xb9", "\xf0\x9f\x87\xa7\xf0\x9f\x87\xb7" },
@@ -216,6 +216,91 @@ static LangSet langs_named(const char *raw, const char *l) { LangSet m = 0; for 
     if (!f && LANG[i].flag && strstr(raw, LANG[i].flag)) f = 1; if (!f && LANG[i].flag2 && strstr(raw, LANG[i].flag2)) f = 1;
     if (f) m |= 1ull << i; } return m; }
 static int lang_index(const char *code) { for (int i = 0; i < NLANG; i++) if (code && !strcmp(LANG[i].code, code)) return i; return -1; }
+/* ---- (Stremio Claude) the sound's language, apart from the subtitles': "Spanish subs", "VOSE", a flag after a notepad say
+   nothing of the sound, and the flags an addon adds come from the same words, so they go with them. l: lower case, its
+   separators blanked. The words about subtitles are blanked in it too; *subs: the languages only the subtitles have */
+static int tok_ch(unsigned char c) { return wch(c) || c >= 0x80; }
+static int tok_in(const char *p, size_t n, const char *const *w) { for (; *w; w++) if (strlen(*w) == n && !memcmp(p, *w, n)) return 1; return 0; }
+static LangSet tok_langs(const char *p, size_t n) { char b[64]; if (n >= sizeof b) return 0; memcpy(b, p, n); b[n] = 0; return langs_named(b, b); }
+static LangSet sub_word(const char *p, size_t n, int *is) { /* a word that says subtitles, and the language it holds by itself */
+  static const char *const W[] = { "sub", "subs", "subbed", "subt", "subtitle", "subtitles", "subtitled", "subtitulo", "subtitulos", "subt\xc3\xadtulo", "subt\xc3\xadtulos", "subtitulado", "subtitulada", "subtitulados", "legendado", "legendas", "vos", "vost", "msub", "msubs", "multisub", "multisubs", NULL };
+  static const struct { const char *w; const char *code; } L[] = { { "vose", "spa" }, { "subesp", "spa" }, { "subspa", "spa" }, { "subespa\xc3\xb1ol", "spa" }, { "vosi", "eng" }, { "esub", "eng" }, { "esubs", "eng" }, { "engsub", "eng" }, { "engsubs", "eng" }, { "subeng", "eng" }, { "vostfr", "fre" }, { "subfrench", "fre" }, { "vosta", "eng" }, { "subita", "ita" } };
+  *is = tok_in(p, n, W); if (*is) return 0;
+  for (size_t i = 0; i < sizeof L / sizeof L[0]; i++) if (strlen(L[i].w) == n && !memcmp(p, L[i].w, n)) { *is = 1; for (int k = 0; k < NLANG; k++) if (!strcmp(LANG[k].code, L[i].code)) return 1ull << k; }
+  return 0; }
+static LangSet langs_heard(char *l, LangSet *subs) {
+  static const char *const JOIN[] = { "y", "and", "e", "et", "in", "en", NULL }, *const MUL[] = { "multi", "multiple", NULL }; LangSet sb = 0, fl; *subs = 0;
+  for (char *p = l; *p; p++) if (!strncmp(p, "\xf0\x9f\x93\x9d", 4) || !strncmp(p, "\xf0\x9f\x92\xac", 4)) { /* (a notepad or a balloon: the subtitles' languages, to the next mark or the line's end) */
+    char *e = p + 4; while (*e && *e != '\n' && *e != '|' && !(!strncmp(e, "\xf0\x9f", 2) && strncmp(e, "\xf0\x9f\x87", 3))) e++;
+    char c = *e; *e = 0; sb |= langs_named(p, p); *e = c; memset(p, ' ', (size_t)(e - p)); p = e - 1; }
+  size_t pa = 0, pn = 0; /* the word before, on the same line */
+  for (size_t i = 0; l[i]; ) {
+    if (!tok_ch((unsigned char)l[i])) { if (l[i] == '\n' || l[i] == '|' || l[i] == ';') pn = 0; i++; continue; }
+    size_t a = i; while (l[i] && tok_ch((unsigned char)l[i])) i++; size_t n = i - a; int is; LangSet own = sub_word(l + a, n, &is);
+    if (!is) { pa = a; pn = n; continue; }
+    sb |= own; int got = own != 0; memset(l + a, ' ', n);
+    for (size_t j = i; !own; ) { /* the languages after it: "subs: eng, spa" */
+      while (l[j] && !tok_ch((unsigned char)l[j]) && l[j] != '\n' && l[j] != '|' && l[j] != ';') j++;
+      size_t b = j; while (l[j] && tok_ch((unsigned char)l[j])) j++; if (j == b) break;
+      if (tok_in(l + b, j - b, JOIN)) continue; LangSet m = tok_langs(l + b, j - b); if (!m) break;
+      sb |= m; got = 1; memset(l + b, ' ', j - b); i = j; }
+    if (pn && !got) { LangSet m = tok_langs(l + pa, pn); if (m || tok_in(l + pa, pn, MUL)) { sb |= m; memset(l + pa, ' ', pn); } } /* else the one before it: "english subs", "multi subs" */
+    pn = 0; }
+  LangSet w = langs_named("", l); fl = langs_named(l, "") & ~sb; *subs = sb & ~(w | fl); return w | fl; }
+/* what each file really had, read from its own tracks when it was opened here: "<16 hex of its name>:eng+spa" joined by
+   ";", the newest first. The name says it whoever lists it, by torrent or by link; a name too short says nothing */
+#define AUD_MAX 200
+static char *audList; static unsigned audGen = 1;
+static int aud_key(const Stream *s, char k[17]) {
+  char b[600]; const char *f = s->filename; if (strlen(f) < 14) { if (strncmp(s->url, "p2p://", 6) || strlen(s->url) < 46) return 0; snprintf(b, sizeof b, "%s", s->url + 6); b[strcspn(b, "?")] = 0; f = b; } /* (a torrent: its hash and the file in it) */
+  unsigned long long h = 1469598103934665603ull; for (const char *p = f; *p; p++) { h ^= (unsigned char)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p); h *= 1099511628211ull; }
+  snprintf(k, 17, "%016llx", h); return 1; }
+void best_audio_list(const char *list) { free(audList); audList = strdup(list ? list : ""); audGen++; }
+static LangSet langs_opened(const Stream *s) { char k[17]; const char *p; if (!audList || !audList[0] || !aud_key(s, k) || !(p = strstr(audList, k)) || p[16] != ':') return 0;
+  LangSet m = 0; for (p += 17; *p && *p != ';'; ) { for (int i = 0; i < NLANG; i++) if (!strncmp(p, LANG[i].code, 3)) m |= 1ull << i; if (!strncmp(p, "oth", 3)) m |= 1ull << 63; while (*p && *p != '+' && *p != ';') p++; if (*p == '+') p++; } return m; }
+/* a track's own tag ("es", "es-419", "spa", "fra") in our codes; "oth" one we don't name, NULL none at all */
+const char *best_lang_tag(const char *tag) {
+  static const char *const TWO[] = { "en", "fr", "es", "de", "it", "pt", "ru", "uk", "pl", "tr", "ar", "nl", "hi", "ja", "ko", "zh", "sv", "he", "hu", "cs", "sk", "ro", "el", "bg", "sr", "hr", "da", "no", "fi", "id", "vi", "fa" };
+  static const char *const ALT[][2] = { { "fra", "fre" }, { "deu", "ger" }, { "nld", "dut" }, { "zho", "chi" }, { "zht", "chi" }, { "ces", "cze" }, { "slk", "slo" }, { "ron", "rum" }, { "ell", "gre" }, { "fas", "per" }, { "spl", "spa" }, { "pob", "por" }, { "nob", "nor" }, { "nno", "nor" }, { "nb", "nor" }, { "iw", "heb" }, { "cmn", "chi" } };
+  char b[8]; size_t n = 0; for (; tag && n < 4 && ((tag[n] | 32) >= 'a' && (tag[n] | 32) <= 'z'); n++) b[n] = (char)(tag[n] | 32); b[n] = 0;
+  if (n > 3) { for (int i = 0; i < NLANG; i++) { char l[32]; lower(tag, l, sizeof l); if (!strcmp(l, LANG[i].w[0])) return LANG[i].code; } return "oth"; }
+  if (n < 2 || !strcmp(b, "und") || !strcmp(b, "zxx") || !strcmp(b, "mis") || !strcmp(b, "mul")) return NULL;
+  for (size_t i = 0; i < sizeof ALT / sizeof ALT[0]; i++) if (!strcmp(b, ALT[i][0])) return ALT[i][1];
+  for (int i = 0; i < NLANG; i++) if (!strcmp(b, LANG[i].code) || !strcmp(b, TWO[i])) return LANG[i].code;
+  return "oth"; }
+/* the list with this file first; langs: "eng+spa". 1 when something changed */
+int best_audio_put(const char *list, const Stream *s, const char *langs, char *out, size_t cap) {
+  char k[17]; if (!cap || !langs || !langs[0] || !aud_key(s, k)) return 0; if (!list) list = "";
+  int o = snprintf(out, cap, "%s:%s", k, langs), n = 1; if (o < 0 || (size_t)o >= cap) return 0; if (!strncmp(list, out, (size_t)o) && (list[o] == ';' || !list[o])) return 0;
+  for (const char *p = list; *p && n < AUD_MAX; ) { const char *e = strchr(p, ';'); size_t l = e ? (size_t)(e - p) : strlen(p);
+    if (l > 17 && l < 120 && strncmp(p, k, 16)) { if ((size_t)o + l + 2 > cap) break; out[o++] = ';'; memcpy(out + o, p, l); o += (int)l; out[o] = 0; n++; } if (!e) break; p = e + 1; }
+  return 1; }
+/* the languages a list puts first, in order: English then Spanish, unless the person chose others */
+static char order1[8] = "eng", order2[8] = "spa";
+void best_set_order(const char *a, const char *b) { const char *x = best_lang_tag(a), *y = best_lang_tag(b); snprintf(order1, sizeof order1, "%s", x ? x : "eng"); snprintf(order2, sizeof order2, "%s", y ? y : ""); }
+static LangSet heard_of(const Stream *s, char *l, int *real, LangSet *subs) { LangSet m = langs_opened(s); *real = m != 0; LangSet sb = 0, n = langs_heard(l, &sb); if (subs) *subs = sb; return m ? m : n; }
+/* 0 the first language, 1 the second, 2 not said, 3 only others. One that says none is taken for English (the original of
+   most), so it goes with it, after the ones that do say it in a pick (see lang_sc) but in its own place in a list */
+static int rank_of(LangSet m) { int a = lang_index(order1), b = lang_index(order2), e = lang_index("eng");
+  if (!m) return a == e ? 0 : b == e ? 1 : 2;
+  return a >= 0 && (m & (1ull << a)) ? 0 : b >= 0 && (m & (1ull << b)) ? 1 : 3; }
+unsigned long long best_langs(const Stream *s, int *real, int *rank) {
+  char t[2048], l[2048]; int r; best_stream_info(s, t, sizeof t); lower(t, l, sizeof l); blank(l, "._-[]()"); LangSet m = heard_of(s, l, &r, NULL); if (real) *real = r; if (rank) *rank = rank_of(m); return m; }
+int best_lang_count(void) { return NLANG; }
+const char *best_lang_code(int i) { return i >= 0 && i < NLANG ? LANG[i].code : ""; }
+const char *best_lang_label(int i) { static const char *const N[] = { "English", "French", "Spanish", "German", "Italian", "Portuguese", "Russian", "Ukrainian", "Polish", "Turkish", "Arabic", "Dutch", "Hindi", "Japanese", "Korean", "Chinese", "Swedish", "Hebrew", "Hungarian", "Czech", "Slovak", "Romanian", "Greek", "Bulgarian", "Serbian", "Croatian", "Danish", "Norwegian", "Finnish", "Indonesian", "Vietnamese", "Persian" };
+  return i >= 0 && i < NLANG ? N[i] : "Other"; }
+const char *best_lang_name(int i) { return T(best_lang_label(i)); }
+int best_lang_first(int k) { return lang_index(k ? order2 : order1); }
+/* what opening it here showed, in words: 0 never opened, 1 in one of the two languages, 3 in neither */
+int best_lang_note(const Stream *s, char *out, size_t cap) {
+  LangSet m = langs_opened(s); if (cap) out[0] = 0; if (!m) return 0; char b[120] = ""; size_t o = 0; int n = 0;
+  for (int k = 0; k < NLANG + 2 && n < 4; k++) { int i = k < 2 ? best_lang_first(k) : k - 2; if (i < 0 || (k >= 2 && (i == best_lang_first(0) || i == best_lang_first(1))) || !(m & (1ull << i))) continue; if (o < sizeof b) o += (size_t)snprintf(b + o, sizeof b - o, "%s%s", n ? ", " : "", best_lang_name(i)); n++; }
+  if (!n) snprintf(b, sizeof b, "%s", T("Other"));
+  int bad = rank_of(m) == 3; snprintf(out, cap, "%s", bad ? T1("Not in your languages. Its audio: {l}", "l", b) : T1("Audio checked here: {l}", "l", b)); return bad ? 3 : 1; }
+static int lang_sc(const Stream *s, const char *low, int *rank) { char l[2048]; int real; snprintf(l, sizeof l, "%s", low); LangSet m = heard_of(s, l, &real, NULL); *rank = rank_of(m);
+  /* a push, not a rule: about what two steps of the same picture or four times the seeds weigh. Only what is in neither language goes last */
+  return *rank == 3 ? (has_word(l, "multi") || has_word(l, "dual") ? -20 : -160) : *rank == 2 ? 40 : *rank == 1 ? 45 : m ? 60 : 55; }
 static int lang_score(const char *raw, const char *l) { int ia = lang_index(prefAudio), is = lang_index(prefSubs), ie = lang_index("eng"); if (ia < 0) ia = ie; /* (no audio language set: English) */
   LangSet m = langs_named(raw, l); int multi = has_word(l, "multi") || has_word(l, "dual") || strstr(l, "multi audio") != NULL, sc = 0;
   if (ia >= 0 && m) { if (m & (1ull << ia)) sc += 60; else if (ie >= 0 && (m & (1ull << ie))) sc += 0; else if (multi) sc -= 20; else sc -= 160; } /* the user's audio named: first; else English (as one with none named, the original); only others named: last */
@@ -318,7 +403,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     int avc = has_word(l, "x264") || has_word(l, "h264") || strstr(l, "h 264") || has_word(l, "avc");
     if ((has_word(l, "hi10") || has_word(l, "hi10p") || (ten && avc)) && !hevc) return 0; /* 10-bit H.264 (Hi10P, common in anime): no TV's decoder takes it, the player only fails */
     if (hevc && ten && best_fmt_avoided(FMT_HEVC10)) return 0; } /* (HEVC 10-bit this TV refused twice) */
-  sc += lang_score(t, l); /* the user's languages (settings) */
+  int lr = 0; sc += PICTURE_RULES ? lang_sc(s, l, &lr) : lang_score(t, l); /* the user's languages (settings) */
 #ifdef SB_PHONE
   if (mb) { int pr = over ? panel : rr; double ref = by_res(pr, 20, 10, 6, 3, 1.5), ok = ref * 1.5; /* a phone: bitrate counts up to what its panel shows (1.5x a typical file at that size); beyond twice that it only costs data and buffering */
     sc += fmin(18, fmin(need, ok) / ref * 8); if (need > ok * 2) sc -= fmin(45, (need - ok * 2) * 1.5); }
@@ -333,7 +418,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   if (!p2p && debrid_cached_mark(nt)) sc += 8; /* (Stremio Claude) instant cached debrid ahead of unmarked direct links */
 #endif
   if (!o) return 1;
-  o->s = s; o->sc = sc; o->need = need; o->cap = cap; o->q = q; o->mute = mute; o->nodec = nodec; if (resOut) *resOut = r;
+  o->s = s; o->sc = sc; o->need = need; o->cap = cap; o->q = q; o->mute = mute; o->nodec = nodec; o->lang = lr; if (resOut) *resOut = r;
   /* the summary: "4K  ·  DV HDR10  ·  EAC3 Atmos 5.1  ·  29.3 GB  ·  484 seeds" */
   char parts[5][48]; int np = 0;
   if (*rl) snprintf(parts[np++], 48, "%s", rl);
@@ -365,7 +450,7 @@ void best_facts(const Stream *s, const TvCaps *c, double mbps, double durMin, Be
   const char *rl = best_res_of(t); int r = res_n(rl); char hd[32], au[32]; best_hdr_of(t, hd, sizeof hd); best_audio_of(t, au, sizeof au);
   { char h2[32]; size_t k = 0; for (const char *p = hd; *p && k + 1 < sizeof h2; ) { if (!strncmp(p, " \xc2\xb7 ", 4)) { h2[k++] = ' '; p += 4; } else h2[k++] = *p++; } h2[k] = 0; snprintf(hd, sizeof hd, "%s", h2); }
   /* the languages it names (as the score reads them), three at most; "Multi" when it says so and names none */
-  char lg[32] = ""; { LangSet m = langs_named(t, l); int n = 0; size_t o = 0; for (int i = 0; i < NLANG && n < 3; i++) if (m & (1ull << i)) { o += snprintf(lg + o, sizeof lg - o, "%s%s", n ? " " : "", LANG2[i]); n++; }
+  char lg[32] = ""; { int rl_; char lh[2048]; snprintf(lh, sizeof lh, "%s", l); LangSet m = PICTURE_RULES ? heard_of(s, lh, &rl_, NULL) : langs_named(t, l); int n = 0; size_t o = 0; for (int i = 0; i < NLANG && n < 3; i++) if (m & (1ull << i)) { o += snprintf(lg + o, sizeof lg - o, "%s%s", n ? " " : "", LANG2[i]); n++; }
     if (!n && (has_word(l, "multi") || has_word(l, "dual"))) snprintf(lg, sizeof lg, "Multi"); }
   const char *parts[4]; int np = 0; if (*rl) parts[np++] = rl; if (hd[0]) parts[np++] = hd; if (au[0]) parts[np++] = au; if (lg[0]) parts[np++] = lg;
   { size_t k = 0; for (int i = 0; i < np; i++) k += snprintf(f->facts + k, k < sizeof f->facts ? sizeof f->facts - k : 0, "%s%s", i ? "  \xc2\xb7  " : "", parts[i]); }
@@ -420,6 +505,10 @@ const Stream *best_pick(const Stream *const *list, int n, double durMin, const T
        converted here and plays (the user's rule: no hard rules where there is a fallback) */
     int ok = 0; for (int i = 0; i < m; i++) if (!rs[i].nodec) ok = 1;
     if (ok) { int w = 0; for (int i = 0; i < m; i++) if (!rs[i].nodec) { rs[w] = rs[i]; tk[w] = tk[i]; w++; } m = w; }
+    /* (Stremio Claude) one in neither of the person's languages only when no other can play without stopping. Between those
+       two the picture and how well it holds decide (the language weighs in the score) */
+    if (PICTURE_RULES) { int ours = 0; for (int i = 0; i < m; i++) if (rs[i].lang < 3 && rs[i].need * (rs[i].s->p2p ? 1.6 : 1.15) <= rs[i].cap) ours = 1;
+      if (ours) { int w = 0; for (int i = 0; i < m; i++) if (rs[i].lang < 3) { rs[w] = rs[i]; tk[w] = tk[i]; w++; } m = w; } }
     /* then a direct (debrid) file: always taken over a torrent, whatever their scores (it starts at once, never waits on a swarm) */
     int direct = 0; for (int i = 0; i < m; i++) if (!rs[i].s->p2p) direct = 1;
     if (direct) { int w = 0; for (int i = 0; i < m; i++) if (!rs[i].s->p2p) { rs[w] = rs[i]; tk[w] = tk[i]; w++; } m = w; } }
@@ -441,13 +530,26 @@ void best_extremes(const Stream *const *list, int n, double durMin, const TvCaps
   if (mbps < 0) mbps = best_net_mbps();
   if (durMin <= 0) durMin = 100;
   memset(fast, 0, sizeof *fast); memset(qual, 0, sizeof *qual); double fr = 0, qe = 1; int qr = 0; BestRate can[2]; memset(can, 0, sizeof can);
+  /* (those in neither of the person's languages only when there is no other that holds) */
+  int ours = 0; if (PICTURE_RULES) for (int i = 0; i < n && !ours; i++) { BestRate r; memset(&r, 0, sizeof r); if (list[i] && list[i]->url[0] && rate(list[i], c, mbps, durMin, &r, NULL) && !r.nodec && r.lang < 3 && r.need * (r.s->p2p ? 1.6 : 1.15) <= r.cap) ours = 1; }
   for (int i = 0; i < n; i++) { BestRate r; int res = 0; memset(&r, 0, sizeof r);
-    if (!list[i] || !list[i]->url[0] || !rate(list[i], c, mbps, durMin, &r, &res) || r.nodec) continue;
+    if (!list[i] || !list[i]->url[0] || !rate(list[i], c, mbps, durMin, &r, &res) || r.nodec || (ours && r.lang == 3)) continue;
     double ease = r.need > 0 ? r.cap / r.need : 1; if (!qual->s || r.q > qual->q) { *qual = r; qe = ease; qr = res; } if (ease >= 0.8 && (!can[res >= 2160].s || r.q > can[res >= 2160].q)) can[res >= 2160] = r;
     if (r.mute || (res && res < 720) || r.need <= 0 || (r.s->p2p && best_stream_seeds(r.s) < 0)) continue; /* (a tiny old file is no answer to "which goes faster") */
     double m = fmin(4, r.cap / r.need); if (!fast->s || m > fr + 0.05 || (m > fr - 0.05 && r.q > fast->q)) { fr = m; *fast = r; } }
   /* (one that can't play gives its place to another of its resolution that can: a 4K of 8 seeds was the best quality beside one of 989) */
   const BestRate *o = &can[qr >= 2160]; if (qual->s && qe < 0.35 && o->s && o->q > qual->q - 90) *qual = *o; }
+/* a list with the best for this person and this TV on top: whether it holds without stopping, its picture, its people and its
+   language, weighed together. What can't play here (or hardly has anybody) after the rest, in the order it came */
+typedef struct { double k; int i; } SortKey;
+static int by_key(const void *a, const void *b) { const SortKey *x = a, *y = b; return x->k > y->k ? -1 : x->k < y->k ? 1 : x->i - y->i; }
+void best_sort(Stream *v, int n, double durMin) {
+  if (n < 2) return; SortKey *k = malloc((size_t)n * sizeof *k); Stream *o = malloc((size_t)n * sizeof *o); if (!k || !o) { free(k); free(o); return; }
+  const TvCaps *c = best_caps(); if (!c) c = &FALLBACK; double mbps = best_net_mbps(); if (durMin <= 0) durMin = 100; int moved = 0;
+  for (int i = 0; i < n; i++) { BestRate r; memset(&r, 0, sizeof r); k[i].i = i; if (!v[i].url[0] || !rate(&v[i], c, mbps, durMin, &r, NULL)) { k[i].k = -1e6; continue; }
+    double e = r.need > 0 ? r.cap / r.need : 1; k[i].k = r.sc - (e >= 2.5 || (!v[i].p2p && e >= 1.15) ? 0 : e >= 1.3 ? 40 : e >= 1 ? 100 : 200); } /* (best_verdict's own steps) */
+  qsort(k, (size_t)n, sizeof *k, by_key); for (int i = 0; i < n; i++) if (k[i].i != i) moved = 1;
+  if (moved) { for (int i = 0; i < n; i++) o[i] = v[k[i].i]; memcpy(v, o, (size_t)n * sizeof *o); } free(k); free(o); }
 void best_beside(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, const Stream *own, int stopping, const Stream *pick[3]) {
   BestRate me, b, fast, qual; pick[0] = pick[1] = pick[2] = NULL; if (n <= 0) return;
   int has = own && best_rate(own, c, mbps, durMin, &me); const Stream **l = malloc(n * sizeof *l); if (!l) return; int m = 0;
@@ -477,6 +579,14 @@ int best_verdict(const Stream *s, double durMin, char *out, size_t cap) {
 int best_dts_mode(void) { return 0; } /* the scoring test: Auto, as the web app scores */
 #endif
 #ifndef SB_BEST_PURE
+/* the person's languages for sources, and what was heard here, from the store. Never chosen: English, then Spanish; who had
+   set another audio language keeps it first, English after it */
+void best_langs_load(void) {
+  const char *a = store_get("srcLang1", ""), *b = store_get("srcLang2", ""), *au = store_get("defaultAudioTrack", ""), *t = !strcmp(au, "orig") ? NULL : best_lang_tag(au);
+  if (!a[0]) a = t && strcmp(t, "eng") && strcmp(t, "spa") && strcmp(t, "oth") ? t : "eng"; if (!b[0]) b = strcmp(a, "eng") ? "eng" : "spa"; if (!strcmp(b, "none")) b = "";
+  best_set_order(a, b); best_audio_list(store_get("srcAudio", "")); }
+void best_audio_learn(const Stream *s, const char *langs) {
+  char *b = malloc(AUD_MAX * 48); if (!b) return; if (best_audio_put(store_get("srcAudio", ""), s, langs, b, AUD_MAX * 48)) { store_set("srcAudio", b); best_audio_list(b); fprintf(stderr, "[audio] this source: %s\n", langs); } free(b); }
 #ifdef SB_PHONE
 int best_on(void) { return !strcmp(store_get("autoBest", "true"), "true"); } /* a phone: on until switched off (its switch shows it on; the line is measured as each film is chosen) */
 #else
@@ -815,7 +925,7 @@ void best_audio_for(const char *type, const char *vid, char *out, size_t cap) { 
   if (l) subs_lang_canon(l, out, cap); }
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud) {
   static unsigned tokN; flow_end(); memset(&F, 0, sizeof F);
-  { char au[16]; best_audio_for(type, vid, au, sizeof au); best_set_langs(au, store_get("subsLang", "")); } /* the audio language this title wants (as the player picks its track) and the subtitles' */
+  { char au[16]; best_audio_for(type, vid, au, sizeof au); best_set_langs(au, store_get("subsLang", "")); best_langs_load(); } /* the audio language this title wants (as the player picks its track) and the subtitles' */
   F.tok = ++tokN; F.ceil = capNext; capNext = 0; fDl = dlNext; dlNext = 0; limRes = nextRes; limHdr = nextHdr; nextRes = 0; nextHdr = -1; F.on = 1; F.wait = -1; F.t0 = app_now(); F.dur = durMin > 0 ? durMin : 100; F.status = status; F.cb = done; F.ud = ud;
   snprintf(F.type, sizeof F.type, "%s", type); snprintf(F.vid, sizeof F.vid, "%s", vid);
   unsigned tok = F.tok; say();
