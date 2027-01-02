@@ -105,7 +105,11 @@ void best_set_order(const char *a, const char *b);
 void best_audio_list(const char *list);
 int  best_audio_put(const char *list, const Stream *s, const char *langs, char *out, size_t cap);
 void best_langs_load(void);                        /* both, from the store */
-void best_audio_learn(const Stream *s, const char *langs); /* "eng+spa", read from the file playing */
+void best_audio_learn(const Stream *s, const char *langs); /* "eng+spa", read from the file playing; "eng+r1080" when its picture is known too */
+int  best_res_class(int w, int h);                 /* a picture's size as the names say it: 2160, 1440, 1080, 720, 480 (0 unknown) */
+const char *best_res_seen(const Stream *s);        /* the resolution its file was found to have ("4K", "1080p"...), "" never looked into */
+int  best_known(const Stream *s);                  /* 1 its file was looked into (or played) here */
+int  best_probe_ok(const Stream *s);               /* may it be looked into ahead (srcprobe.h): a direct link that is ready, whose file has a name */
 void best_set_langs(const char *audio, const char *subs); /* the user's languages: streams in them first, ones naming only others last */
 void best_for_download_next(void);   /* the next best_choose is for a download: torrents by how surely they finish, not how fast they start */
 void best_cap_next(double mbps);       /* the next best_choose picks as if the line were no faster than this (downloads: a sensible size) */
