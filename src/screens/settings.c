@@ -6,6 +6,7 @@
 #include "screens/settings.h"
 #include "screens/whos.h"
 #include "core/profiles.h"
+#include "screens/accountsui.h"
 #include "ui/face.h"
 #include "screens/homeedit.h"
 #include "screens/pstudio.h"
@@ -398,7 +399,7 @@ static void build(void) {
     { "Account and system", "Keys", "set_keys", tmdb_builtin() && trakt_builtin() ? "Watched history on MDBList" : "Titles in your language, ratings and reviews", "keys", keyS, nk, 0 }, /* (a build with both keys of its own: MDBList alone) */
     { "Account and system", "Proxy", "set_net", "When your internet provider blocks an addon", NULL, pxS, proxy_opts(), 0 }, /* (Stremio Claude) */
     { "Account and system", "About", "info", "Version, updates, logs and support", "about", supS, nab, 0 },
-    { "", "Log out", "set_out", "", "acct", acctS, 0, 1 } }; /* (no row of its own: the category itself is the button, the page shows who is signed in) */
+    { "", "Accounts and log out", "set_out", "", "acct", acctS, 0, 1 } }; /* (no row of its own: the category itself is the button, the page shows who is signed in) */
   int fullHome = home_edit_available() && !home_rows_only(); /* (Home Studio holds every Appearance setting: no Appearance page) */
   ncat = 0; for (int i = 0; i < NCAT; i++) if ((c[i].opts != keyS || nk) && (c[i].go != 2 || home_edit_available()) && (c[i].opts != lookS || !fullHome)) cats[ncat++] = c[i];
   play_layout(); S.dirty = 1;
@@ -429,9 +430,8 @@ static void enter(const void *p) { (void)p;
   if (resumeAt.on) { resumeAt.on = 0; S.cat = resumeAt.cat; show_cat(S.cat, 1); S.zone = cats[S.cat].go ? 0 : 1; S.idx = resumeAt.idx < cats[S.cat].n ? resumeAt.idx : 0; S.enterAt = app_now() - 10; }
   if (openLookList) { openLookList = 0; for (int i = 0; i < ncat; i++) if (cats[i].opts == lookS) { S.cat = i; show_cat(i, 1); S.zone = 1; S.idx = 0; } } /* (yellow on a Home with nothing to show: the plain list) */ /* (back from Edit Home: where it was opened, no entrance) */
 }
-static void logout_now(void) { toast(T("Signing out…"), 1500, NULL); sb_logout(); board_invalidate(); app_go(SCR_LOGIN, NULL, 1); }
-/* Log out signs the whole account out: with main locked and another profile in use, main's code first (the lock pad) */
-static void logout(void) { if (profiles_count() > 1 && !profiles_is_main() && profiles_locked(PROF_MAIN)) { fprintf(stderr, "[profiles] Log out: main's code asked first\n"); whos_lock_then(PROF_MAIN, logout_now); return; } logout_now(); }
+/* (Stremio Claude) the accounts' page: another one entered with its PIN, one more signed in, or this one logged out (screens/accountsui.c: main's code or the account's PIN asked there) */
+static void logout(void) { accts_open(); }
 static void on_sync_addons(int changed, void *ud) { (void)ud; /* what happened, briefly: added and removed counted, a failure said as one */
   int ad = 0, rm = 0; sb_addon_sync_counts(&ad, &rm); char na[12], nr[12]; snprintf(na, sizeof na, "%d", ad); snprintf(nr, sizeof nr, "%d", rm);
   if (changed == -2) toast(T("Sign in to sync addons"), 2600, NULL);
@@ -1274,7 +1274,7 @@ static void draw(void) {
     gfx_clip_pop(); gfx_offset_pop(); gfx_opacity_pop(); }
   /* ---- the key hints: each new set fades in ---- */
   { struct { int k, k2; const char *l; } ks[3]; int n = 0; /* the remote's keys, as everywhere */
-    if (S.zone == 0) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = cats[S.cat].out ? T("Log out") : cats[S.cat].opts == traktS && trakt_st() != TRAKT_LINKED ? T("Connect Trakt") : T("Open"); /* (on Log out, OK signs out; on Trakt not connected, it shows the code) */ ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Leave settings"); }
+    if (S.zone == 0) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = cats[S.cat].out ? T("Open") : cats[S.cat].opts == traktS && trakt_st() != TRAKT_LINKED ? T("Connect Trakt") : T("Open"); /* (on Log out, OK signs out; on Trakt not connected, it shows the code) */ ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Leave settings"); }
     else if (S.zone == 1 && best_speed_busy() && !best_speed_bg()) { ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Stop the test"); }
     else if (S.zone == 1 && S.idx < cats[S.cat].n && is_pcard(&cats[S.cat].opts[S.idx])) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("Open"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Go to the categories"); } /* (a profile's card: OK opens its page) */
     else if (S.zone == 1 && S.idx < cats[S.cat].n && (!strcmp(cats[S.cat].opts[S.idx].k, "__homeEdit") || !strcmp(cats[S.cat].opts[S.idx].k, "__lookList"))) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("Open"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Go to the categories"); } /* (Edit Home: OK opens it; the yellow key is told on the row itself) */

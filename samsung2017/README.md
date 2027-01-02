@@ -16,6 +16,7 @@ en la 0.4.1, falta verlo en la TV).
   para la TV, la que menos se parará y la de mejor calidad. «Continuar» sigue solo con la última fuente usada.
 - Idiomas de las fuentes (0.7.0): fila con los idiomas, orden por estabilidad, imagen, semillas e idioma (*Ajustes > Reproducción > Idioma de las fuentes*; inglés y luego español),
   los subtítulos no cuentan como audio, y el audio real de lo ya abierto se recuerda.
+- Varias cuentas de Stremio (0.9.0): cada una inicia sesión una vez, elige un PIN de 4 cifras y después se entra solo con él (*¿Quién está viendo? > Cambiar de cuenta* o *Ajustes > Cuenta y perfiles*). Cinco como mucho; nunca se guarda la contraseña, solo la sesión de Stremio. Se prueba con `PART=5`.
 - Comprobar las mejores fuentes (0.8.0): `app/probe.js` lee el principio de los mejores enlaces directos (Matroska y MP4, trozos de 64 KB) y
   saca su idioma y su imagen de verdad antes de ofrecerlos. De uno en uno, cuatro por título; nunca un enlace que haría al servicio
   debrid bajar el archivo, ni torrents. Se apaga en *Ajustes > Reproducción*. Se prueba con `node tests/probe.js` (ffmpeg) y `PART=4`.

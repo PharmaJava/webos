@@ -1,6 +1,6 @@
 /* The app in a real Chromium 47 (what a Samsung of 2017 has), with a pretend account, addons and player.
    node tests/run.js <chromium 47 binary> <folder for the screenshots>      (needs an X display: xvfb-run -s "-screen 0 1920x1200x24")
-   PART=1 | 2 | 3: only the first person's checks | only the profiles' | only the torrents' | 4: only the links looked into (to run them at once)
+   PART=1 | 2 | 3: only the first person's checks | only the profiles' | only the torrents' | 4: only the links looked into | 5: only the accounts' (to run them at once)
    SB_ARGS="--headless=new": more arguments for the browser (a newer one without an X display)
    LIVE=1: no checks, only screenshots with the real lists and pictures, to compare with the LG app */
 'use strict';
@@ -17,6 +17,8 @@ const ADDONS = [
   { transportUrl: 'https://sub.test/manifest.json', manifest: man('Subs', { resources: ['subtitles'], catalogs: [] }) }];
 if (LIVE) ADDONS[0] = { transportUrl: 'https://v3-cinemeta.strem.io/manifest.json', manifest: { id: 'c', name: 'Cinemeta', types: ['movie', 'series'], idPrefixes: ['tt'], resources: ['catalog', 'meta'], catalogs: ['movie', 'series'].map(type => ({ type, id: 'top', name: 'Popular', extra: [{ name: 'search' }, { name: 'skip' }] })) } };
 const LIB = { tt5: { _id: 'tt5', name: 'A medias', type: 'movie', removed: false, temp: false, _mtime: past, extraKept: 7, state: { timeOffset: 600000, duration: 6000000, video_id: 'tt5', watched: 'keepme' } } };
+/* a second account: its own address, addon and library */
+const LIB2 = { tt6: { _id: 'tt6', name: 'De Bea', type: 'movie', removed: false, temp: false, _mtime: past, state: { timeOffset: 600000, duration: 6000000, video_id: 'tt6' } } }, ended = {}; let nextKey = 'K', whoFails = 0;
 let hold = 0, reads = 0, jwDown = 0; const jw = []; const eng = { up: 0, n: 0, got: [] };
 /* direct links with a real Matroska head, of 4 GB as they say: what their names tell is not what they have */
 const vint = z => Buffer.from([0x10 | z >>> 24 & 15, z >>> 16 & 255, z >>> 8 & 255, z & 255]), E = (id, b) => Buffer.concat([Buffer.from(id, 'hex'), vint(b.length), b]), U2 = v => Buffer.from([v >> 8, v & 255]), TR = 4e9 - 9000;
@@ -30,11 +32,12 @@ function piece(t, q, r) {
 }
 function answer(u, body) {
   const p = new URL(u), q = decodeURIComponent(p.pathname), h = p.host;
-  if (h === 'link.stremio.com') return q.endsWith('create') ? { code: 'AB12', link: u, qrcode: 'https://img.test/qr' } : ++reads > 1 ? { result: { authKey: 'K' } } : { result: null, error: { code: 101 } };
-  if (h === 'api.strem.io') { const m = q.split('/').pop();
+  if (h === 'link.stremio.com') return q.endsWith('create') ? { code: 'AB12', link: u, qrcode: 'https://img.test/qr' } : ++reads > 1 ? { result: { authKey: nextKey } } : { result: null, error: { code: 101 } };
+  if (h === 'api.strem.io') { const m = q.split('/').pop(), two = body && body.authKey === 'K2', LB = two ? LIB2 : LIB; if (m === 'logout') ended[body.authKey] = 1; else if (body && ended[body.authKey]) return { error: { code: 1, message: 'Session does not exist' } };
+    if (two) { if (m === 'addonCollectionGet') return { result: { addons: [{ transportUrl: 'https://cat.test/bea/manifest.json', manifest: man('De Bea', { resources: ['stream'], catalogs: [] }) }] } }; if (m === 'getUser') return whoFails-- > 0 ? null : { result: { email: 'bea@x.test' } }; }
     if (m === 'addonCollectionGet') return { result: { addons: ADDONS } };
-    if (m === 'datastoreGet') return { result: body.all ? Object.values(LIB) : body.ids.map(i => LIB[i]).filter(Boolean) };
-    if (m === 'datastorePut') { puts.push(body.changes[0]); LIB[body.changes[0]._id] = body.changes[0]; return { result: { success: true } }; }
+    if (m === 'datastoreGet') return { result: body.all ? Object.values(LB) : body.ids.map(i => LB[i]).filter(Boolean) };
+    if (m === 'datastorePut') { puts.push(body.changes[0]); LB[body.changes[0]._id] = body.changes[0]; return { result: { success: true } }; }
     return { result: { email: 'ana.perez@x.test' } }; }
   if (h === 'cat.test') {
     if (q.startsWith('/catalog')) { const t = q.split('/')[2]; if (/empty/.test(q)) return { metas: [] }; if (/fail/.test(q)) return null;
@@ -57,6 +60,7 @@ function answer(u, body) {
   if (h === 'sub.test') return { subtitles: [{ id: 1, lang: 'eng', url: 'https://sub.test/en.srt' }, { id: 2, lang: 'spa', url: 'https://sub.test/es.srt' }] };
   return null;
 }
+{ const names = (fs.readFileSync(path.join(app, 'app.js'), 'utf8').match(/^(?:function|var) (\w+)/gm) || []).map(x => x.split(' ')[1]), twice = names.filter((x, i) => names.indexOf(x) !== i); if (twice.length) { console.log('FAIL two things called ' + twice); process.exit(1); } } /* (the second one silently takes the first one's place) */
 const FAKE = `window.SB_FWD=function(u){return /^http/.test(u)?'/fwd?u='+encodeURIComponent(u):u};window.tizen={filesystem:{listStorages:function(ok){setTimeout(function(){ok([{label:'internal0',type:'INTERNAL',state:'MOUNTED'}].concat(localStorage.fakeUsb?[{label:'removable_sda1',type:'EXTERNAL',state:'MOUNTED'}]:[]))},20)},resolve:function(l,ok){setTimeout(function(){ok({toURI:function(){return'file:///opt/media/USBDriveA1'}})},20)}},systeminfo:{getCapability:function(){return'3.0'},getPropertyValue:function(n,ok){setTimeout(function(){ok({units:[{type:'INTERNAL',isRemovable:false,availableCapacity:1e9}].concat(localStorage.fakeUsb?[{type:'USB_HOST',isRemovable:true,availableCapacity:28e9}]:[])})},20)}},ApplicationControl:function(o){this.o=o},tvinputdevice:{registerKey:function(){}},application:{getCurrentApplication:function(){return{appInfo:{packageId:'StrClaud17'}}},launchAppControl:function(c,id){var x=new XMLHttpRequest();x.open('GET','/launch?id='+id);x.send()}}};window.webapis={productinfo:{getRealModel:function(){return'UE55MU6405'}},avplay:(function(){
 var L,t=0,d=3600000,run=0,o={log:[],state:'NONE'};function lg(){o.log.push([].slice.call(arguments).join(' '))}
 setInterval(function(){if(run){t+=500;L.oncurrentplaytime(t);if(t>=d){run=0;L.onstreamcompleted()}}},500);
@@ -211,6 +215,20 @@ srv.listen(0, async () => {
     await key(U); await until(/xx/, R, 9); await key(OK, 500); await key(D); await key(OK, 300); ok(/Editar perfiles/.test(await txt()), 'edit'); await until(/Ana/, U, 1); await until(/Ana/, L, 3); await key(OK, 300); await until(/PIN/, D, 12); await key(OK, 200); for (const w of [1, 2]) { for (const c of [49, 50, 51, 52]) await key(c); await sleep(400); } ok(/Con PIN/.test(await txt()), 'a code for the first person'); const stored = await ev('localStorage.prof'); ok(!/1234/.test(stored), 'kept scrambled'); await until(/Listo/, D, 4); await key(OK, 300); await key(D); await key(OK, 300); await shot('15-candado');
     await until(/Ana/, L, 3); await key(OK, 300); for (const c of [49, 49, 49, 49]) await key(c); await sleep(300); ok(/PIN incorrecto/.test(await txt()), 'a wrong code'); await shot('15b-pin'); await key(B, 200); await until(/Añadir/, R, 4); await key(OK, 300); ok(/PIN de Ana/.test(await txt()), 'and nobody makes or changes a profile without it'); await key(B, 200);
     await cdp('Page.reload'); await sleep(3500); ok(/¿Quién está viendo\?/.test(await txt()), 'a new start asks again'); await until(/Ana/, L, 3); await key(B, 300); ok(/¿Quién está viendo\?/.test(await txt()), 'Back does not get round the code'); await key(OK, 300); for (const c of [49, 50, 51, 52]) await key(c); await sleep(2500); ok(/Seguir viendo|Plataformas/.test(await txt()) && /Descubrir/.test(await txt()) && !/Infantil 60/.test(await rowT()), 'the right code opens it, with everything loaded again');
+    }
+    if (!PART || PART === '5') {
+    /* ---- two accounts on the TV ---- */
+    const pin = async (c, n) => { for (let j = 0; j < (n || 1); j++) { for (let i = 0; i < 4; i++) await key(c); await sleep(450); } }, ls = k => ev(`JSON.stringify(JSON.parse(localStorage.getItem('${k}')))`), who = async () => { await nav('Inicio'); await key(U); await key(R, 50); for (let i = 0; i < 9; i++) await key(R, 15); await key(OK, 500); };
+    await who(); ok(await until(/Cambiar de cuenta/, D, 2) || await until(/Cambiar de cuenta/, R, 2), 'who is watching offers another account'); await shot('40-quien'); await key(OK, 500); t = await txt(); ok(/Cuentas de Stremio/.test(t) && /ana\.perez@x\.test/.test(t) && /En uso/.test(t), 'the accounts of this TV'); await shot('41-cuentas');
+    ok(await until(/Añadir otra cuenta/, D, 3), 'add one'); await key(OK, 400); ok(/Elige un PIN/.test(await txt()), 'this one gets its PIN first'); await shot('42-pin'); await pin(49); await pin(50); ok(/No coincide/.test(await txt()), 'typed twice the same'); nextKey = 'K2'; reads = -2; whoFails = 1; await pin(49); ok(/Entra con tu cuenta/.test(await txt()), 'then the sign-in'); await shot('43-entrar'); ok(await ls('key') === 'null' && await ls('email') === 'null', 'nobody is signed in meanwhile');
+    await key(B, 400); ok(/Cuentas de Stremio/.test(await txt()) && /Con PIN/.test(await txt()), 'Back: the accounts again'); await until(/Añadir otra/, D, 3); await key(OK, 300); reads = 0; await sleep(9500); ok(/Elige un PIN de 4 cifras para la cuenta de Bea/.test(await txt()), 'the second account is in (asked again when Stremio did not answer whose it was) and needs a PIN'); await key(B, 300); ok(/Elige un PIN/.test(await txt()), 'there is no way round it'); await shot('44-pin-bea'); await pin(50, 2);
+    t = await txt(); ok(/¿Quién está viendo\?/.test(t) && /Bea/.test(t) && !/Ana/.test(t), 'its own people'); await key(OK, 2500); t = await txt(); ok(/De Bea/.test(t) && !/A medias/.test(t) && !/Popular · Series/.test(t), 'its own library and addons, nothing of the other\'s'); await shot('45-inicio-bea');
+    await who(); await until(/Cambiar de cuenta/, D, 2) || await until(/Cambiar de cuenta/, R, 2); await key(OK, 500); ok(/Ana/.test(await cur()), 'on the other account'); await key(OK, 400); ok(/PIN de la cuenta de Ana/.test(await txt()) && /He olvidado el PIN/.test(await txt()), 'asks its PIN'); await shot('46-pin-ana'); await pin(50); ok(/PIN incorrecto/.test(await txt()), 'a wrong one'); await pin(49); await sleep(1200); ok(/¿Quién está viendo\?/.test(await txt()) && /Ana/.test(await txt()), 'the right one: in, with no password');
+    await key(OK, 2500); t = await txt(); ok(/A medias/.test(t) && /Popular · Series/.test(t) && !/De Bea/.test(t), 'everything of Ana\'s, nothing of Bea\'s'); ok(puts.every(x => x._id !== 'tt6') && !LIB.tt6 && !LIB2.tt5, 'neither account got the other\'s films');
+    await ev(`localStorage.sw=JSON.stringify('bea@x.test')`); await cdp('Page.reload'); await sleep(4000); ok(/Bea/.test(await txt()) && !/Ana/.test(await txt()) && await ls('key') === '"K2"' && await ls('sw') === 'null', 'the TV going off halfway through a change: finished at the next start');
+    ended.K = 1; await until(/Cambiar de cuenta/, D, 2) || await until(/Cambiar de cuenta/, R, 2); await key(OK, 500); await key(OK, 400); await pin(49); await sleep(1500); ok(/Entra con tu cuenta/.test(await txt()) && /sesión ha terminado/.test(await txt()), 'a session ended at Stremio: signed in once more'); delete ended.K; await key(B, 400); ok(/ana\.perez/.test(await txt()) && /bea@/.test(await txt()), 'both still on the list');
+    await until(/Bea/, D, 3) || await until(/Bea/, U, 3); await key(OK, 400); await pin(50); await sleep(1500); await until(/Cambiar de cuenta/, D, 2) || await until(/Cambiar de cuenta/, R, 2); await key(OK, 500); await until(/Quitar una cuenta/, D, 5); await key(OK, 400); ok(/¿Qué cuenta quitas/.test(await txt()), 'take one off'); await shot('47-quitar'); await until(/Bea/, D, 3) || await until(/Bea/, U, 3); await key(OK, 400); await pin(50); await key(OK, 800);
+    ok(ended.K2 && !/bea@x/.test(await ev('JSON.stringify(localStorage)')) && !/"K2"/.test(await ev('JSON.stringify(localStorage)')), 'taken off: its session ended and nothing of it left on the TV'); ok(/ana\.perez/.test(await txt()) && !/bea@/.test(await txt()), 'the other one stays'); await shot('48-queda'); ok(!/1111|2222/.test(await ev('localStorage.accts')), 'the PINs are kept scrambled');
     }
     ok(!Object.keys(unmarked).length, 'one always sees where one is (' + (Object.keys(unmarked).slice(0, 6).join('; ') || 'everywhere') + ')');
     ok(await ev(`(function(){var c=getComputedStyle(document.getElementById('av'));return (c.opacity+c.clip).replace(/,/g,'')})()`) === '0rect(0px 0px 0px 0px)', 'the player\'s own mark in the middle of the screen is not drawn');
