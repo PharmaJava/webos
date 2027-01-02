@@ -5,10 +5,12 @@
    source, size (with the running time: its bitrate), seeds. Debrid files are taken at the best quality the
    TV and the line carry, torrents need live peers. The scoring is the web app's, number for number. */
 #include "core/best.h"
+#include "core/srcprobe.h"
 #include "core/i18n.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <math.h>
 #ifndef SB_BEST_PURE
 #include "core/app.h"
@@ -253,6 +255,12 @@ static int aud_key(const Stream *s, char k[17]) {
 void best_audio_list(const char *list) { free(audList); audList = strdup(list ? list : ""); audGen++; }
 static LangSet langs_opened(const Stream *s) { char k[17]; const char *p; if (!audList || !audList[0] || !aud_key(s, k) || !(p = strstr(audList, k)) || p[16] != ':') return 0;
   LangSet m = 0; for (p += 17; *p && *p != ';'; ) { for (int i = 0; i < NLANG; i++) if (!strncmp(p, LANG[i].code, 3)) m |= 1ull << i; if (!strncmp(p, "oth", 3)) m |= 1ull << 63; while (*p && *p != '+' && *p != ';') p++; if (*p == '+') p++; } return m; }
+/* the picture it was found to have, kept beside the languages ("eng+spa+r1080") */
+int best_res_class(int w, int h) { return w <= 0 && h <= 0 ? 0 : w >= 3000 || h >= 1700 ? 2160 : w >= 2200 || h >= 1300 ? 1440 : w >= 1600 || h >= 880 ? 1080 : w >= 1100 || h >= 600 ? 720 : 480; }
+static int seen_of(const Stream *s, int *known) { char k[17]; const char *p; *known = 0; if (!audList || !audList[0] || !aud_key(s, k) || !(p = strstr(audList, k)) || p[16] != ':') return 0;
+  *known = 1; for (p += 17; *p && *p != ';'; p++) if (*p == 'r' && is_dig((unsigned char)p[1])) return atoi(p + 1); return 0; }
+const char *best_res_seen(const Stream *s) { int k, r = seen_of(s, &k); return r == 2160 ? "4K" : r == 1440 ? "1440p" : r == 1080 ? "1080p" : r == 720 ? "720p" : r == 480 ? "SD" : ""; }
+int best_known(const Stream *s) { int k; seen_of(s, &k); return k; }
 /* a track's own tag ("es", "es-419", "spa", "fra") in our codes; "oth" one we don't name, NULL none at all */
 const char *best_lang_tag(const char *tag) {
   static const char *const TWO[] = { "en", "fr", "es", "de", "it", "pt", "ru", "uk", "pl", "tr", "ar", "nl", "hi", "ja", "ko", "zh", "sv", "he", "hu", "cs", "sk", "ro", "el", "bg", "sr", "hr", "da", "no", "fi", "id", "vi", "fa" };
@@ -288,11 +296,14 @@ const char *best_lang_label(int i) { static const char *const N[] = { "English",
 const char *best_lang_name(int i) { return T(best_lang_label(i)); }
 int best_lang_first(int k) { return lang_index(k ? order2 : order1); }
 /* what opening it here showed, in words: 0 never opened, 1 in one of the two languages, 3 in neither */
+static int best_note_lie(const Stream *s, char *out, size_t cap) { char t[2048]; best_stream_info(s, t, sizeof t); const char *a = best_res_of(t), *b = best_res_seen(s); if (cap) out[0] = 0;
+  if (!a[0] || !b[0] || !strcmp(a, b)) return 0; snprintf(out, cap, "%s", T1("Really {r}", "r", b)); return 1; }
 int best_lang_note(const Stream *s, char *out, size_t cap) {
-  LangSet m = langs_opened(s); if (cap) out[0] = 0; if (!m) return 0; char b[120] = ""; size_t o = 0; int n = 0;
+  char lie[80]; int l = best_note_lie(s, lie, sizeof lie);
+  LangSet m = langs_opened(s); if (cap) out[0] = 0; if (!m) { if (l) snprintf(out, cap, "%s", lie); return l ? 2 : 0; } char b[120] = ""; size_t o = 0; int n = 0;
   for (int k = 0; k < NLANG + 2 && n < 4; k++) { int i = k < 2 ? best_lang_first(k) : k - 2; if (i < 0 || (k >= 2 && (i == best_lang_first(0) || i == best_lang_first(1))) || !(m & (1ull << i))) continue; if (o < sizeof b) o += (size_t)snprintf(b + o, sizeof b - o, "%s%s", n ? ", " : "", best_lang_name(i)); n++; }
   if (!n) snprintf(b, sizeof b, "%s", T("Other"));
-  int bad = rank_of(m) == 3; snprintf(out, cap, "%s", bad ? T1("Not in your languages. Its audio: {l}", "l", b) : T1("Audio checked here: {l}", "l", b)); return bad ? 3 : 1; }
+  int bad = rank_of(m) == 3; snprintf(out, cap, "%s%s%s", bad ? T1("Not in your languages. Its audio: {l}", "l", b) : T1("Audio checked here: {l}", "l", b), l ? "  \xc2\xb7  " : "", l ? lie : ""); return bad ? 3 : l ? 2 : 1; }
 static int lang_sc(const Stream *s, const char *low, int *rank) { char l[2048]; int real; snprintf(l, sizeof l, "%s", low); LangSet m = heard_of(s, l, &real, NULL); *rank = rank_of(m);
   /* a push, not a rule: about what two steps of the same picture or four times the seeds weigh. Only what is in neither language goes last */
   return *rank == 3 ? (has_word(l, "multi") || has_word(l, "dual") ? -20 : -160) : *rank == 2 ? 40 : *rank == 1 ? 45 : m ? 60 : 55; }
@@ -360,7 +371,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   if (!p2p) { char raw[1100]; snprintf(raw, sizeof raw, "%s %s", s->name, s->title); lower(raw, nt, sizeof nt); /* debrid, not in the cloud yet */
     if (debrid_uncached(nt)) return 0; }
   int sd = p2p ? seeds_of(t) : -1; if (p2p && sd >= 0 && sd < 8) return 0; /* a torrent needs a healthy swarm: a thin one stalls */
-  const char *rl = best_res_of(t); int r = res_n(rl), rr = r ? r : 720; char hd[32], au[32], a0[32]; best_hdr_of(t, hd, sizeof hd); best_audio_of(t, au, sizeof au);
+  const char *rl = best_res_of(t), *rk = PICTURE_RULES ? best_res_seen(s) : ""; if (rk[0]) rl = rk; int r = res_n(rl), rr = r ? r : 720; char hd[32], au[32], a0[32]; best_hdr_of(t, hd, sizeof hd); best_audio_of(t, au, sizeof au);
   snprintf(a0, sizeof a0, "%s", au); { char *sp = strchr(a0, ' '); if (sp) *sp = 0; }
   if (r > (c->maxRes ? c->maxRes : 1080)) return 0; /* above the panel's resolution: the TV fails to play it */
   double mb = size_mb(t), need = mb ? mb * 8 / (dur * 60) : by_res(rr, 22, 12, 8, 4, 2);
@@ -420,7 +431,7 @@ static void rel_name(const Stream *s, char *out, size_t cap) { /* the release: t
 void best_facts(const Stream *s, const TvCaps *c, double mbps, double durMin, BestFacts *f) {
   memset(f, 0, sizeof *f); if (!c) c = best_caps(); if (!c) c = &FALLBACK; if (mbps < 0) mbps = best_net_mbps(); if (durMin <= 0) durMin = 110;
   char t[2048], l[2048]; best_stream_info(s, t, sizeof t); lower(t, l, sizeof l); blank(l, "._-[]()");
-  const char *rl = best_res_of(t); int r = res_n(rl); char hd[32], au[32]; best_hdr_of(t, hd, sizeof hd); best_audio_of(t, au, sizeof au);
+  const char *rl = best_res_of(t), *rk = PICTURE_RULES ? best_res_seen(s) : ""; if (rk[0]) rl = rk; int r = res_n(rl); char hd[32], au[32]; best_hdr_of(t, hd, sizeof hd); best_audio_of(t, au, sizeof au);
   { char h2[32]; size_t k = 0; for (const char *p = hd; *p && k + 1 < sizeof h2; ) { if (!strncmp(p, " \xc2\xb7 ", 4)) { h2[k++] = ' '; p += 4; } else h2[k++] = *p++; } h2[k] = 0; snprintf(hd, sizeof hd, "%s", h2); }
   /* the languages it names (as the score reads them), three at most; "Multi" when it says so and names none */
   char lg[32] = ""; { int rl_; char lh[2048]; snprintf(lh, sizeof lh, "%s", l); LangSet m = PICTURE_RULES ? heard_of(s, lh, &rl_, NULL) : langs_named(t, l); int n = 0; size_t o = 0; for (int i = 0; i < NLANG && n < 3; i++) if (m & (1ull << i)) { o += snprintf(lg + o, sizeof lg - o, "%s%s", n ? " " : "", LANG2[i]); n++; }
@@ -551,8 +562,17 @@ void best_langs_load(void) {
   const char *a = store_get("srcLang1", ""), *b = store_get("srcLang2", ""), *au = store_get("defaultAudioTrack", ""), *t = !strcmp(au, "orig") ? NULL : best_lang_tag(au);
   if (!a[0]) a = t && strcmp(t, "eng") && strcmp(t, "spa") && strcmp(t, "oth") ? t : "eng"; if (!b[0]) b = strcmp(a, "eng") ? "eng" : "spa"; if (!strcmp(b, "none")) b = "";
   best_set_order(a, b); best_audio_list(store_get("srcAudio", "")); }
-void best_audio_learn(const Stream *s, const char *langs) {
+void best_audio_learn(const Stream *s, const char *langs) { char all[140]; int k, r = seen_of(s, &k); if (r && !strstr(langs, "+r") && langs[0] != 'r') { snprintf(all, sizeof all, "%s+r%d", langs, r); langs = all; } /* (the picture found before stays) */
+  else if (langs[0] == 'r' && is_dig((unsigned char)langs[1])) { LangSet m = langs_opened(s); size_t o = 0; for (int i = 0; i < NLANG; i++) if (m >> i & 1 && o + 20 < sizeof all) o += (size_t)snprintf(all + o, sizeof all - o, "%s+", LANG[i].code); if (o) { snprintf(all + o, sizeof all - o, "%s", langs); langs = all; } } /* (and the languages heard) */
   char *b = malloc(AUD_MAX * 48); if (!b) return; if (best_audio_put(store_get("srcAudio", ""), s, langs, b, AUD_MAX * 48)) { store_set("srcAudio", b); best_audio_list(b); fprintf(stderr, "[audio] this source: %s\n", langs); } free(b); }
+/* (an addon's link may make the debrid service fetch the file: only one marked as ready, or one that is no debrid link at all) */
+int best_probe_ok(const Stream *s) { char k[17], raw[1400], nt[1400]; if (s->p2p || strncmp(s->url, "http", 4) || s->hdrs[0] || strlen(s->filename) < 14 || !aud_key(s, k)) return 0;
+  const char *u = s->url + strcspn(s->url, ":"); if (!strncmp(u, "://127.", 7) || !strncmp(u, "://localhost", 12) || strstr(s->url, ".m3u8")) return 0;
+  const char *e = strrchr(s->filename, '.'); if (e && (!strcasecmp(e, ".avi") || !strcasecmp(e, ".ts") || !strcasecmp(e, ".m2ts") || !strcasecmp(e, ".wmv") || !strcasecmp(e, ".iso"))) return 0;
+  snprintf(raw, sizeof raw, "%s %s %s", s->addon, s->name, s->title); lower(raw, nt, sizeof nt); if (debrid_uncached(nt)) return 0; if (debrid_cached_mark(nt)) return 1;
+  static const char *const D[] = { "torrent", "debrid", "torbox", "premiumize", "offcloud", "put.io", "usenet", "nzb", "newznab", NULL }; for (int i = 0; D[i]; i++) if (strstr(nt, D[i])) return 0;
+  static const char *const W[] = { "rd", "tb", "ad", "pm", "dl", "oc", "ed", NULL }; lower(s->name, nt, sizeof nt); for (int i = 0; W[i]; i++) if (has_word(nt, W[i])) return 0; /* (in its name only: "WEB-DL" is no service) */
+  return 1; }
 int best_on(void) { return !strcmp(store_get("autoBest", "false"), "true"); }
 int best_dur(const cJSON *meta, const char *type) {
   const cJSON *rt = meta ? cJSON_GetObjectItemCaseSensitive(meta, "runtime") : NULL; char b[64] = "";
@@ -835,6 +855,16 @@ static void say(void) {
   if (slow && k < sizeof t) { snprintf(n, sizeof n, "%d", F.wait); snprintf(t + k, sizeof t - k, "  \xc2\xb7  %s", F.wait == 1 ? T("waiting for 1 addon") : T1("waiting for {n} addons", "n", n)); }
   F.status(t, F.ud);
 }
+/* (Stremio Claude) the link about to play looked into first (srcprobe.h): the player asks for the same one right after, so most
+   of the wait is only moved. Not what its name says: chosen again, knowing it. Three links and 4 s in all, then it plays */
+static void decide(int force);
+static struct { unsigned tok; int n, busy; double t0; } LK;
+static void on_looked(const Stream *s, const char *facts, void *ud) { if (facts[0]) best_audio_learn(s, facts); if ((unsigned)(uintptr_t)ud != LK.tok || !LK.busy) return; LK.busy = 0; if (F.on && F.tok == LK.tok) decide(1); }
+static int look_first(const Stream *b) {
+  if (strcmp(store_get("srcProbe", "true"), "true")) return 0;
+  if (LK.tok != F.tok) { memset(&LK, 0, sizeof LK); LK.tok = F.tok; } if (LK.t0 > 0 && app_now() - LK.t0 > 4) return 0; if (LK.busy) return 1;
+  if (LK.n >= 3 || best_known(b) || !best_probe_ok(b) || !src_probe(b, on_looked, (void *)(uintptr_t)F.tok)) return 0;
+  LK.n++; LK.busy = 1; if (LK.t0 <= 0) LK.t0 = app_now(); if (F.status) F.status(T("Checking the source"), F.ud); return 1; }
 static void decide(int force) {
   if (!F.on || F.fin) return;
   double el = app_now() - F.t0;
@@ -842,6 +872,7 @@ static void decide(int force) {
   const Stream **l = F.n ? malloc(F.n * sizeof *l) : NULL; int nl = 0; for (int i = 0; i < F.n; i++) if (!was_skipped(&F.all[i])) l[nl++] = &F.all[i]; /* never one that just failed */
   BestRate r; const Stream *b = best_pick(l, nl, F.dur, NULL, -1, &r); free(l);
   if (!b) { if (!F.done && el < 30) return; F.fin = 1; BestDoneCb cb = F.cb; void *ud = F.ud; fprintf(stderr, "[best] nothing suits this TV (%d streams)\n", F.n); flow_end(); if (cb) cb(NULL, NULL, ud); return; }
+  if (look_first(b)) return;
   F.fin = 1; char info[2048]; best_stream_info(b, info, sizeof info); if (strlen(info) > 160) info[160] = 0; fprintf(stderr, "[best] %s | %s\n", r.sum, info);
   if (F.status) F.status(r.sum, F.ud);
   Stream pick = *b; r.s = &pick; BestDoneCb cb = F.cb; void *ud = F.ud; flow_end(); if (cb) cb(&pick, &r, ud);
@@ -877,6 +908,7 @@ void best_tick(void) {
   if (F.on) { double el = app_now() - F.t0;
     if (!F.said3 && el >= 3) { F.said3 = 1; say(); }
     if (F.on && !F.t12 && el >= 10.1) { F.t12 = 1; decide(0); }
+    if (F.on && LK.busy && LK.tok == F.tok && app_now() - LK.t0 > 4) { LK.busy = 0; fprintf(stderr, "[best] the link takes too long to look into: played as it is\n"); decide(1); }
     if (F.on && !F.t30 && el >= 30.1) { F.t30 = 1; decide(1); } }
 }
 #endif
