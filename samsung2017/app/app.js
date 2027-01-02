@@ -2,7 +2,7 @@
    Chromium 47: ES5 only (tests/run.sh checks it). Films play in Samsung's own player (webapis.avplay). */
 (function () {
 'use strict';
-var VERSION = '0.7.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
+var VERSION = '0.8.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
 var D = window.SBD, AV = null; try { AV = window.webapis && window.webapis.avplay || null; } catch (e) {}
 function $(id) { return document.getElementById(id); }
 function noop() {}
@@ -633,7 +633,18 @@ function heard(text) {
 }
 /* what each file really had, read from its tracks when it was opened here: [its name or hash, 'eng+spa'], the newest first */
 function audKey(st) { var f = (st.behaviorHints || {}).filename || ''; return f.length >= 14 ? f.toLowerCase().slice(0, 90) : st.infoHash ? String(st.infoHash).toLowerCase() + '/' + fileNo(st) : ''; }
-function opened(st) { var k = audKey(st), e = k && get('srcAud', []).filter(function (x) { return x[0] === k; })[0]; return e ? e[1].split('+') : null; }
+function keptOf(st) { var k = audKey(st), e = k && get('srcAud', []).filter(function (x) { return x[0] === k; })[0]; return e ? e[1].split('+') : null; }
+function opened(st) { var l = (keptOf(st) || []).filter(function (c) { return !/^r\d/.test(c); }); return l.length ? l : null; }
+function seenRes(st) { var r = (keptOf(st) || []).filter(function (c) { return /^r\d/.test(c); })[0]; return r ? +r.slice(1) : 0; } /* (its real picture: 2160, 1080…) */
+function keepFacts(st, langs, res) { var k = audKey(st), l = langs.length ? langs : opened(st) || [], r = res || seenRes(st); if (k && (l.length || r)) set('srcAud', [[k, l.concat(r ? ['r' + r] : []).join('+')]].concat(get('srcAud', []).filter(function (x) { return x[0] !== k; })).slice(0, 200)); }
+/* ---- a direct link looked into before it is offered (probe.js). An addon's link may make the debrid service fetch the file:
+   only one marked as ready, or one that is no debrid link at all. Never torrents, nor what goes round through WARP ---- */
+function canLook(st) {
+  var f = (st.behaviorHints || {}).filename || '', t = [st.name, st.title, st.description].join(' '), ph = (st.behaviorHints || {}).proxyHeaders; if (!get('probe', true) || !st.url || !/^https?:/i.test(st.url) || st.infoHash && !st.url || ph && ph.request || f.length < 14 || /\.(?:avi|ts|m2ts|wmv|iso)$/i.test(f) || /\.m3u8/i.test(st.url) || /^https?:\/\/(?:127\.|localhost)/i.test(st.url) || server() && st.url.indexOf(server()) === 0 || isVia(st.url)) return false;
+  if (/\[(RD|AD|PM|TB|DL|OC) download\]|⏳|⬇/i.test(t)) return false; if (/\[(RD|AD|PM|TB|DL|OC)\+\]|⚡/.test(t)) return true; return !/torrent|debrid|torbox|premiumize|offcloud|put\.io|usenet|nzb|newznab/i.test(t) && !/\b(?:rd|tb|ad|pm|dl|oc|ed)\b/i.test(st.name || '');
+}
+function resClass(w, h) { return !w && !h ? 0 : w >= 3000 || h >= 1700 ? 2160 : w >= 1600 || h >= 880 ? 1080 : w >= 1100 || h >= 600 ? 720 : 480; }
+function lookInto(st, cb) { return PROBE.look(st.url, function (r) { var u = []; if (r) { r.langs.forEach(function (t) { t = langCode(t) || 'oth'; if (u.indexOf(t) < 0) u.push(t); }); keepFacts(st, u, resClass(r.w, r.h)); } cb(!!r); }); }
 function langCode(c) { c = String(c || '').toLowerCase().split(/[-_]/)[0]; if (!c || /^(?:und|zxx|mis|mul)$/.test(c)) return ''; var two = { en: 'eng', es: 'spa', spl: 'spa', fr: 'fre', it: 'ita', de: 'ger', pt: 'por', pob: 'por', ru: 'rus', uk: 'ukr', pl: 'pol', tr: 'tur', hi: 'hin', ja: 'jpn', ko: 'kor', zh: 'chi', zho: 'chi', ar: 'ara', nl: 'dut', ca: 'cat', cat: 'cat' }; return two[c] || wordLang(c) || 'oth'; }
 function langSay(c) { return LANGS.filter(function (l) { return l[0] === c; })[0][1]; }
 function lang1() { return get('lang1', 'eng') === 'spa' ? 'spa' : 'eng'; } function lang2() { return lang1() === 'eng' ? 'spa' : 'eng'; }
@@ -644,12 +655,13 @@ function rankOf(l) { var a = lang1(), b = lang2(); if (!l.length) return a === '
 function hearTracks(me, n) {
   if (P !== me) return; var au = tracks().filter(function (t) { return t.type === 'AUDIO'; }), ls = au.map(function (t) { return langCode(extra(t).language); }), k = audKey(me.o.src.st), u = [], i;
   if (!au.length) { if (n < 20) setTimeout(function () { hearTracks(me, n + 1); }, 1500); return; }
-  ls.forEach(function (l) { if (l && u.indexOf(l) < 0) u.push(l); }); if (k && ls.every(Boolean)) set('srcAud', [[k, u.join('+')]].concat(get('srcAud', []).filter(function (x) { return x[0] !== k; })).slice(0, 200));
+  ls.forEach(function (l) { if (l && u.indexOf(l) < 0) u.push(l); }); if (k && ls.every(Boolean)) keepFacts(me.o.src.st, u, 0);
   if (me.audio === undefined && ls[0] && ls[0] !== lang1() && ls[0] !== lang2()) { i = ls.indexOf(lang1()); if (i < 0) i = ls.indexOf(lang2()); if (i > 0) try { AV.setSelectTrack('AUDIO', au[i].index); me.audio = au[i].index; } catch (e) {} }
 }
 function judge(st, dur) {
   var t = [st.name, st.title, st.description, st.behaviorHints && st.behaviorHints.filename].filter(Boolean).join(' '), o = { text: t, warn: [], score: 0 }, gb = sizeOf(st, t);
   o.res = /2160|\b4k\b|\buhd\b/i.test(t) ? 2160 : /1080|full\s?hd|\bfhd\b/i.test(t) ? 1080 : /720/.test(t) ? 720 : /480|576|\bsd\b/i.test(t) ? 480 : 0;
+  var real = seenRes(st); if (real) { if (real < o.res) o.resSay = 'Su imagen es en realidad ' + (real === 2160 ? '4K' : real + 'p'); o.res = real; } /* (a name may lie) */
   o.score = { 2160: 62, 1080: 60, 720: 40, 480: 20, 0: 25 }[o.res]; o.gb = gb;
   var tor = !!(st.infoHash && !st.url), hevc = /x265|hevc|h\.?265/i.test(t); o.need = gb ? gb * 8000 / ((dur || 110) * 60) : 0; /* (Mbps) */
   if (tor) noop(); else if (gb > 30) { o.score -= 35; o.warn.push('muy pesada: puede cortarse'); } else if (gb > 18) o.score -= 12;
@@ -748,12 +760,20 @@ function streams(meta, vid, ep, at, noauto, cont) {
     function tab(n) { var t = items(tabs).filter(function (q) { return q._n === n; })[0], c = all.filter(function (x) { return x.from === n; }).length; if (!t) { t = act(el('span', 'chip', '', tabs), function () { items(tabs).forEach(function (q) { q.classList.remove('on'); }); t.classList.add('on'); pickFrom(n); }); t._n = n; } t.textContent = n + ' ' + c; }
     var emb = ep && ep.streams || [], l = addons().filter(function (a) { return serves(a, 'stream', meta.type, vid); }); left = l.length;
     function add(list, n) { var had = all.length; list.forEach(function (st) { var u = urlOf(st); if (!u) { if (st.infoHash) tor++; return; } all.push({ st: st, url: u, j: judge(st, dur), from: n, n: all.length }); }); if (all.length > had) tab(n); }
-    function go(x) { went = 1; play({ meta: meta, vid: vid, ep: ep, at: s.at === undefined ? at : s.at, src: x, title: name }); }
+    /* the ones about to be offered are looked into, one at a time and four at most; then judged again. It only waits for an answer
+       when the best one is to start by itself, and then four seconds at most in all */
+    var job = null, looked = 0, seen = {}, since = 0, t0 = Date.now();
+    function peek() {
+      if (job || looked >= 4 || went || s.dead || top() !== s || P || cont || left > 0 && Date.now() - t0 < 6000) return !!job; var e = extremes(all), x = [all.length ? bestOf(all) : null, e.qual, e.fast].filter(function (x) { return x && !seen[x.url] && !keptOf(x.st) && canLook(x.st); })[0]; if (!x) return false;
+      looked++; seen[x.url] = 1; since = since || Date.now(); job = lookInto(x.st, function (ok) { job = null; if (s.dead || went) return; if (ok) all.forEach(function (q) { q.j = judge(q.st, dur); }); if (top() === s && !P) draw(1); }); return true;
+    }
+    s.close = function () { if (job) job.stop(); job = null; };
+    function go(x) { went = 1; if (job) job.stop(); job = null; play({ meta: meta, vid: vid, ep: ep, at: s.at === undefined ? at : s.at, src: x, title: name }); }
     function facts(j) { return [j.langs.length ? j.langs.slice(0, 4).map(function (l) { return { spa: 'ES', eng: 'EN', fre: 'FR', ger: 'DE', por: 'PT', jpn: 'JA', kor: 'KO', chi: 'ZH', dut: 'NL', oth: '…' }[l] || l.slice(0, 2).toUpperCase(); }).join(' ') : '', j.res ? (j.res === 2160 ? '4K' : j.res + 'p') : '', j.gb ? j.gb.toFixed(1).replace('.', ',') + ' GB' : '', j.tor ? (j.seeds !== null ? j.seeds + (j.seeds === 1 ? ' semilla' : ' semillas') : 'Torrent') : ''].filter(Boolean).join('  ·  '); }
     function draw(keepOn) {
       if (s.dead) return; all.sort(function (a, b) { return b.j.score - a.j.score || a.n - b.n; }); langTabs();
       var f = s.focus, inList = f && groupOf(f) === g, keep = inList && f._x, kp = inList && f._pin, want = null, show = all.filter(function (x) { return (!from || x.from === from) && (!res || x.j.res === res) && inLang(x); }); g.textContent = ''; if (inList) s.focus = null;
-      function notes(x, r) { var v; if (x.j.ver) { v = el('div', 'ver v' + x.j.lv, null, r); el('span', 'dot', ['✓', '!', '✕'][x.j.lv - 1], v); v.appendChild(document.createTextNode(x.j.ver)); } if (x.j.aud) { v = el('div', 'ver v' + x.j.aud, null, r); el('span', 'dot', x.j.aud === 3 ? '✕' : '✓', v); v.appendChild(document.createTextNode(x.j.audSay)); } if (x.j.warn.length) el('div', 'warn', x.j.warn.join(' · '), r); }
+      function notes(x, r) { var v; if (x.j.ver) { v = el('div', 'ver v' + x.j.lv, null, r); el('span', 'dot', ['✓', '!', '✕'][x.j.lv - 1], v); v.appendChild(document.createTextNode(x.j.ver)); } if (x.j.aud) { v = el('div', 'ver v' + x.j.aud, null, r); el('span', 'dot', x.j.aud === 3 ? '✕' : '✓', v); v.appendChild(document.createTextNode(x.j.audSay)); } if (x.j.resSay) { v = el('div', 'ver v2', null, r); el('span', 'dot', '!', v); v.appendChild(document.createTextNode(x.j.resSay)); } if (x.j.warn.length) el('div', 'warn', x.j.warn.join(' · '), r); }
       function pin(k, name, x) { var t = act(el('div', 'item srctop', null, g), function () { go(x); }), h = el('div', 't', null, t); t._pin = k; icon(k === 'last' ? 'restart' : 'play', h); h.appendChild(document.createTextNode(name)); el('div', 'd', [facts(x.j), x.from].filter(Boolean).join('  ·  '), t); notes(x, t); if (moved || keepOn ? kp === k : !want && !(k === 'last' && slow && best)) want = t; last = t; }
       var last = null, u = lastOf(vid), best = show.length ? bestOf(show) : null, e = extremes(show), up = u && !from && !res && !lg && mine(u), slow = up && up.j.tor && (seenOf(up.st.infoHash) || [])[3];
       /* nothing of a worse picture is offered over what the person chose, nor anything as heavy when that one stopped here */
@@ -766,7 +786,7 @@ function streams(meta, vid, ep, at, noauto, cont) {
       if (!show.length && all.length) el('div', 'wait', 'No hay ninguna así', g);
       own = 1; if (want) focus(want, s); else if (!s.focus) focus(items(g)[0] || tabs._last, s); own = 0; items(tabs)[0].textContent = 'Todos ' + all.length;
       var m = left > 0 ? 'Buscando fuentes…' : all.length + (all.length === 1 ? ' fuente' : ' fuentes'); if (tor) m += '  ·  ' + tor + ' torrents que esta TV no puede abrir'; if (!left && bad.length) m += '  ·  sin respuesta: ' + bad.join(', '); if (!left && !l.length && !all.length) m = 'Ningún addon de la cuenta da fuentes para este título'; info.textContent = m;
-      if (cont && !went && !moved && (isTor(lst.st) || !left || found(lst))) resume(); else if (!left) auto();
+      if (cont && !went && !moved && (isTor(lst.st) || !left || found(lst))) resume(); else if (!left) auto(); peek();
     }
     function isTor(st) { return !!st.infoHash && !st.url; }
     /* the last one used, as the addons give it now (links run out) or else as it was */
@@ -775,8 +795,8 @@ function streams(meta, vid, ep, at, noauto, cont) {
     function resume() { setTimeout(function () { if (went || moved || s.dead || top() !== s || P) return; go(mine(lst)); }, 0); }
     s.again = function () { all.forEach(function (x) { x.j = judge(x.st, dur); }); draw(); };
     /* "Reproducir la mejor fuente directamente": once every addon has answered, or eight seconds after opening */
-    function auto() { if (went || moved || s.dead || top() !== s || P || cont || !get('auto', false) || !all.length) return; go(bestOf(all)); }
-    setTimeout(function () { if (cont) resume(); else auto(); }, 8000);
+    function auto() { if (went || moved || s.dead || top() !== s || P || cont || !get('auto', false) || !all.length) return; var b = bestOf(all); peek(); if (job && !keptOf(b.st) && canLook(b.st) && Date.now() - since < 4000) { info.textContent = 'Comprobando la fuente…'; clearTimeout(s.wait); s.wait = setTimeout(auto, 4100 - (Date.now() - since)); return; } go(b); }
+    setTimeout(function () { if (cont) resume(); else auto(); }, 8000); setTimeout(peek, 6100);
     s.onfocus = function () { if (!own) moved = 1; };
     add(emb, 'Addon'); draw();
     l.forEach(function (a) { ask(a, 'stream', meta.type, vid, {}, function (err, j) { left--; var n = (a.manifest || {}).name || 'Addon'; if (err) bad.push(n); else add(j && j.streams || [], n); draw(); }, 40000); });
@@ -975,7 +995,7 @@ function subLoad(u) { var me = P; subOff(); P.sub = u; xhr('GET', u.url, null, f
 function full(s, cls) { s.el.className += ' ' + (cls || 'glow'); var v = el('div', '', null, s.el); v.style.cssText = 'position:absolute;left:0;top:0;width:1920px;height:1080px;overflow:hidden'; var b = el('div', 'scroll', null, v); b.style.paddingTop = '60px'; return b; }
 function toggle(g, t, d, key, def, fn) { var o = el('div', 'opt', null, g), w; el('div', '', t, o); if (d) el('div', 'd', d, o); w = el('span', 'sw' + (get(key, def) ? ' on' : ''), null, o); el('i', '', null, w); return act(o, function () { var v = !get(key, def); set(key, v); w.classList[v ? 'add' : 'remove']('on'); if (fn) fn(v); }); }
 var SETS = [
-  ['set_play', 'Reproducción', function (s, b) { var g = group(b, '', 1); toggle(g, 'Reproducir la mejor fuente directamente', 'Al darle a Reproducir empieza sola la que mejor va en esta TV, sin enseñar la lista. Desde el reproductor puedes cambiarla', 'auto', false);
+  ['set_play', 'Reproducción', function (s, b) { var g = group(b, '', 1); toggle(g, 'Reproducir la mejor fuente directamente', 'Al darle a Reproducir empieza sola la que mejor va en esta TV, sin enseñar la lista. Desde el reproductor puedes cambiarla', 'auto', false); toggle(g, 'Comprobar las mejores fuentes', 'Mira por dentro los mejores enlaces directos antes de ponerlos: su idioma y su imagen de verdad', 'probe', true);
     var lr = act(row1(g, 'Idioma de las fuentes', 'Mandan la calidad y que no se pare. Entre parecidas gana la que tenga este idioma, aunque lleve más', langSay(lang1())), function () { set('lang1', lang2()); lr.lastChild.textContent = langSay(lang1()); }); return [g]; }],
   ['set_net', 'Bloqueos (Cloudflare)', function (s, b) {
     el('div', 'note', 'Cloudflare WARP abre lo que bloquea tu operadora. Es gratis y no hay que instalar nada. Vale para addons, carteles y enlaces directos; los torrents van por la conexión de casa.', b);

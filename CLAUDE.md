@@ -79,6 +79,10 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
   (`src/core/p2p.c`) limpia ahora una vez cada USB con el motor parado; borra sólo `<USB>/tv.stremioorigin.app-engine`.
 - **Una bandera no es el audio** (hasta 1.7.8): «VOSE» o «sub esp» con 🇪🇸 contaban como audio en español. `langs_heard()` (`best.c`) y
   `heard()` (`samsung2017/app/app.js`) separan los subtítulos. Un título con varios idiomas cuenta para todos, nunca se descarta por eso.
+- **El nombre de una fuente puede mentir** (hasta 1.7.9): «4K» o «ENG» salen del nombre. Desde la 1.8.0 se miran por dentro los mejores enlaces
+  directos (`srcprobe.c`, `samsung2017/app/probe.js`). Nunca abrir así un enlace debrid sin marca de «listo» (`best_probe_ok`, `canLook`): haría
+  que el servicio bajara el archivo a la cuenta. De uno en uno, y Reproducir espera 4 s como mucho. El MKV que no dice idioma es inglés; MP4, no se sabe.
+- **Una prueba con 127.x no prueba los enlaces directos**: la app los toma por el motor de torrents. Servir la prueba desde la IP del contenedor.
 - **El idioma no manda sobre la calidad** (regla del usuario, 2-1-2027): primero que no se pare, la imagen y las semillas; el idioma (inglés
   y luego español) desempata entre parecidas, y sólo lo que no tiene ninguno de los dos baja al final. Ver `best_sort` y `lang_sc`.
 - **Samsung 2017: avanzar dos veces seguidas volvía al principio** (hasta 0.3.0): la respuesta de un salto anterior borraba el nuevo.

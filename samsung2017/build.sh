@@ -8,4 +8,4 @@ O="$PWD/stremio-claude-samsung-2017.wgt"; rm -f "$O"; (cd app && python3 -c 'imp
 z=zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED,compresslevel=9)
 for f in sys.argv[2:]:
   i=zipfile.ZipInfo(f,(2027,1,1,0,0,0)); i.external_attr=0o100644<<16; z.writestr(i,open(f,"rb").read(),zipfile.ZIP_DEFLATED,9)
-z.close()' "$O" config.xml index.html app.css app.js data.js faces.png inter-400.woff2 inter-500.woff2 inter-600.woff2 inter-700.woff2 INTER-LICENSE.txt icon.png logo.png service.js engine-licenses.txt); sha256sum "$O"
+z.close()' "$O" config.xml index.html app.css app.js probe.js data.js faces.png inter-400.woff2 inter-500.woff2 inter-600.woff2 inter-700.woff2 INTER-LICENSE.txt icon.png logo.png service.js engine-licenses.txt); sha256sum "$O"
