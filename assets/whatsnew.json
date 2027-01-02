@@ -1,6 +1,11 @@
 {
- "version": "1.8.0",
+ "version": "1.9.0",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Several accounts, each with its PIN",
+   "text": "More than one Stremio account at home? This device now remembers them: sign in once, choose a 4-digit PIN, and from then on change accounts with just the PIN. Each keeps its own addons, profiles, library and Trakt. Find it in Who's watching > Switch account, or in Settings > Accounts and log out."
+  },
   {
    "icon": "wn_new",
    "title": "The best sources, checked first",

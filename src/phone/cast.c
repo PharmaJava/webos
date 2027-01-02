@@ -5,6 +5,7 @@
    (SSAP, 3000/3001: the TV asks once to allow this phone, its key kept); a TV that is off is woken over Wi-Fi
    (Wake-on-LAN, when the TV allows it). TVs once connected are remembered (never their keys in the repo: in the
    app's own store). Everything stays on the local network. */
+#include "core/accounts.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1047,7 +1048,10 @@ void cast_open(void) {
   if (getenv("SB_ATV_PAD")) { atvCodeWait = 1; snprintf(atvCode, sizeof atvCode, "%s", getenv("SB_ATV_PAD")); } /* (the Mac preview: the Android TV code pad, to look at) */
 #endif
 }
-void cast_init(void) { (void)forget_all_offline; live_remote_on = cast_connected; live_remote_play = cast_live; /* (casting: a channel started here plays on the TV) */ CX.tvIdx = -1;
+/* (Stremio Claude) another account on this phone: the TV is let go of. What it answered for the one before (its profiles,
+   its libraries) must not come into this one; connected again, it is told who is here now */
+static void on_acct_change(void) { if (cast_connected()) off_act(0, 0); pthread_mutex_lock(&mu); for (int i = 0; i < pinN; i++) free(pinQ[i]); pinN = 0; pthread_mutex_unlock(&mu); }
+void cast_init(void) { acct_on_change(on_acct_change); (void)forget_all_offline; live_remote_on = cast_connected; live_remote_play = cast_live; /* (casting: a channel started here plays on the TV) */ CX.tvIdx = -1;
 #ifdef SB_MAC
   { const char *d = getenv("SB_REMOTE_DEMO"); if (d) { /* (the Mac preview: a connected TV, to look at the remote; d = playing | paused | idle | loading) */
       CX.st = getenv("SB_REMOTE_LATE") ? CX_OFF : CX_READY; CX.tvBest = getenv("SB_REMOTE_BEST") != NULL; CX.tvProf = getenv("SB_REMOTE_PROF") != NULL; /* (SB_REMOTE_LATE: connected 8 s in, over a player already open) */ snprintf(CX.name, sizeof CX.name, "Living room TV"); snprintf(CX.ts, sizeof CX.ts, "%s", d); snprintf(CX.title, sizeof CX.title, "The Matrix"); CX.pos = 1520; CX.dur = 8160; CX.posAt = 0;

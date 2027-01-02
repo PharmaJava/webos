@@ -33,6 +33,7 @@ void app_init(void);
 void app_register(Scr s, Screen *sc);
 void app_go(Scr s, const void *params, int noStack);
 void app_back(void);
+void app_forget_back(void);            /* nowhere to go back to (another account came: the pages before were the other one's) */
 const char *app_share_screen(void);
 void app_breadcrumb(const char *what);   /* one input for the breadcrumb ("a click", "typed 5 characters"): with the screen and the focused item */
 int  app_breadcrumbs(char *out, size_t cap); /* the last 30 inputs as "[in] ..." lines */ /* the screen a Share logs is about: home, discover, library, detail, search, settings, player, other */

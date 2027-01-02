@@ -35,6 +35,8 @@ void board_invalidate(void); /* (the phone's Home: rows built again on its next 
 #include "ui/face.h"
 #include "screens/whos.h"
 #include "core/netproxy.h"
+#include "core/accounts.h"
+#include "screens/accountsui.h"
 
 typedef struct { const char *v, *lb; } Opt;
 const uint32_t *settings_accent_rgb(int i); /* core/app.c */
@@ -140,9 +142,7 @@ static float act_row(float y, const char *icon, uint32_t tint, const char *label
 static float head(float y, const char *t) { text_draw(t, PAD + 12, y + 10, F_SMALL, 800, TXT3, 0.6f, 0, ALIGN_START); return 54; }
 
 /* ---- the actions ---- */
-static void logout_now(void) { if (sb_signed_in()) sb_logout(); store_flush(); app_go(SCR_LOGIN, NULL, 1); }
-/* Log out signs the whole account out: with main locked and another profile in use, main's code first (as on the TV) */
-static void logout_act(int a, int b) { (void)a; (void)b; if (profiles_count() > 1 && !profiles_is_main() && profiles_locked(PROF_MAIN)) { fprintf(stderr, "[profiles] Log out: main's code asked first\n"); extern void whos_lock_then(const char *, void (*)(void)); whos_lock_then(PROF_MAIN, logout_now); return; } logout_now(); }
+static void logout_act(int a, int b) { (void)a; (void)b; if (sb_signed_in() || acct_count()) { accts_open(); return; } store_flush(); app_go(SCR_LOGIN, NULL, 1); } /* (Stremio Claude: the accounts of this phone: another one, or out of this one; its PINs asked there) */
 static void on_sync(int changed, void *ud) { (void)changed; (void)ud; S.syncing = 0; toast(T("Addons updated"), 1800, NULL); }
 static void sync_act(int a, int b) { (void)a; (void)b; if (S.syncing) return; S.syncing = 1; sb_sync_addons(on_sync, NULL); }
 /* an addon's own sheet: its name and what it does, on or off on this phone, set it up (its page), move it up or
@@ -607,10 +607,7 @@ static float main_list(float y) {
         if (sup) { act_row(y, "ph_heart", TINT_PINK, T("Support on Ko-fi"), NULL, url_act, 0); y += RH; }
         if (gh) { act_row(y, "ph_star", TINT_GOLD, T("Star on GitHub"), NULL, url_act, 1); y += RH; } y = grp_end(); }
       /* the account at the foot: the address, and on its right the way out (or in) */
-      { grp(y, 1); const char *em = in ? sb_user_email() : T("Not signed in"); float x = gx + 26; icon_draw("st_user", x, y + RH / 2 - 22, 44, WHITE_A(215));
-        text_draw(em, x + 70, y + RH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 700, TXT, 0, gw - 26 - 80 - 110, ALIGN_START);
-        float bx = gx + gw - 26 - 34, by = y + RH / 2, pk = press_k(bx - 40, by - 40, 80, 80); gfx_circle(bx, by, 34, in ? col_alpha(RGB(0xe5, 0x48, 0x48) | 0xff000000u, 0.2f + 0.2f * pk) : col_alpha(ACC, 0.35f + 0.2f * pk));
-        icon_draw(in ? "st_out" : "ph_chev", bx - 20, by - 20, 40, in ? RGB(0xf0, 0x7a, 0x7a) : WHITE_A(240)); hit_act(bx - 44, by - 44, 88, 88, logout_act, 0, 0); y = grp_end(); }
+      { grp(y, 1); const char *em = in ? sb_user_email() : T("Not signed in"); rowSubOk = 1; act_row(y, "st_user", TINT_GREY, em && *em ? em : T("Stremio account"), T("Accounts and log out"), logout_act, 0); y += RH; y = grp_end(); }
   return y; }
 /* the first page as a picture under a sub-page being swiped away (nothing in it takes the finger) */
 static int page_parent(int p) { return p == P_SUBS || p == P_AUDIO ? P_PLAY : p == P_ROWS ? P_LOOK : P_MAIN; } /* Subtitles and Audio live inside Playback */

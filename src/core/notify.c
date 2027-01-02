@@ -28,10 +28,11 @@ static int eligible(const cJSON *it) {
 }
 
 /* ---- asking ---- */
-static struct { int busy, pending, gotAny; double retryAt, bootAt; cJSON *eps, *up; void (*changed)(void); int force; } N;
+static struct { int busy, pending, gotAny; double retryAt, bootAt; cJSON *eps, *up; void (*changed)(void); int force, stale; } N; /* stale: asked for another person or account than the one in use now: its answer is not theirs */
 static cJSON *node(void) { cJSON *n = store_node("notifs"); return cJSON_IsObject(n) ? n : NULL; }
 static void finish(void) {
   N.busy = 0;
+  if (N.stale) { N.stale = 0; N.force = 1; cJSON_Delete(N.eps); cJSON_Delete(N.up); N.eps = N.up = NULL; return; }
   if (!N.gotAny) { cJSON_Delete(N.eps); cJSON_Delete(N.up); N.eps = N.up = NULL; N.retryAt = SDL_GetTicks() / 1000.0 + 1800; fprintf(stderr, "[notify] no answer: asked again in 30 min\n"); return; }
   cJSON *n = cJSON_CreateObject(); cJSON_AddNumberToObject(n, "at", (double)time(NULL)); cJSON_AddItemToObject(n, "eps", N.eps); cJSON_AddItemToObject(n, "up", N.up); N.eps = N.up = NULL;
   cJSON *old = node(); char *a = old ? cJSON_PrintUnformatted(cJSON_GetObjectItem(old, "eps")) : NULL, *b = cJSON_PrintUnformatted(cJSON_GetObjectItem(n, "eps"));
@@ -86,7 +87,7 @@ static void ask(void) {
       fprintf(stderr, "[notify] asking %s about %d series (%s)\n", addon_name(ad), k, kind ? "coming" : "new episodes"); } }
   if (--N.pending <= 0) finish();
 }
-void notify_refresh(void) { N.force = 1; }
+void notify_refresh(void) { N.force = 1; N.retryAt = 0; N.stale = N.busy; }
 void notify_tick(void (*changed)(void)) {
   N.changed = changed; double t = SDL_GetTicks() / 1000.0; if (!N.bootAt) N.bootAt = t;
   if (N.busy || !sb_signed_in() || t - N.bootAt < 3 || t < N.retryAt) return; /* (a moment after the start: the library pull goes first) */

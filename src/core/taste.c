@@ -130,7 +130,7 @@ int taste_end_offer(const char *type, const char *id, int lastOfSeason) {
 static int tier(void) { int mb = plat_mem_total_mb(); return mb <= 0 || mb <= 1600 ? 0 : mb <= 3200 ? 1 : 2; }
 
 /* ---- the build: a snapshot of this profile on the main thread, the work on a worker ---- */
-typedef struct { TgInput in; TasteSeed *seeds, *quiet; char (*excl)[16]; char pid[16]; int baseline, quick; unsigned libv; TgOut out; Pick *picks; int npicks; TasteStats st; int ok; char xid[60][16]; int xcode[60], nx, xwait; double xAt; } Job;
+typedef struct { TgInput in; TasteSeed *seeds, *quiet; char (*excl)[16]; char pid[16], scope[80]; int baseline, quick; unsigned libv; TgOut out; Pick *picks; int npicks; TasteStats st; int ok; char xid[60][16]; int xcode[60], nx, xwait; double xAt; } Job;
 static Job *job; static pthread_t th; static volatile int jobDone, stopNow, running;
 static double buildAfter; static int buildDay;
 static float lib_signal(const cJSON *l, double *t) {
@@ -147,7 +147,7 @@ static void lang2(const char *v, char *out) { /* a language setting as ISO 639-1
   if (n == 2) { snprintf(out, 4, "%s", l); return; } for (int i = 0; M[i][0]; i++) if (!strcmp(M[i][0], l)) { snprintf(out, 4, "%s", M[i][1]); return; } }
 static int excl_add(char (*ex)[16], int n, int max, const char *id) { if (n >= max || !imdb_id(id)) return n; snprintf(ex[n], 16, "%s", id); return n + 1; }
 static Job *snapshot(void) {
-  Job *j = calloc(1, sizeof *j); if (!j) return NULL; int T0 = tier(); j->st.tier = T0; snprintf(j->pid, sizeof j->pid, "%s", profiles_active());
+  Job *j = calloc(1, sizeof *j); if (!j) return NULL; int T0 = tier(); j->st.tier = T0; snprintf(j->pid, sizeof j->pid, "%s", profiles_active()); snprintf(j->scope, sizeof j->scope, "%s", profiles_scope(PROF_MAIN)); /* (whose main: several accounts, core/accounts.c) */
   int maxS = 2600, nseed = 0, nex = 0; j->seeds = calloc(maxS, sizeof(TasteSeed)); j->excl = calloc(maxS, 16); j->quiet = calloc(320, sizeof(TasteSeed));
   /* the library: what was watched, how far, how often (each title its signal), and everything in it is never picked */
   cJSON *lib = store_node("lib"); const cJSON *l;
@@ -188,7 +188,7 @@ static cJSON *fetch(const char *path, void *ud) {
   return NULL; }
 static cJSON *fetch_none(const char *path, void *ud) { (void)path; (void)ud; return NULL; } /* (a first pool from the kept graph alone: no network) */
 static const char *graph_key(void) { return "taste:graph:v2"; }
-static void pool_key(const char *pid, char *out, size_t cap) { snprintf(out, cap, "taste:pool:v2:%s", pid); }
+static void pool_key(const char *pid, char *out, size_t cap) { snprintf(out, cap, "taste:pool:v2:%s%s", pid, profiles_scope(pid)); }
 static int *awW, *awN, nawW, nawN, awLoaded;
 static int icmp(const void *a, const void *b) { int x = *(const int *)a, y = *(const int *)b; return x < y ? -1 : x > y; }
 static void awards_load(void) { /* assets/awards.json (tools/gen-awards.py): once, on the worker */
@@ -280,7 +280,7 @@ void taste_tick(int playing) {
   if (!SB_TASTE_ROW && !SB_TASTE_MORE) return;
   running = running ? (playing ? 2 : 1) : 0;
   if (job && jobDone) { pthread_join(th, NULL); running = 0; jobDone = 0;
-    if (job->ok && !strcmp(job->pid, profiles_active())) { pool_free(); pool = job->picks; npool = job->npicks; job->picks = NULL; poolCold = job->out.cold; poolBaseline = job->baseline; poolQuick = job->quick != 0; poolAt = wall(); if (poolCold) coldLib = job->libv; snprintf(poolFor, sizeof poolFor, "%s", job->pid); pool_save(); ver++; }
+    if (job->ok && !strcmp(job->pid, profiles_active()) && !strcmp(job->scope, profiles_scope(PROF_MAIN))) { pool_free(); pool = job->picks; npool = job->npicks; job->picks = NULL; poolCold = job->out.cold; poolBaseline = job->baseline; poolQuick = job->quick != 0; poolAt = wall(); if (poolCold) coldLib = job->libv; snprintf(poolFor, sizeof poolFor, "%s", job->pid); pool_save(); ver++; }
     last = job->st; fprintf(stderr, "[taste] built%s: %d requests, %d seeds (%d positive), %d titles known, %d picks%s%s, %.1f s (tier %d)\n", job->quick == 1 ? " at once from what is kept" : job->quick == 2 ? " first, small" : "", last.requests, job->out.seeds, job->out.positive, last.nodes, last.picks, job->out.cold ? ", cold start" : "", job->baseline ? ", simpler ordering" : "", last.seconds, last.tier);
     if (job->picks) { for (int i = 0; i < job->npicks; i++) free(job->picks[i].ov); free(job->picks); }
     if (getenv("SB_TASTE_AUDIT")) taste_audit(); /* (development: every moment's row checked, counts only) */

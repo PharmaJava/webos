@@ -8,6 +8,7 @@
 #include "phone/phone.h"
 #include "screens/whos.h"
 #include "core/profiles.h"
+#include "screens/accountsui.h"
 #include "core/app.h"
 #include "core/i18n.h"
 #include "core/store.h"
@@ -51,7 +52,10 @@ static void open_page(int mode, int from) {
 static void close_page(void) { if (!W.open || W.closing) return; if (W.editing) { W.editing = 0; phone_keyboard(0); } W.closing = 1; tween_to(&W.in, 0, 0.3f, EASE_CSS_EASE); }
 static void finish(void) { W.open = W.closing = 0; W.chosen[0] = 0; if (app_overlay == &page) app_overlay = NULL; }
 
+void whos_drop(void) { if (W.editing) { W.editing = 0; phone_keyboard(0); } pinThen = NULL; finish(); W.startShown = 0; } /* (screens/accountsui.c: another account from here on, nothing of this one's page stays) */
+
 /* ---- choosing ---- */
+static void accts_act(int a, int b) { (void)a; (void)b; if (W.chosen[0] || W.closing) return; pplat_haptic_k(HK_TICK, 0.5f); accts_open(); }
 static void choose(const char *id, float cx, float cy, float d) {
   { int sw = strcmp(id, profiles_active()) != 0; if (sw && !profiles_use(id)) return; /* (a switch already on its way) */ if (sw) { extern void cast_profile_switched(const char *); cast_profile_switched(id); } } /* (the TV it is connected to switches too) */
   snprintf(W.chosen, sizeof W.chosen, "%s", id); W.chooseAt = app_now(); W.cx0 = cx; W.cy0 = cy; W.d0 = d;
@@ -123,6 +127,8 @@ static void draw_pick(float a) {
   float ca = W.chosen[0] ? fmaxf(0, 1 - (float)(app_now() - W.chooseAt) / 0.28f) : 1; ca = ca * ca * (3 - 2 * ca); /* (a face chosen: everything but it goes together, smoothly) */
   text_draw(T("Who's watching?"), SB_W / 2, INS_T + 120 - 24 * (1 - ca), F_H1, 800, col_alpha(TXT, a * ca), -0.4f, SB_W - 2 * PAD, ALIGN_CENTER);
   if (W.from && ca > 0.01f) { gfx_opacity_push(ca); round_btn(PAD + 40, INS_T + 60, "ph_x", back_act, 0); gfx_opacity_pop(); }
+  if (ca > 0.01f) { const char *t = T("Switch account"); float h = 76, tw = fminf(text_width(t, F_SMALL, 700, 0), SB_W - 3 * PAD - 160), w = tw + 52, x = SB_W - PAD - w, y = INS_T + 60 - h / 2, pk = press_k(x, y, w, h); gfx_opacity_push(ca); gfx_scale_push(1 - 0.05f * pk, 1 - 0.05f * pk, x + w / 2, y + h / 2);
+    gfx_rrect(x, y, w, h, h / 2, WHITE_A(22)); text_draw(t, x + w / 2, y + h / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 700, WHITE_A(230), 0, tw + 2, ALIGN_CENTER); gfx_scale_pop(); gfx_opacity_pop(); hit_act(x - 8, y - 8, w + 16, h + 16, accts_act, 0, 0); } /* (Stremio Claude: the other accounts remembered on this phone, screens/accountsui.c) */
   int tot = n + (n < PROF_MAX);
   for (int i = 0; i < tot; i++) { float cx, cy, d; ph_whos_tile(i, &cx, &cy, &d);
     float pk = press_k(cx - D / 2, cy - D / 2, D, D + 70), sc = 1 - 0.05f * pk; gfx_scale_push(sc, sc, cx, cy);

@@ -14,6 +14,8 @@
 #include "ui/widgets.h"
 #include "ui/orbs.h"
 #include "core/coll.h"
+#include "core/accounts.h"
+#include "screens/accountsui.h"
 #include <math.h>
 
 /* ---- Library ---- */
@@ -481,6 +483,7 @@ static void on_addons(int changed, void *ud) { (void)changed; (void)ud; }
 static void g_error(int f, const char *msg) { G.errF = f; G.errAt = app_now(); snprintf(G.err, sizeof G.err, "%s", msg); pplat_haptic_k(HK_THUD, 1); }
 static int has(const char *s, const char *w) { for (; s && *s; s++) if (!strncasecmp(s, w, strlen(w))) return 1; return 0; }
 static void on_login(int ok, const char *err, void *ud) { (void)ud; G.busy = 0;
+  if (ok) { G.email[0] = G.pass[0] = 0; G.field = 0; } /* (the next one to sign in starts empty) */
   if (!ok) { if (has(err, "No connection")) g_error(2, T("No connection. Check your internet and try again."));
     else if (G.make && (has(err, "exist") || has(err, "taken") || has(err, "already"))) g_error(0, T("There is already an account with this email: sign in instead"));
     else if (G.make && has(err, "pass")) g_error(1, T("Choose a longer password"));
@@ -523,6 +526,7 @@ static void g_field(float x, float y, float w, const char *value, const char *hi
 static float g_link(float x, float y, const char *label, int px, int align, HitFn act, int a) {
   float w = text_width(label, px, 600, 0), h = 60, x0 = align == ALIGN_END ? x - w : x; int pr = press_k(x0 - 12, y, w + 24, h) > 0.3f;
   text_draw(label, x0, y + h / 2 - text_line_height(px) / 2.0f, px, 600, WHITE_A(pr ? 255 : 175), 0, 0, ALIGN_LEFT); hit_act(x0 - 12, y, w + 24, h, act, a, 0); return w; }
+static void accts_act(int a, int b) { (void)a; (void)b; if (!G.busy) accts_open(); }
 static void kb_off_act(int a, int b) { (void)a; (void)b; phone_keyboard(0); }
 static void g_draw(void) {
   float t = (float)(app_now() - gT0), in = ease_apply(EASE_OUT, t / 0.7f);
@@ -561,13 +565,14 @@ static void g_draw(void) {
       else g_link(X, y + 12, T("Forgot password?"), F_SMALL, ALIGN_START, link_act, 1);
       if (G.err[0] && G.errF == 2) g_err_line(X, y + h + 24, W); }
     gfx_offset_pop(); }
+  if (!typing && acct_count()) g_link(side ? LX : X, SB_H - INS_B - 60 - 36 - 22 - 76, T("Accounts on this device"), F_SMALL, ALIGN_START, accts_act, 0); /* (Stremio Claude: entered with their PIN) */
   if (!typing) { float ly = SB_H - INS_B - 60 - 36; if (side) { X = LX; W = LW; } gfx_rect(X, ly - 22, W, 1, WHITE_A(22)); /* (sideways: under the title, the left half) */
-    g_link(X, ly, G.make ? T("I already have an account") : T("Create account"), F_SMALL, ALIGN_START, link_act, 0); g_link(X + W, ly, T("Not now"), F_SMALL, ALIGN_END, go_act, 1); }
+    g_link(X, ly, G.make ? T("I already have an account") : T("Create account"), F_SMALL, ALIGN_START, link_act, 0); if (!acct_count()) g_link(X + W, ly, T("Not now"), F_SMALL, ALIGN_END, go_act, 1); } /* (Stremio Claude: with accounts remembered here, one of them or none: a child past "I forgot the PIN" finds no way in without the children's filter) */
   gfx_opacity_pop();
 }
 static int g_key(int k) { char *f = G.field ? G.pass : G.email;
   if (SDL_IsTextInputActive() && ted_key(g_ed(), k)) return 1;
-  if (k == K_BACK) { if (SDL_IsTextInputActive()) { if (f[0]) ted_backspace(g_ed()); else phone_keyboard(0); return 1; } if (phone_keyboard_on()) { phone_keyboard(0); return 1; } /* (the system's own field: it deletes itself; Back puts the keyboard away) */ app_quit(); return 1; }
+  if (k == K_BACK) { if (SDL_IsTextInputActive()) { if (f[0]) ted_backspace(g_ed()); else phone_keyboard(0); return 1; } if (phone_keyboard_on()) { phone_keyboard(0); return 1; } /* (the system's own field: it deletes itself; Back puts the keyboard away) */ if (acct_count() && !G.busy) accts_open(); else app_quit(); return 1; }
   if (k == K_OK) { if ((SDL_IsTextInputActive() || phone_keyboard_on()) && !G.field) { G.field = 1; return 1; } go_act(0, 0); return 1; } return 0; } /* (the email's Next: on to the password) */
 Screen phLogin = { g_enter, NULL, g_key, NULL, g_draw, NULL, NULL, g_text, NULL };
 

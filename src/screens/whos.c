@@ -6,6 +6,7 @@
 #include "screens/player.h"
 #include "screens/welcome.h"
 #include "screens/pinpad.h"
+#include "screens/accountsui.h"
 #include "core/profiles.h"
 #include "core/app.h"
 #include "core/keys.h"
@@ -88,6 +89,7 @@ static void finish(void) { W.open = W.closing = W.choosing = 0; if (W.typing) st
 static void close_page(void) { if (!W.open || W.closing) return; W.closing = 1; W.closeAt = app_now(); tween_to(&W.in, 0, 0.3f, EASE_CSS_EASE); orbs_push(&W.co, ORB_BACK, 0.6f); }
 void whos_open(int manage) { (void)manage; if (player_open()) return; W.from = 1; W.sel = index_of(profiles_active()); W.onManage = 0; W.manage = 0; open_page(M_PICK); }
 int whos_is_open(void) { return W.open; }
+void whos_drop(void) { if (W.open) finish(); lockThen = NULL; W.startShown = 0; }
 int whos_start_done(void) { return W.startShown; } /* (the start's Who's watching settled: shown, or not to be shown) */
 int whos_covers(void) { return W.open && !W.closing && !W.choosing && W.in.v >= 0.999f; }
 
@@ -237,7 +239,8 @@ static int key(int k) {
   /* the row of faces */
   int n = tiles();
   if (k == K_BACK) { if (W.from == 0 && profiles_locked(profiles_active())) return 1; close_page(); return 1; } /* (the start's page, a locked person in use: Back does not leave them in use without their code) */
-  if (k == K_LEFT && W.sel > 0) W.sel--; else if (k == K_RIGHT && W.sel < n - 1) W.sel++;
+  if (W.onManage) { if (k == K_UP) W.onManage = 0; else if (k == K_OK) accts_open(); else nudge_start(&W.nudge, k); return 1; } /* (Stremio Claude: the button under the faces, another Stremio account) */
+  if (k == K_LEFT && W.sel > 0) W.sel--; else if (k == K_RIGHT && W.sel < n - 1) W.sel++; else if (k == K_DOWN) W.onManage = 1;
   else if (k == K_OK) { if (is_add(W.sel)) pick_ok(W.sel); else { W.holding = 1; W.okAt = app_now(); } }
   else nudge_start(&W.nudge, k);
   return 1; }
@@ -251,7 +254,7 @@ static void tick(float dt) {
   tween_tick(&W.in, dt); tween_tick(&W.modeK, dt); tween_tick(&W.manK, dt); tween_tick(&W.squint, dt); tween_tick(&W.subK, dt); timer_tick(&W.shake, dt); nudge_tick(&W.nudge, dt); osk_tick(&W.osk, dt);
   orbs_step(&W.co, dt, 0, W.closing ? 1.6f : 1 + (1 - W.in.v) * 0.8f, 2.6f);
   int n = tiles(); double now = app_now();
-  for (int i = 0; i < n && i <= PROF_MAX; i++) { int f = W.mode == M_PICK && i == W.sel; spring_step(&W.grow[i], f ? 1.18f : 1.0f, dt);
+  for (int i = 0; i < n && i <= PROF_MAX; i++) { int f = W.mode == M_PICK && i == W.sel && !W.onManage; spring_step(&W.grow[i], f ? 1.18f : 1.0f, dt);
     if (now >= W.blinkAt[i]) { W.blink[i] = 1; W.blinkAt[i] = now + 2.4 + (double)((unsigned)(now * 977 + i * 131) % 2600) / 1000; } W.blink[i] = fmaxf(0, W.blink[i] - dt / 0.16f);
     float want = i == W.sel ? 0 : (tile_x(W.sel) > tile_x(i) ? 0.9f : -0.9f); W.look[i] += (want - W.look[i]) * fminf(1, dt * 7); }
   { const Profile *p = W.mode == M_PICK && !is_add(W.sel) ? profiles_at(W.sel) : profiles_get(W.mode == M_LOCK ? W.lockId : W.edId);
@@ -270,7 +273,9 @@ static float stag(double since, int i, float delay) { float e = (float)((app_now
 /* ---- drawing ---- */
 static FaceLife life_of(int i, int focus) { FaceLife l = { 0 }; l.lookX = focus ? 0 : W.look[i]; l.lookY = focus ? 0.15f : 0.1f; l.blink = W.blink[i] > 0 ? sinf(W.blink[i] * 3.14159f) : 0; return l; }
 static void dashed_disc(float cx, float cy, float r, uint32_t c) { for (int i = 0; i < 36; i++) { float a = i * 6.2832f / 36; gfx_circle(cx + cosf(a) * r, cy + sinf(a) * r, 2.6f, c); } }
-static void hit_tile(int i, int b) { (void)b; if (W.mode == M_PICK) W.sel = i; }
+static void hit_tile(int i, int b) { (void)b; if (W.mode == M_PICK) { W.sel = i; W.onManage = 0; } }
+static void hit_acct(int i, int b) { (void)i; (void)b; if (W.mode == M_PICK) W.onManage = 1; }
+static void hit_acct_act(int i, int b) { (void)i; (void)b; if (W.mode == M_PICK && !W.closing && !W.choosing) accts_open(); }
 static void hit_tile_act(int i, int b) { (void)b; if (W.mode == M_PICK && !W.closing) { W.sel = i; pick_ok(i); } }
 /* the face in motion between pages: from (x0, y0, d0) to (x1, y1, d1) over the crossfade (or its own, slower, way) */
 static float mv(double since, float dur) { return ease_apply(EASE_WEB, clampf((float)((app_now() - since) / dur), 0, 1)); }
@@ -283,7 +288,7 @@ static void draw_row(float a, int hide) { /* hide: the tile whose face is moving
   text_draw(T("Who's watching?"), SB_W / 2, hy - text_line_height(64) / 2.0f, 64, 800, WHITE_A(255), -0.5f, 0, ALIGN_CENTER);
   for (int i = 0; i < n; i++) {
     float cx = tile_x(i), s = W.grow[i].s > 0.5f ? W.grow[i].s : 1, d = FD * s, e = W.modeAt > 0 ? 1 : stag(W.openAt, i, 0.05f), up = 14 * (1 - e);
-    int f = i == W.sel; float k = fa(&W.fT[i], f && W.mode == M_PICK), cy = ROWY + up + (f ? nudge_y(&W.nudge) : 0); cx += f ? nudge_x(&W.nudge) : 0;
+    int f = i == W.sel && !W.onManage; float k = fa(&W.fT[i], f && W.mode == M_PICK), cy = ROWY + up + (f ? nudge_y(&W.nudge) : 0); cx += f ? nudge_x(&W.nudge) : 0;
     uint32_t nc = col_mix(WHITE_A(150), WHITE_A(255), k);
     gfx_opacity_push(e);
     if (is_add(i)) { uint32_t c = col_mix(WHITE_A(110), WHITE_A(235), k); dashed_disc(cx, cy, d / 2 - 4, c); gfx_rect(cx - 26, cy - 3, 52, 6, c); gfx_rect(cx - 3, cy - 26, 6, 52, c);
@@ -298,8 +303,12 @@ static void draw_row(float a, int hide) { /* hide: the tile whose face is moving
     hit_add(cx - FD / 2, ROWY - FD / 2, FD, FD + 90, hit_tile, hit_tile_act, i, 0);
     gfx_opacity_pop(); }
   /* how to edit: hold OK on a face (the pencil, the remote's OK); it fades away on Add */
-  { static Tween hA; float ha = fa(&hA, !is_add(W.sel)) * (W.modeAt > 0 ? 1 : stag(W.openAt, 0, 0.3f)); if (ha > 0.01f) { const char *hl = T("Hold OK"); float iw = 30, kw = key_hint(-9999, -9999, K_OK, hl, 0, 0), w = iw + 14 + kw, x = SB_W / 2 - w / 2, y = 880;
+  { static Tween hA; float ha = fa(&hA, !is_add(W.sel) && !W.onManage) * (W.modeAt > 0 ? 1 : stag(W.openAt, 0, 0.3f)); if (ha > 0.01f) { const char *hl = T("Hold OK"); float iw = 30, kw = key_hint(-9999, -9999, K_OK, hl, 0, 0), w = iw + 14 + kw, x = SB_W / 2 - w / 2, y = 880;
     gfx_opacity_push(0.8f * ha); icon_draw("pf_edit", rtl ? x + w - iw : x, y - iw / 2, iw, WHITE_A(200)); key_hint(rtl ? x + w - iw - 14 : x + iw + 14, y, K_OK, hl, WHITE_A(200), rtl); gfx_opacity_pop(); } }
+  /* another Stremio account (screens/accountsui.c) */
+  { static Tween cA; const char *t = T("Switch account"); float k = fa(&cA, W.onManage && W.mode == M_PICK), e = W.modeAt > 0 ? 1 : stag(W.openAt, 0, 0.35f), w = text_width(t, 27, 600, 0) + 110, h = 64, x = SB_W / 2 - w / 2 + (W.onManage ? nudge_x(&W.nudge) : 0), y = 936;
+    gfx_opacity_push(e); hit_add(x, y, w, h, hit_acct, hit_acct_act, 0, 0); gfx_rrect(x, y, w, h, h / 2, col_mix(WHITE_A(16), th_a(0.34f), k)); if (k > 0.01f) gfx_ring(x, y, w, h, h / 2, 2, col_alpha(TH, k));
+    icon_draw("set_acct", rtl ? x + w - 34 - 30 : x + 34, y + h / 2 - 15, 30, col_mix(WHITE_A(170), WHITE_A(255), k)); text_draw(t, rtl ? x + w - 34 - 30 - 14 : x + 34 + 30 + 14, y + h / 2 - text_line_height(27) / 2.0f, 27, 600, col_mix(WHITE_A(180), WHITE_A(255), k), 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT); gfx_opacity_pop(); }
   (void)a; }
 static void hit_pad(int i, int b) { (void)b; W.pad = i; }
 static void hit_pad_act(int i, int b) { (void)b; W.pad = i; lock_key_pad(); }
