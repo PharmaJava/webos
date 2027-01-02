@@ -1,0 +1,16 @@
+# (temporary) 1.7.9's two drafts published, as the owner asked: only if their packages are the ones that were checked. Removed right after.
+name: publish 1.7.9
+on: { push: { branches: [claude/determined-noether-3qm626], paths: [.github/workflows/publish-179.yml] } }
+permissions: { contents: write }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - run: |
+          set -e; mkdir a b
+          gh release download v1.7.9 -p '*.ipk' -D a; gh release download samsung-v1.7.9 -p '*.tpk' -D b
+          echo "93ec767758434de0b1718481aaafde90a100f3d8217b883a85f5989c122b8a19  a/tv.stremioorigin.app_1.7.9_arm.ipk" | sha256sum -c
+          echo "f62ca1c8cb7f125a296b38c12637b241cbc51c87553d24a62792dab591016f27  b/stremio-claude-samsung-1.7.9.tpk" | sha256sum -c
+          gh release edit samsung-v1.7.9 --draft=false --latest=false
+          gh release edit v1.7.9 --draft=false --latest
