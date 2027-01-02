@@ -14,6 +14,11 @@ en la 0.4.1, falta verlo en la TV).
 - Fuentes (0.5.0), con las reglas de la app de la LG: cada torrent dice si aguantará (verde, ámbar, rojo) y cuántos MB/s necesita,
   según su tamaño, sus semillas y lo que dio de verdad en esta TV (se recuerda dos semanas). Arriba, la última usada, la mejor
   para la TV, la que menos se parará y la de mejor calidad. «Continuar» sigue solo con la última fuente usada.
+- USB para los torrents (0.6.0): *Ajustes > Torrents > Guardar los torrents en un USB* (apagado de serie). La página pregunta a la TV
+  qué unidades hay (`tizen.filesystem`) y `engine/usb.js` solo usa una unidad montada aparte de la memoria de la TV, tras escribir y
+  leer en ella: hasta el 70 % de lo libre, 8 GB como mucho, en `stremio-claude-torrents/`. Se borra al cerrar la película y, si la TV
+  se apagó a medias, al abrir la app. Si el USB se llena, se saca o la TV no deja escribir, sigue con la memoria.
+  Se prueba con `engine/test-usb.js`. Falta verlo en la TV: no está documentado que su Node.js pueda escribir en el USB.
 - Los avisos llevan color y forma (✓ ! ✕), para leerlos desde el sofá. La 0.5.0 está probada con Chrome en un ordenador, no en la TV.
 - Si la película se corta a medias o el torrent se queda sin nadie, se vuelve a abrir en el mismo minuto (tres veces en diez
   minutos como mucho). Si la TV no deja saltar al minuto guardado, ese minuto no se pierde.

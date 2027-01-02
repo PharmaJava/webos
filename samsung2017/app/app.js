@@ -2,7 +2,7 @@
    Chromium 47: ES5 only (tests/run.sh checks it). Films play in Samsung's own player (webapis.avplay). */
 (function () {
 'use strict';
-var VERSION = '0.5.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
+var VERSION = '0.6.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
 var D = window.SBD, AV = null; try { AV = window.webapis && window.webapis.avplay || null; } catch (e) {}
 function $(id) { return document.getElementById(id); }
 function noop() {}
@@ -656,6 +656,23 @@ function engine(cb) {
     }, 3000);
   })();
 }
+/* ---- a USB drive for the torrents, when it is switched on (engine/usb.js). The TV says which drives it has and how much room;
+   the engine tries to write there, and says whether this TV lets it ---- */
+function usbDrives(cb) {
+  var dirs = [], free = 0, left = 2, over = 0, tm = setTimeout(end, 4000); function end() { if (over) return; over = 1; clearTimeout(tm); cb(dirs, free); } function one() { if (!--left) end(); }
+  try { window.tizen.filesystem.listStorages(function (l) {
+    l = l.filter(function (x) { return x.type === 'EXTERNAL' && x.state === 'MOUNTED'; }); left += l.length; one();
+    l.forEach(function (x) { try { window.tizen.filesystem.resolve(x.label, function (d) { try { dirs.push(decodeURIComponent(d.toURI().replace(/^file:\/\//, ''))); } catch (e) {} one(); }, one, 'r'); } catch (e) { one(); } });
+  }, one); } catch (e) { one(); }
+  try { window.tizen.systeminfo.getPropertyValue('STORAGE', function (i) { (i.units || []).forEach(function (u) { if (u.isRemovable && u.availableCapacity > 0) free = free ? Math.min(free, u.availableCapacity) : u.availableCapacity; }); one(); }, one); } catch (e) { one(); }
+}
+function usbSet(cb) {
+  usbDrives(function (d, free) { json('GET', ENG + '/usb?on=' + (get('usb', false) ? 1 : 0) + '&free=' + free + d.map(function (x) { return '&dir=' + encodeURIComponent(x); }).join(''), null, function (e, j) { cb(e ? { error: e } : j, free); }, 15000); });
+}
+function usbSays(j, free) {
+  if (j.ok) return 'USB listo' + (free ? ': ' + (free / 1e9).toFixed(1).replace('.', ',') + ' GB libres' : ''); if (j.error === 'FULL') return 'Ese USB tiene poco sitio: hacen falta 512 MB libres'; if (j.error === 'EROFS') return 'Ese USB es de solo lectura: no se puede guardar en él';
+  return j.found ? 'Esta TV no deja a la app escribir en el USB (' + j.error + '). Los torrents siguen en la memoria' : j.error ? 'No se ha podido mirar el USB: ' + j.error : 'No hay ningún USB conectado. Cuando lo haya, se usará solo';
+}
 function server() { return (get('server', '') || '').replace(/\/+$/, ''); }
 function urlOf(st) {
   if (st.url && /^https?:/i.test(st.url)) return st.url;
@@ -781,12 +798,13 @@ function torrent(o) {
   function dead() { if (P.tor.still < 20000) return false; var more = again(); save(); P.pos = place(); P.owed = 0; P.gen = (P.gen || 0) + 1; P.ready = false; P.tor.still = 0; clearTimeout(P.openT); closeAv(); if (!more) { no('Ya no queda nadie que comparta este torrent. Prueba con otro.'); return true; } json('GET', ENG + '/stop', null, function () { if (mine()) torrent(o); }, 5000); return true; }
   engine(function (e) {
     if (!mine()) return; if (e) { P.tor.lost = 1; no(e); return; } spin('Buscando quién comparte la película…');
-    json('GET', ENG + '/open/' + m[1] + '/' + m[2] + (q.length ? '?' + q.join('&') : ''), null, function (e2) { if (!mine()) return; if (e2) { P.tor.lost = 1; no('El motor de torrents ha fallado: ' + e2); return; } poll(); });
+    function begin() { if (!mine()) return; json('GET', ENG + '/open/' + m[1] + '/' + m[2] + (q.length ? '?' + q.join('&') : ''), null, function (e2) { if (!mine()) return; if (e2) { P.tor.lost = 1; no('El motor de torrents ha fallado: ' + e2); return; } poll(); }); }
+    if (get('usb', false)) usbSet(begin); else begin();
   });
   function poll() {
     json('GET', ENG + '/status', null, function (e, j) {
       if (!mine()) return; if (P.opened && (e || !j || !j.peers)) { if (!j) measure({ speed: 0 }); if (dead()) return; }
-      if (!e && j) { P.eng = j; measure(j);
+      if (!e && j) { P.eng = j; measure(j); if (j.usbLost && !P.usbTold) { P.usbTold = 1; toast('El USB ha dejado de responder. La película sigue con la memoria de la TV'); }
         if (!P.opened) {
           if (j.ready) { P.opened = 1; spin('Abriendo…'); open(o.src.url, P.pos); }
           else if (Date.now() - t0 > (j.meta && j.speed > 50000 ? 180000 : 75000)) { no(j.peers ? 'Este torrent va demasiado lento. Prueba con otro.' : 'No se ha encontrado a nadie que comparta este torrent. Prueba con otro.'); return; }
@@ -847,7 +865,7 @@ function failed(why) {
   stop(); toast('No se ha podido reproducir esta fuente (' + why + '). Prueba con otra.');
 }
 function tick() {
-  var t = P.seek === null ? P.pos : P.seek; $('fill').style.width = (P.dur ? Math.min(100, t / P.dur * 100) : 0) + '%'; $('cur').textContent = when(t); $('dur').textContent = P.dur ? '-' + when(Math.max(0, P.dur - t)) : ''; if (P.eng) $('hint').textContent = P.eng.peers + ' conectados · ' + mb(P.eng.speed);
+  var t = P.seek === null ? P.pos : P.seek; $('fill').style.width = (P.dur ? Math.min(100, t / P.dur * 100) : 0) + '%'; $('cur').textContent = when(t); $('dur').textContent = P.dur ? '-' + when(Math.max(0, P.dur - t)) : ''; if (P.eng) $('hint').textContent = P.eng.peers + ' conectados · ' + mb(P.eng.speed) + (P.eng.usb ? ' · USB' : '');
   $('oend').textContent = P.dur ? 'TERMINA A LAS ' + clock(new Date(Date.now() + P.dur - t)) : ''; $('player').className = (P.paused ? 'paused' : '') + (P.seek !== null ? ' seeking' : ''); if (P.pb && P.pbs !== P.paused) { P.pbs = P.paused; P.pb.innerHTML = D.icons[P.paused ? 'p_play' : 'p_pause']; }
   if (P.cues) { var c = P.cues, k = P.pos - P.delay, out = [], i; for (i = 0; i < c.length && c[i].a <= k; i++) if (c[i].b > k) out.push(c[i].t); var s = out.join('\n'); if ($('sub').textContent !== s) $('sub').textContent = s; }
   if (P.ready && P.pos > 5000 && Date.now() - P.saveAt > 60000) save();
@@ -914,9 +932,11 @@ var SETS = [
     var g = group(b, '', 1), modes = [['auto', 'Solo si algo no responde', 'Recomendado'], ['always', 'Siempre', 'Más lento'], ['off', 'Apagado', '']], mark = function () { items(g).forEach(function (o, i) { o.lastChild.textContent = modes[i][0] === warpMode() ? '●' : ''; }); };
     modes.forEach(function (m) { var o = act(row1(g, m[1], m[2], ' '), function () { set('warpMode', m[0]); via = {}; warpFail = 0; mark(); if (m[0] === 'off') { warpOk = false; raw('GET', ENG + '/warp/stop', null, noop, 5000); toast('Cloudflare WARP apagado'); } else if (m[0] === 'always') { toast('Conectando con Cloudflare…'); warpUp(function (e) { toast(e ? 'Cloudflare WARP no funciona: ' + e : 'Conectado a través de Cloudflare'); }); } }); if (m[0] === warpMode()) g._last = o; }); mark(); return [g]; }],
   ['p_src', 'Torrents', function (s, b) {
-    el('div', 'note', 'La TV los reproduce sola. Si va justa, puede usar un ordenador de casa con Stremio abierto: escribe su dirección, por ejemplo http://192.168.1.20:11470. Déjalo vacío para no usarlo.', b);
+    var u = group(b, '', 1), now = 'Guarda ahí la película por delante de lo que ves, así se para menos. Se borra al terminar', t = toggle(u, 'Guardar los torrents en un USB', now, 'usb', false, function () { t.children[1].textContent = 'Mirando el USB…'; engine(function (e) { if (e) { t.children[1].textContent = e; return; } usbSet(function (j, free) { t.children[1].textContent = get('usb', false) ? usbSays(j, free) : now; }); }); });
+    if (get('usb', false)) engine(function (e) { if (!e) usbSet(function (j, free) { if (get('usb', false)) t.children[1].textContent = usbSays(j, free); }); });
+    el('div', 'note', 'La TV los reproduce sola. Si va justa, también puede usar un ordenador de casa con Stremio abierto: escribe su dirección, por ejemplo http://192.168.1.20:11470. Déjalo vacío para no usarlo.', b);
     var g = group(b, '', 1), i = el('input', '', null, g); i.type = 'text'; i.value = get('server', ''); i.placeholder = 'Dirección del ordenador (opcional)'; act(i, function () { i.focus(); });
-    s.search = function () { var v = i.value.trim(); if (v && !/^https?:\/\//i.test(v)) v = 'http://' + v; if (v && !/:\d+\/*$/.test(v) && /^http:/i.test(v)) v = v.replace(/\/+$/, '') + ':11470'; i.value = v; set('server', v); if (!v) { toast('Sin ordenador: la TV lo hace sola'); return; } json('GET', v.replace(/\/+$/, '') + '/settings', null, function (e) { toast(e ? 'Guardado, pero ese ordenador no responde' : 'Ordenador conectado'); }, 6000); }; return [g]; }],
+    s.search = function () { var v = i.value.trim(); if (v && !/^https?:\/\//i.test(v)) v = 'http://' + v; if (v && !/:\d+\/*$/.test(v) && /^http:/i.test(v)) v = v.replace(/\/+$/, '') + ':11470'; i.value = v; set('server', v); if (!v) { toast('Sin ordenador: la TV lo hace sola'); return; } json('GET', v.replace(/\/+$/, '') + '/settings', null, function (e) { toast(e ? 'Guardado, pero ese ordenador no responde' : 'Ordenador conectado'); }, 6000); }; return [u, g]; }],
   ['set_acct', 'Cuenta y perfiles', function (s, b) {
     var g = group(b, '', 1), m = get('email', ''), sure = 0; if (m) el('div', 'note', m, b); b.insertBefore(b.lastChild, g); if (!m) b.appendChild(g);
     act(row1(g, 'Cambiar de perfil', 'Crear, editar y elegir quién está viendo', me().name), function () { whos(); });
@@ -942,7 +962,7 @@ function checks() {
     line('TV')(true, [safe(function () { return window.webapis.productinfo.getRealModel(); }), safe(function () { return window.webapis.productinfo.getFirmware(); }), 'Tizen ' + safe(function () { return window.tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version'); })].join(' · '));
     line('Navegador')(true, (/Chrom\w+\/[\d.]+/.exec(navigator.userAgent) || ['desconocido'])[0]);
     line('Reproductor de Samsung')(!!AV, AV ? 'disponible ' + safe(function () { return AV.getVersion(); }) : 'no está');
-    var en = line('Motor de torrents'); engine(function (e, j) { en(!e, e || 'bien (' + j.version + ', Node ' + j.node + ')'); });
+    var en = line('Motor de torrents'); engine(function (e, j) { en(!e, e || 'bien (' + j.version + ', Node ' + j.node + ')'); if (e || !get('usb', false)) return; var ul = line('USB para torrents'); usbSet(function (u, free) { ul(!!u.ok || !u.found && !u.error, usbSays(u, free) + (u.dir ? ' · ' + u.dir : '')); }); });
     var wl = line('Cloudflare WARP'); if (warpMode() === 'off') wl(true, 'apagado'); else warpUp(function (e) { if (e) { wl(false, 'no funciona: ' + e); return; } var t = Date.now(); raw('GET', wrap('https://www.cloudflare.com/cdn-cgi/trace'), null, function (e2, b) { var on = /warp=(on|plus)/.test(b || ''); wl(!e2 && on, e2 ? 'conecta, pero no carga: ' + (b || e2) : on ? 'bien (' + (Date.now() - t) + ' ms, sale por ' + (/loc=(\w+)/.exec(b) || [0, '?'])[1] + ')' : 'conecta, pero Cloudflare no lo reconoce'); }, 30000); });
     function net(n, u) { var l = line(n), t = Date.now(); xhr('GET', u, null, function (e, b, x) { var up = x && x.status > 0; l(up, up ? (x.warp ? 'bien por Cloudflare (' : 'bien (') + (Date.now() - t) + ' ms)' : e); }, 15000); }
     net('Listas de plataformas', JW + '?query=%7B__typename%7D'); net('Cuenta de Stremio', 'https://api.strem.io/'); net('Inicio con código', LINK + 'read?code=0000');
@@ -969,7 +989,8 @@ function start(fresh) {
   if (!get('key', null)) { login(); return; }
   var b, s = screen(function (s) { b = full(s); b.className += ' login'; pic('logo.png', b, 'logo'); s.m = el('div', 'msg', 'Cargando tu cuenta…', b); }, true), left = 2, bad = null, who = fresh || !get('email', '');
   function done(e) { bad = bad || e; if (--left || s.dead) return; if (!addons().length) { s.m.textContent = 'No se ha podido cargar la cuenta: ' + bad; var g = group(b); act(el('span', 'btn', 'Reintentar', g), function () { start(true); }); act(el('span', 'btn', 'Comprobar conexión', g), checks); focusFirst(s); return; } whos(); if (bad) toast('Algo no se ha podido actualizar: ' + bad); }
-  engine(); if (warpMode() === 'always') warpUp(noop); raw('GET', 'https://www.cloudflare.com/cdn-cgi/trace', null, function (e, t) { var m = /loc=([A-Z]{2})/.exec(t || ''); if (m) set('geo', m[1]); }, 8000);
+  /* (left-overs of a TV switched off mid-film go now) */
+  engine(function (e) { if (!e && get('usb', false)) usbSet(noop); }); if (!get('usb', false) && !get('usbTold', false)) usbDrives(function (d) { if (d.length) { set('usbTold', true); setTimeout(function () { toast('USB detectado. Puedes usarlo para los torrents en Ajustes, Torrents'); }, 9000); } }); if (warpMode() === 'always') warpUp(noop); raw('GET', 'https://www.cloudflare.com/cdn-cgi/trace', null, function (e, t) { var m = /loc=([A-Z]{2})/.exec(t || ''); if (m) set('geo', m[1]); }, 8000);
   syncAddons(done); if (who) api('getUser', {}, function (e, r) { if (r && r.email) { set('email', r.email); ownerIs(r.email); } done(null); }); else { ownerIs(get('email', '')); done(null); }
 }
 
