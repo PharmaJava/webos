@@ -321,6 +321,16 @@ static void *sweep(void *a) { (void)a; plat_thread_background(15);
   for (int i = 0; i < 2; i++) { struct stat st; const char *old = i ? "/dev/shm/sb-engine" : "/tmp/sb-engine"; /* the shared name earlier versions used, when it is ours */
     if (!lstat(old, &st) && S_ISDIR(st.st_mode) && st.st_uid == geteuid()) { rm_tree(old); rmdir(old); } }
   __atomic_store_n(&cleaning, 0, __ATOMIC_RELEASE); return NULL; }
+/* (Stremio Claude) the same on a USB drive, as soon as it is seen: they waited there for the next torrent with that drive.
+   Only our own folder (usb_root), and never while the engine is on or starting (it cleans it itself) */
+static char usbSweep[512];
+static void *sweep_usb(void *a) { (void)a; plat_thread_background(15); char p[1024]; struct stat st; usb_root(p, sizeof p, usbSweep);
+  if (!lstat(p, &st) && S_ISDIR(st.st_mode)) { rm_tree(p); rmdir(p); fprintf(stderr, "[p2p] left-overs on the usb drive removed\n"); }
+  __atomic_store_n(&cleaning, 0, __ATOMIC_RELEASE); return NULL; }
+static void usb_leftovers(void) {
+  static unsigned at = ~0u; static char did[96]; unsigned s = usb_serial(); if (s == at || ENG() != ENG_OFF || __atomic_load_n(&cleaning, __ATOMIC_ACQUIRE)) return; at = s;
+  UsbDrive d; if (!usb_drive(&d) || !strcmp(did, d.id)) return; snprintf(did, sizeof did, "%s", d.id); snprintf(usbSweep, sizeof usbSweep, "%s", d.mnt);
+  __atomic_store_n(&cleaning, 1, __ATOMIC_RELEASE); pthread_t th; if (!pthread_create(&th, NULL, sweep_usb, NULL)) pthread_detach(th); else __atomic_store_n(&cleaning, 0, __ATOMIC_RELEASE); }
 /* ---- the window changes place while the engine runs: the USB drive went or was switched off (at once, even mid-film:
    the engine downloads again in the next place and the stream keeps its address), or one was switched on (between
    films only). The choice probes the places, so it is made on a thread; p2p_pump applies it. ---- */
@@ -650,6 +660,7 @@ void p2p_pump(void) {
   if (RM.on) { snprintf(R.status, sizeof R.status, "%s", p2p_wait_reason(1)); return; } /* (the torrent server works on it: nothing here to start) */
   if (keepIh[0] && !R.on && now_s() - keepAt > 20) keep_drop(); /* (the next source was no torrent: the kept one goes) */
   static int swept; if (!swept) { swept = 1; __atomic_store_n(&cleaning, 1, __ATOMIC_RELEASE); pthread_t th; if (!pthread_create(&th, NULL, sweep, NULL)) pthread_detach(th); else cleaning = 0; }
+  usb_leftovers();
   double t = now_s(); int es = ENG();
   if (E && es == ENG_ON && (A.ih[0] || R.on)) { /* the measured rate: bytes received between looks, smoothed */
     if (t - A.lastT >= 1.0) { sbe_stats st; if (!E->stats(&st)) { if (A.lastT > 0 && st.downloaded >= A.lastBytes) { double r = (double)(st.downloaded - A.lastBytes) / (t - A.lastT); A.rate = A.rate * 0.6 + r * 0.4; if (A.ih[0] && t - A.startT0 > 15 && A.rate > L.peak) L.peak = A.rate; } A.lastBytes = st.downloaded; } A.lastT = t; }

@@ -75,6 +75,12 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
 - **Un torrent que nunca arrancó no quedaba en rojo al darle a Atrás** (1.7.7): en `p2p_player_closed` (`src/core/p2p.c`)
   `learn_rate()` iba después de `remove_all()`, y el motor ya no sabía del torrent, así que no se apuntaba nada. Lo que pregunta al
   motor va siempre antes de soltar el torrent; `tests/p2pclose/run.sh` lo comprueba en las tres ramas.
+- **Restos de torrents en el USB tras un apagón** (hasta 1.7.8): al abrir la app sólo se limpiaba la memoria de la tele. `usb_leftovers()`
+  (`src/core/p2p.c`) limpia ahora una vez cada USB con el motor parado; borra sólo `<USB>/tv.stremioorigin.app-engine`.
+- **Una bandera no es el audio** (hasta 1.7.8): «VOSE» o «sub esp» con 🇪🇸 contaban como audio en español. `langs_heard()` (`best.c`) y
+  `heard()` (`samsung2017/app/app.js`) separan los subtítulos. Un título con varios idiomas cuenta para todos, nunca se descarta por eso.
+- **El idioma no manda sobre la calidad** (regla del usuario, 2-1-2027): primero que no se pare, la imagen y las semillas; el idioma (inglés
+  y luego español) desempata entre parecidas, y sólo lo que no tiene ninguno de los dos baja al final. Ver `best_sort` y `lang_sc`.
 - **Samsung 2017: avanzar dos veces seguidas volvía al principio** (hasta 0.3.0): la respuesta de un salto anterior borraba el nuevo.
   Las respuestas del reproductor, de la cuenta y de los addons se comprueban contra la película, el perfil y la cuenta de ese momento.
 - **Respuestas sin comprobar**: antes de decir que algo falta o está hecho, mirarlo (se dijo que el PR a Stremio Origin
@@ -108,7 +114,7 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
 - Samsung de 2017 (Tizen 3.0, sin .NET): app web aparte en `samsung2017/` (Chromium 47: solo ES5). El tpk de la rama `samsung`
   no arranca ahí. Versión propia en `app/app.js` y `app/config.xml`; pasar `tests/run.js` en un Chromium 47 antes de repartirla.
   Los torrents van en `engine/engine.js` (Node 4.4.3 de la TV; se rehace `app/service.js` con `npm run build`) y se prueban con
-  `engine/test.js`; Cloudflare WARP, en `engine/warp.js`, con `engine/test-warp.js`. Sin torrents ni WARP la app no le sirve al usuario: no repartir una versión que no los lleve.
+  `engine/test.js`; Cloudflare WARP, en `engine/warp.js`, con `engine/test-warp.js`; el USB, en `engine/usb.js`, con `engine/test-usb.js`. Sin torrents ni WARP la app no le sirve al usuario: no repartir una versión que no los lleve.
 - Antes de compilar o publicar una versión, explica al usuario qué vas a cambiar y espera su visto bueno.
 - Versión: `pkg/appinfo.json` (LG y Android TV), `tizentv/tizen-manifest.xml` (Samsung),
   `android-phone/app/build.gradle` (`versionCode` x*10000+y*100+z y `versionName`, móvil).

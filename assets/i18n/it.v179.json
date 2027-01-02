@@ -1,0 +1,19 @@
+{
+"Sources by language": "Fonti per lingua",
+"The list of sources has a new row with the languages each one names, so you can see only those in English, in Spanish or in any other. One with several languages counts for all of them.": "L'elenco delle fonti ha una nuova riga con le lingue indicate da ciascuna, per vedere solo quelle in inglese, in spagnolo o in un'altra. Una con più lingue conta per tutte.",
+"The best sources on top": "Le fonti migliori in alto",
+"Each addon's list now opens with the ones that should play without stopping and look best, with more seeds. Between similar ones, English comes first and Spanish second. Change it in Settings > Audio and subtitles.": "L'elenco di ogni addon ora inizia con quelle che dovrebbero andare senza interruzioni e si vedono meglio, con più seed. Tra simili, prima l'inglese e poi lo spagnolo. Si cambia in Impostazioni > Audio e sottotitoli.",
+"Flags that don't lie": "Bandiere che non ingannano",
+"Spanish subtitles no longer count as Spanish audio. And once you open a source, the list remembers the languages its sound really has and tells you, in red when it is in neither of yours.": "I sottotitoli in spagnolo non contano più come audio spagnolo. E quando apri una fonte, l'elenco ricorda le lingue reali del suo audio e te lo dice, in rosso se non c'è nessuna delle tue.",
+"A clean USB drive": "Un'unità USB pulita",
+"If the TV was switched off in the middle of a torrent, what it left on the USB drive is now deleted as soon as the app opens.": "Se la TV si è spenta a metà di un torrent, ciò che era rimasto sull'USB ora viene cancellato appena si apre l'app.",
+"Other": "Altro",
+"All languages": "Tutte le lingue",
+"Not stated": "Non indicata",
+"Not in your languages. Its audio: {l}": "Non è nelle tue lingue. Il suo audio: {l}",
+"Audio checked here: {l}": "Audio verificato: {l}",
+"Sources: first language": "Fonti: prima lingua",
+"Sources: second language": "Fonti: seconda lingua",
+"Picture and stability count first. Between similar sources, one in this language wins": "Prima contano immagine e stabilità. Tra simili vince quella in questa lingua",
+"The next one. Sources in neither go last": "La successiva. Quelle senza nessuna delle due vanno in fondo"
+}
