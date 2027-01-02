@@ -106,10 +106,10 @@ static void tick(float dt) { nudge_tick(&A.nudge, dt); }
 /* ---- drawing ---- */
 static void f_row(int i, int b) { if (!A.open) return; if (A.conf) A.csel = i; else { A.sel = i; A.bin = b; } }
 static void p_row(int i, int b) { if (!A.open) return; f_row(i, b); if (A.conf) { if (i) remove_now(); else A.conf = 0; } else if (b) bin_ok(i); else row_ok(i); }
-static void p_close(int a, int b) { (void)a; (void)b; key(K_BACK); }
+static void p_close(int a, int b) { (void)a; (void)b; if (A.conf) key(K_BACK); else close_page(); }
 static void row_box(float x, float y, float w, float h, int on, uint32_t tint) { gfx_rrect(x, y, w, h, h / 2, on ? col_alpha(tint, 0.34f) : WHITE_A(15)); if (on) gfx_ring(x, y, w, h, h / 2, 2, tint); }
 static void draw(void) {
-  if (!A.open) return; float k = clampf((float)((app_now() - A.at) / 0.25), 0, 1), cw = fminf(900, SB_W - 80); int rtl = app_rtl();
+  if (!A.open) return; float k = clampf((float)((app_now() - A.at) / 0.25), 0, 1), cw = fminf(900, SB_W - (SB_W < 1300 ? 48 : 80)); int rtl = app_rtl();
   gfx_opacity_push(A.conf ? 1 : k); gfx_rect(0, 0, SB_W, SB_H, PAGE | 0xff000000u); gfx_rect(0, 0, SB_W, SB_H, col_alpha(ACC, 0.07f));
   int al = rtl ? ALIGN_RIGHT : ALIGN_LEFT; uint32_t hi = ACC2 | 0xff000000u;
   if (A.conf) { const Acct *a = acct_get(A.who); const cJSON *u = a ? NULL : store_node("user"); char t[260]; snprintf(t, sizeof t, "%s", T1("Remove {n} from this device?", "n", a ? label(a) : js_str(u, "email", "")));
@@ -119,19 +119,21 @@ static void draw(void) {
       text_draw(i ? T("Remove") : T("Cancel"), SB_W / 2, y + 44 - text_line_height(32) / 2.0f, 32, 700, i ? RED : WHITE_A(255), 0, w - 60, ALIGN_CENTER); }
     gfx_opacity_pop(); return; }
   int n = nrows(); float gap = 14, head = 190, rh = fminf(104, (SB_H - head - 60) / (float)n - gap), y = (SB_H - head - n * (rh + gap)) / 2; if (y < 20) y = 20; float x0 = SB_W / 2 - cw / 2;
-  text_draw(T("Stremio accounts"), SB_W / 2, y, 56, 800, WHITE_A(255), -0.5f, SB_W - 200, ALIGN_CENTER);
-  text_draw(T("Each with its own addons, profiles and history"), SB_W / 2, y + 84, 26, 500, WHITE_A(170), 0, SB_W - 80, ALIGN_CENTER); y += head - 30;
-  if (SB_W < 1300) { hit_act(20, 20, 110, 110, p_close, 0, 0); float cx = rtl ? SB_W - 70 : 70, cy = fmaxf(70, y - head + 60); hit_act(cx - 50, cy - 50, 100, 100, p_close, 0, 0); gfx_circle(cx, cy, 34, WHITE_A(22)); for (int i = -1; i <= 1; i += 2) { gfx_rect(cx - 15, cy - 2, 30, 4, 0x00ffffffu); } text_draw("\xc3\x97", cx, cy - text_line_height(44) / 2.0f, 44, 500, WHITE_A(230), 0, 0, ALIGN_CENTER); } /* (a touch screen: a way out to touch) */
+  int slim = SB_W < 1300, ts = slim ? 38 : 56, ss = slim ? 19 : 23; /* (a phone: the words a size down, so they fit) */
+  text_draw(T("Stremio accounts"), SB_W / 2, y + (slim ? 4 : 0), ts, 800, WHITE_A(255), -0.5f, SB_W - (slim ? 220 : 200), ALIGN_CENTER);
+  if (slim) text_draw_wrapped(T("Each with its own addons, profiles and history"), SB_W / 2, y + 74, SB_W - 120, 2, 24, 500, WHITE_A(170), 0, ALIGN_CENTER, 32); else text_draw(T("Each with its own addons, profiles and history"), SB_W / 2, y + 84, 26, 500, WHITE_A(170), 0, SB_W - 80, ALIGN_CENTER);
+  y += head - 30;
+  if (slim) { float cx = rtl ? SB_W - 70 : 70, cy = y - head + 60; hit_act(cx - 50, cy - 50, 100, 100, p_close, 0, 0); gfx_circle(cx, cy, 34, WHITE_A(22)); text_draw("\xc3\x97", cx, cy - text_line_height(44) / 2.0f, 44, 500, WHITE_A(230), 0, 0, ALIGN_CENTER); } /* (a touch screen: a way out to touch) */
   for (int i = 0; i < n; i++, y += rh + gap) { int kd = row_kind(i), on = A.sel == i && !A.bin, bin = has_bin(i); float bw = bin ? rh + 14 : 0, w = cw - bw, x = (rtl ? x0 + bw : x0) + (on ? nudge_x(&A.nudge) : 0), cy = y + rh / 2, d = rh * 0.66f, pad = (rh - d) / 2, tx = rtl ? x + w - pad - d - 24 : x + pad + d + 24;
     float fcx = rtl ? x + w - pad - d / 2 : x + pad + d / 2; uint32_t red = RED;
     hit_add(x, y, w, rh, f_row, p_row, i, 0); row_box(x, y, w, rh, on, kd == R_OUT ? red : hi);
     if (kd == R_ACCT) { const Acct *a = acct_at(i); if (!a) continue; face_draw(a->seed, a->pal, fcx, cy, d, NULL, 1); int mine = is_mine(i);
       float ex = rtl ? x + 36 : x + w - 36, room = w - d - 2 * pad - 80; if (mine) { const char *s = T("In use"); text_draw(s, ex, cy - text_line_height(26) / 2.0f, 26, 700, ACC3 | 0xff000000u, 0, 0, rtl ? ALIGN_LEFT : ALIGN_RIGHT); room -= text_width(s, 26, 700, 0) + 20; } else if (a->pin[0]) { icon_draw("pf_lock", rtl ? ex : ex - 30, cy - 15, 30, WHITE_A(190)); room -= 50; }
-      const char *nm = label(a); int two = a->mail[0] && strcmp(nm, a->mail); float h1 = text_line_height(32), h2 = two ? text_line_height(23) : 0, ty = cy - (h1 + h2) / 2; text_draw(nm, tx, ty, 32, 700, WHITE_A(255), 0, room, al); if (two) text_draw(a->mail, tx, ty + h1, 23, 500, WHITE_A(160), 0, room, al);
+      const char *nm = label(a); int two = a->mail[0] && strcmp(nm, a->mail); float h1 = text_line_height(32), h2 = two ? text_line_height(ss) : 0, ty = cy - (h1 + h2) / 2; text_draw(nm, tx, ty, 32, 700, WHITE_A(255), 0, room, al); if (two) text_draw(a->mail, tx, ty + h1, ss, 500, WHITE_A(160), 0, room, al);
       if (bin) { float bx = rtl ? x0 : x0 + cw - rh; int bo = A.sel == i && A.bin; if (bo) bx += nudge_x(&A.nudge); hit_add(bx, y, rh, rh, f_row, p_row, i, 1); row_box(bx, y, rh, rh, bo, red); icon_draw("pf_delete", bx + rh / 2 - 17, cy - 17, 34, bo ? red : WHITE_A(150)); } }
     else { const char *t = kd == R_ADD ? T("Add another account") : T("Log out"), *s = kd == R_ADD ? T("Signed in once; after that, only its PIN") : T("Removes this account from this device"); uint32_t c = kd == R_ADD ? WHITE_A(235) : red;
       if (kd == R_ADD) { gfx_ring(fcx - d / 2, cy - d / 2, d, d, d / 2, 3, WHITE_A(120)); gfx_rect(fcx - 13, cy - 2, 26, 4, c); gfx_rect(fcx - 2, cy - 13, 4, 26, c); } else icon_draw("set_out", fcx - 18, cy - 18, 36, c);
-      float h1 = text_line_height(32), h2 = text_line_height(23), ty = cy - (h1 + h2) / 2, room = w - d - 2 * pad - 60; text_draw(t, tx, ty, 32, 700, c, 0, room, al); text_draw(s, tx, ty + h1, 23, 500, WHITE_A(150), 0, room, al); } }
+      float h1 = text_line_height(32), h2 = text_line_height(ss), ty = cy - (h1 + h2) / 2, room = w - d - 2 * pad - (slim ? 44 : 60); text_draw(t, tx, ty, 32, 700, c, 0, room, al); text_draw(s, tx, ty + h1, ss, 500, WHITE_A(150), 0, room, al); } }
   gfx_opacity_pop(); }
 static int origin(float *x, float *y) { *x = A.bin ? 1400 : 900; *y = A.conf ? 600 + A.csel * 100 : 300 + A.sel * 118; return 1; }
 static Screen page = { NULL, NULL, key, tick, draw, NULL, NULL, NULL, origin, NULL };
@@ -139,7 +141,11 @@ static Screen page = { NULL, NULL, key, tick, draw, NULL, NULL, NULL, origin, NU
 void accts_open(void) {
   if (player_open() || profiles_switching()) return; acct_remember(); if (!acct_count() && !signed_in()) return;
   Screen *pv = app_overlay == &page ? A.prev : app_overlay; memset(&A, 0, sizeof A); A.open = 1; A.at = app_now(); A.prev = pv; app_overlay = &page;
-  for (int i = 0; i < nrows(); i++) if (!is_mine(i)) { A.sel = i; break; } } /* (the first one there is to go to) */
+  for (int i = 0; i < nrows(); i++) if (!is_mine(i)) { A.sel = i; break; } /* (the first one there is to go to) */
+#ifdef SB_PHONE
+  A.sel = -1; /* (a finger points at nothing until it touches) */
+#endif
+}
 int accts_is_open(void) { return A.open; }
 void accts_tick(void) {
   static int asked; if (!asked) { asked = 1; if (SCR == SCR_LOGIN && acct_count()) accts_open(); }
