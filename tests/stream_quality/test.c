@@ -21,7 +21,7 @@ double p2p_expect(double guess) { return guess; }
 static int pins(void) { int k = 0; for (int i = 0; i < S.n; i++) k += S.itemGroup[i] == -1; return k; } /* the suggested, the surest, the best picture */
 static int has_kind(int k) { for (int i = 0; i < S.n; i++) if (S.kind[i] == k) return 1; return 0; }
 
-int main(void) {
+int main(void) { S.lang = LG_ALL;
   Stream *rows = calloc(1600, sizeof *rows);
   assert(rows);
   for (int i = 0; i < 1600; i++) {
@@ -51,7 +51,7 @@ int main(void) {
   groups_clear(); assert(!S.best); free(rows);
 
   /* the suggestion with "Play the best stream automatically" off: after the last one used, which the person chose (the focus on that one); row 0 when there is none */
-  memset(&S, 0, sizeof S); S.open = 1; S.filter = -1; S.asked = 2; strcpy(S.type, "movie");
+  memset(&S, 0, sizeof S); S.open = 1; S.filter = -1; S.lang = LG_ALL; S.asked = 2; strcpy(S.type, "movie");
   Stream last = { 0 }, a[2] = { 0 }, b[1] = { 0 };
   strcpy(last.name, "Resume last stream"); strcpy(last.url, "https://x/last"); add(&last, 1, 0, "Last used", 1);
   assert(S.n == 1 && S.kind[0] == R_RESUME && S.idx == 0);
@@ -68,7 +68,7 @@ int main(void) {
   strcpy(last.url, "p2p://0123456789012345678901234567890123456789/0"); last.p2p = 1; groups_clear(); add(&last, 1, 0, "Last used", 1);
   Stream t[2] = { 0 }; for (int i = 0; i < 2; i++) { t[i].p2p = 1; snprintf(t[i].url, sizeof t[i].url, "p2p://%040d/0", i + 1); strcpy(t[i].name, i ? "T 1080p" : "T 4K"); }
   strcpy(t[0].title, "Film 2020 2160p WEB-DL HDR x265 EAC3\n\xf0\x9f\x91\xa4 122 \xf0\x9f\x92\xbe 30.3 GB"); strcpy(t[1].title, "Film 2020 1080p WEB-DL x264 AAC\n\xf0\x9f\x91\xa4 900 \xf0\x9f\x92\xbe 3 GB");
-  S.resumeQ = 1; S.resumeNeed = 20; slowHere = 0; add(t, 2, 1, "T", 0); assert(S.qual.s == &S.groups[1].items[0] && (has_kind(R_BEST) || has_kind(R_QUAL)));
+  S.resumeQ = 1; S.resumeNeed = 20; slowHere = 0; add(t, 2, 1, "T", 0); assert(S.qual.s && strstr(S.qual.s->title, "2160p") && (has_kind(R_BEST) || has_kind(R_QUAL)));
   slowHere = 1; rebuild(); assert(S.kind[0] == R_RESUME); for (int i = 1; i < S.n; i++) if (S.itemGroup[i] == -1) assert(strstr(S.items[i]->title, "1080p"));
   assert(has_kind(R_FAST) || has_kind(R_BEST)); slowHere = 0;
   groups_clear(); add(b, 1, 2, "B", 0); assert(S.kind[0] == R_BEST && S.idx == 0); /* nothing chosen before: the suggestion first, as always */

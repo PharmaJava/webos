@@ -1,0 +1,19 @@
+{
+"Sources by language": "Fuentes por idioma",
+"The list of sources has a new row with the languages each one names, so you can see only those in English, in Spanish or in any other. One with several languages counts for all of them.": "La lista de fuentes tiene una fila nueva con los idiomas que indica cada una, para ver solo las que están en inglés, en español o en cualquier otro. Una con varios idiomas cuenta para todos.",
+"The best sources on top": "Las mejores fuentes, arriba",
+"Each addon's list now opens with the ones that should play without stopping and look best, with more seeds. Between similar ones, English comes first and Spanish second. Change it in Settings > Audio and subtitles.": "La lista de cada addon empieza ahora por las que deberían ir sin parones y se ven mejor, con más semillas. Entre parecidas, primero inglés y después español. Se cambia en Ajustes > Audio y subtítulos.",
+"Flags that don't lie": "Banderas que no engañan",
+"Spanish subtitles no longer count as Spanish audio. And once you open a source, the list remembers the languages its sound really has and tells you, in red when it is in neither of yours.": "Los subtítulos en español ya no cuentan como audio en español. Y cuando abres una fuente, la lista recuerda en qué idiomas está de verdad su sonido y te lo dice, en rojo si no está en ninguno de los tuyos.",
+"A clean USB drive": "El USB, limpio",
+"If the TV was switched off in the middle of a torrent, what it left on the USB drive is now deleted as soon as the app opens.": "Si la tele se apagó a mitad de un torrent, lo que quedó en el USB se borra ahora en cuanto se abre la app.",
+"Other": "Otro",
+"All languages": "Todos los idiomas",
+"Not stated": "Sin indicar",
+"Not in your languages. Its audio: {l}": "No está en tus idiomas. Su audio: {l}",
+"Audio checked here: {l}": "Audio comprobado: {l}",
+"Sources: first language": "Fuentes: primer idioma",
+"Sources: second language": "Fuentes: segundo idioma",
+"Picture and stability count first. Between similar sources, one in this language wins": "Mandan la calidad y que no se pare. Entre parecidas, gana la que tenga este idioma",
+"The next one. Sources in neither go last": "El siguiente. Las que no tienen ninguno de los dos van al final"
+}

@@ -75,8 +75,12 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
 - **Un torrent que nunca arrancó no quedaba en rojo al darle a Atrás** (1.7.7): en `p2p_player_closed` (`src/core/p2p.c`)
   `learn_rate()` iba después de `remove_all()`, y el motor ya no sabía del torrent, así que no se apuntaba nada. Lo que pregunta al
   motor va siempre antes de soltar el torrent; `tests/p2pclose/run.sh` lo comprueba en las tres ramas.
-- **Pendiente para la próxima versión, en main, phone y samsung** (el usuario dijo que sí el 2-1-2027): `sweep()` (`src/core/p2p.c`) borra
-  al abrir la app los restos de un apagón en la memoria de la tele, pero no los del USB, que esperan al siguiente torrent con ese USB.
+- **Restos de torrents en el USB tras un apagón** (hasta 1.7.8): al abrir la app sólo se limpiaba la memoria de la tele. `usb_leftovers()`
+  (`src/core/p2p.c`) limpia ahora una vez cada USB con el motor parado; borra sólo `<USB>/tv.stremioorigin.app-engine`.
+- **Una bandera no es el audio** (hasta 1.7.8): «VOSE» o «sub esp» con 🇪🇸 contaban como audio en español. `langs_heard()` (`best.c`) y
+  `heard()` (`samsung2017/app/app.js`) separan los subtítulos. Un título con varios idiomas cuenta para todos, nunca se descarta por eso.
+- **El idioma no manda sobre la calidad** (regla del usuario, 2-1-2027): primero que no se pare, la imagen y las semillas; el idioma (inglés
+  y luego español) desempata entre parecidas, y sólo lo que no tiene ninguno de los dos baja al final. Ver `best_sort` y `lang_sc`.
 - **Samsung 2017: avanzar dos veces seguidas volvía al principio** (hasta 0.3.0): la respuesta de un salto anterior borraba el nuevo.
   Las respuestas del reproductor, de la cuenta y de los addons se comprueban contra la película, el perfil y la cuenta de ese momento.
 - **Respuestas sin comprobar**: antes de decir que algo falta o está hecho, mirarlo (se dijo que el PR a Stremio Origin

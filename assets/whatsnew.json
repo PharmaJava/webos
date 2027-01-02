@@ -1,6 +1,26 @@
 {
- "version": "1.7.8",
+ "version": "1.7.9",
  "items": [
+  {
+   "icon": "wn_new",
+   "title": "Sources by language",
+   "text": "The list of sources has a new row with the languages each one names, so you can see only those in English, in Spanish or in any other. One with several languages counts for all of them."
+  },
+  {
+   "icon": "wn_new",
+   "title": "The best sources on top",
+   "text": "Each addon's list now opens with the ones that should play without stopping and look best, with more seeds. Between similar ones, English comes first and Spanish second. Change it in Settings > Audio and subtitles."
+  },
+  {
+   "icon": "wn_new",
+   "title": "Flags that don't lie",
+   "text": "Spanish subtitles no longer count as Spanish audio. And once you open a source, the list remembers the languages its sound really has and tells you, in red when it is in neither of yours."
+  },
+  {
+   "icon": "wn_new",
+   "title": "A clean USB drive",
+   "text": "If the TV was switched off in the middle of a torrent, what it left on the USB drive is now deleted as soon as the app opens."
+  },
   {
    "icon": "wn_new",
    "title": "A torrent that never starts is marked",

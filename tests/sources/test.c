@@ -83,4 +83,43 @@ int main(void) {
   OK(!p2pseen_get(a, "aaaaaaaaaaaa", 102 + P2PSEEN_DAYS + 1, &m, &s), "forgotten after a while"); OK(!p2pseen_get(a, "zz", 102, &m, &s) && !p2pseen_get("rubbish;;:::;", "aaaaaaaaaaaa", 1, &m, &s) && !p2pseen_get(NULL, "aaaaaaaaaaaa", 1, &m, &s), "bad input");
   a[0] = 0; for (int i = 0; i < 200; i++) { char h[16]; snprintf(h, sizeof h, "%012x", i); p2pseen_put(a, h, 100, 10, 0, o, sizeof o); strcpy(a, o); } int n = 1; for (char *p = a; *p; p++) n += *p == ';'; OK(n == P2PSEEN_MAX, "%d kept", n); OK(p2pseen_get(a, "0000000000c7", 100, &m, &s), "the newest stays");
   char t[40]; p2pseen_put(a, "0000000000c8", 100, 10, 0, t, sizeof t); OK(strlen(t) < sizeof t && p2pseen_get(t, "0000000000c8", 100, &m, &s), "a short buffer: whole entries only: %s", t);
+  /* ---- languages: the sound's, not the subtitles' ---- */
+  { seen[0] = 0; best_audio_list(""); best_set_order("eng", "spa");
+    #define FL_ES "\xf0\x9f\x87\xaa\xf0\x9f\x87\xb8"
+    #define FL_GB "\xf0\x9f\x87\xac\xf0\x9f\x87\xa7"
+    #define FL_RU "\xf0\x9f\x87\xb7\xf0\x9f\x87\xba"
+    static const struct { const char *name, *more, *want; int rank; } T_[] = {
+      { "Film.2026.1080p.WEB-DL.x264.mkv", "", "", 0 }, { "Film.2026.1080p.Castellano.x264.mkv", "", "Spanish", 1 }, { "Film 2026 1080p Espa\xc3\xb1ol x264.mkv", "", "Spanish", 1 },
+      { "Film.2026.1080p.x264.mkv", FL_GB " / " FL_ES, "English Spanish", 0 }, { "Film.2026.1080p.x264.mkv", FL_ES, "Spanish", 1 }, { "Film.2026.1080p.RUS.x264.mkv", "", "Russian", 3 },
+      { "Film.2026.1080p.VOSE.x264.mkv", FL_ES, "", 0 }, { "Film.2026.1080p.Sub.Esp.x264.mkv", FL_ES, "", 0 }, { "Film.2026.1080p.ENG.Subs.SPA.ITA.mkv", FL_GB " / " FL_ES, "English", 0 },
+      { "Film.2026.1080p.Spanish.Subs.mkv", "", "", 0 }, { "Film.2026.1080p.Castellano.Ingles.Subs.Castellano.mkv", FL_ES, "English Spanish", 0 }, { "Film.2026.1080p.Dual.ESP.ENG.Sub.Ing.mkv", "", "English Spanish", 0 },
+      { "Film.2026.1080p.RUS.ENG.subs.mkv", "", "Russian", 3 }, { "Film.2026.1080p.mkv", "\xf0\x9f\x94\x8a " FL_RU " \xf0\x9f\x93\x9d " FL_GB FL_ES, "Russian", 3 }, { "Film.2026.1080p.mkv", "\xf0\x9f\x93\x9d " FL_ES " \xf0\x9f\x94\x8a " FL_GB, "English", 0 },
+      { "Film.2026.MULTi.1080p.mkv", "", "", 0 }, { "Film.2026.1080p.Multi-Subs.RUS.mkv", "", "", 0 }, { "Film.2026.1080p.Subtitulado.Espa\xc3\xb1ol.mkv", FL_ES, "", 0 }, { "Subs.of.War.2026.French.mkv", "", "French", 3 },
+      /* several languages in one: as good as English alone (or Spanish alone), whatever else it has and in whatever order */
+      { "Film.2026.1080p.RUS.ITA.SPA.ENG.mkv", "", "English Spanish Italian Russian", 0 }, { "Film.2026.1080p.Multi.mkv", FL_RU " / " FL_ES " / " FL_GB, "English Spanish Russian", 0 }, { "Film.2026.1080p.RUS.ITA.Castellano.mkv", "", "Spanish Italian Russian", 1 },
+      { "Film.2026.1080p.RUS.ITA.SPA.ENG.Subs.RUS.ENG.mkv", FL_GB " / " FL_ES " / " FL_RU, "English Spanish Italian Russian", 0 } };
+    for (size_t i = 0; i < sizeof T_ / sizeof T_[0]; i++) { Stream s = mk('a', T_[i].name, "5", 100); size_t l = strlen(s.title); snprintf(s.title + l, sizeof s.title - l, "\n%s", T_[i].more); int real, rank; unsigned long long m = best_langs(&s, &real, &rank);
+      char g[200] = ""; for (int k = 0; k < best_lang_count(); k++) if (m >> k & 1) { if (g[0]) strcat(g, " "); strcat(g, best_lang_label(k)); }
+      char w1[200]; snprintf(w1, sizeof w1, "%s", T_[i].want); /* (in the table's own order: English, French, Spanish…) */
+      OK(!strcmp(g, w1) && rank == T_[i].rank && !real, "%s | %s: \"%s\" rank %d, not \"%s\" %d", T_[i].name, T_[i].more, g, rank, w1, T_[i].rank); }
+    /* how it holds and its picture first, the language a push, neither language last (this list on a 1080p TV: the 4K ones can't play) */
+    TvCaps tv4 = { 2160, 1, 1, 0, 0, 0 }; Stream ru = mk('1', "Film.2026.2160p.WEB-DL.RUS.x265.EAC3.mkv", "18", 900), es = mk('2', "Film.2026.2160p.WEB-DL.Castellano.x265.EAC3.mkv", "12", 800), en = mk('3', "Film.2026.1080p.WEB-DL.x264.EAC3.English.mkv", "6", 300), no = mk('4', "Film.2026.720p.WEB-DL.x264.AAC.mkv", "2", 500);
+    Stream v4[4] = { ru, es, en, no }; best_sort(v4, 4, 110); OK(v4[0].url[6] == '3' && v4[1].url[6] == '4' && v4[2].url[6] == '1' && v4[3].url[6] == '2', "order %c%c%c%c", v4[0].url[6], v4[1].url[6], v4[2].url[6], v4[3].url[6]);
+    const Stream *a[] = { &ru, &es, &en, &no }, *b2[] = { &ru, &es }, *c1[] = { &ru }; OK(best_pick(a, 4, 110, &tv4, 210, &b) == &es, "a better picture in Spanish over a lesser one in English"); OK(best_pick(b2, 2, 110, &tv4, 210, &b) == &es, "then the Spanish one"); OK(best_pick(c1, 1, 110, &tv4, 210, &b) == &ru, "others when there is nothing else");
+    best_extremes(a, 4, 110, &tv4, 210, &f, &q); OK(f.s != &ru && q.s == &es, "the one in neither is not pinned on top");
+    { Stream e1 = mk('c', "Film.2026.1080p.WEB-DL.English.x264.EAC3.mkv", "6", 300), s1 = mk('d', "Film.2026.1080p.WEB-DL.Castellano.x264.EAC3.mkv", "6", 300), s2 = mk('e', "Film.2026.1080p.BluRay.REMUX.Castellano.x264.EAC3.mkv", "9", 900), e3 = mk('f', "Film.2026.1080p.BluRay.English.x264.mkv", "30", 12), r1 = mk('0', "Film.2026.1080p.BluRay.REMUX.RUS.x264.EAC3.mkv", "9", 900);
+      const Stream *t2[] = { &s1, &e1 }, *t3[] = { &e1, &s2 }; OK(best_pick(t2, 2, 110, &tv4, 210, &b) == &e1, "alike: English"); OK(best_pick(t3, 2, 110, &tv4, 210, &b) == &s2, "clearly better with more people, in Spanish: that one");
+      Stream z[5] = { r1, e3, s1, e1, s2 }; best_sort(z, 5, 110); OK(z[0].url[6] == 'e' && z[1].url[6] == 'c' && z[2].url[6] == 'd', "the list the same: %c%c%c%c%c", z[0].url[6], z[1].url[6], z[2].url[6], z[3].url[6], z[4].url[6]); }
+    { Stream weak = mk('5', "Film.2026.1080p.BluRay.English.mkv", "40", 9); const Stream *w2[] = { &weak, &es }; OK(best_pick(w2, 2, 110, &tv4, 210, &b) == &es, "an English one that would stop all the time: the Spanish one"); }
+    { Stream four = mk('8', "Film.2026.2160p.WEB-DL.RUS.ITA.SPA.ENG.x265.EAC3.mkv", "12", 800), one = mk('9', "Film.2026.1080p.WEB-DL.English.x264.EAC3.mkv", "6", 800), two = mk('b', "Film.2026.1080p.WEB-DL.Spanish.x264.EAC3.mkv", "6", 800); const Stream *m4[] = { &one, &two, &four }; Stream mv[3] = { two, four, one };
+      OK(best_pick(m4, 3, 110, &tv4, 210, &b) == &four, "the better picture wins, with four languages in it"); best_sort(mv, 3, 110); OK(mv[0].url[6] == '9' && mv[1].url[6] == 'b', "on a 1080p TV, English then Spanish"); }
+    best_set_order("spa", "eng"); OK(best_pick(a, 4, 110, &tv4, 210, &b) == &es, "the other way round"); best_set_order("eng", "spa");
+    /* opened here: what it really had */
+    { Stream lie2 = mk('6', "Film.2026.1080p.WEB-DL.Castellano.x264.mkv", "6", 300); char o[4096], o2[4096], n[200]; int real, rank; OK(!best_lang_note(&lie2, n, sizeof n), "never opened: nothing said");
+      OK(best_audio_put("", &lie2, "rus", o, sizeof o), "kept"); best_audio_list(o); best_langs(&lie2, &real, &rank); OK(real && rank == 3, "said Spanish, it is Russian: last"); OK(best_lang_note(&lie2, n, sizeof n) == 3 && strstr(n, "Russian"), "and told: %s", n);
+      Stream deb = lie2; deb.p2p = 0; snprintf(deb.url, sizeof deb.url, "https://x/y"); best_langs(&deb, &real, &rank); OK(real && rank == 3, "the same file by link"); OK(!best_audio_put(o, &lie2, "rus", o2, sizeof o2), "the same again: nothing to write");
+      OK(best_audio_put(o, &ru, "spa+eng", o2, sizeof o2) && strstr(o2, "rus"), "another: both kept"); best_audio_list(o2); OK(best_lang_note(&ru, n, sizeof n) == 1 && strstr(n, "English, Spanish"), "%s", n);
+      char big2[200 * 48], t2[200 * 48]; big2[0] = 0; for (int i = 0; i < 300; i++) { char nm[80]; snprintf(nm, sizeof nm, "Another.Film.Number.%d.mkv", i); Stream x = mk('7', nm, "5", 50); if (best_audio_put(big2, &x, "eng+spa+fre+oth", t2, sizeof t2)) strcpy(big2, t2); }
+      int cn = 1; for (char *p = big2; *p; p++) cn += *p == ';'; OK(cn == 200, "200 kept: %d", cn); best_audio_list(""); }
+    static const char *TG[][2] = { { "es", "spa" }, { "es-419", "spa" }, { "EN", "eng" }, { "fra", "fre" }, { "English", "eng" }, { "swa", "oth" }, { "pt-BR", "por" } }; for (int i = 0; i < 7; i++) OK(best_lang_tag(TG[i][0]) && !strcmp(best_lang_tag(TG[i][0]), TG[i][1]), "tag %s", TG[i][0]); OK(!best_lang_tag("und") && !best_lang_tag("") && !best_lang_tag(NULL), "no tag"); }
   printf("%d checks, %d failed\n", all, bad); return bad != 0; }

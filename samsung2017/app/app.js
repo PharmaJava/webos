@@ -2,7 +2,7 @@
    Chromium 47: ES5 only (tests/run.sh checks it). Films play in Samsung's own player (webapis.avplay). */
 (function () {
 'use strict';
-var VERSION = '0.6.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
+var VERSION = '0.7.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
 var D = window.SBD, AV = null; try { AV = window.webapis && window.webapis.avplay || null; } catch (e) {}
 function $(id) { return document.getElementById(id); }
 function noop() {}
@@ -612,6 +612,41 @@ function sameSrc(a, b) {
   if (a.infoHash && !a.url || b.infoHash && !b.url) return String(a.infoHash).toLowerCase() === String(b.infoHash).toLowerCase() && fileNo(a) === fileNo(b); if (a.url === b.url) return true;
   var f = (a.behaviorHints || {}).filename, g = (b.behaviorHints || {}).filename; return f || g ? f === g && a.name === b.name : a.name === b.name && (a.title || a.description) === (b.title || b.description); /* (a link made anew each time) */
 }
+/* ---- the sound's languages, as the other apps read them (src/core/best.c): what the words and flags say, without those that
+   speak of the subtitles. A source with several counts for each of them: Russian, Italian, Spanish and English is English too ---- */
+var LANGS = [['eng', 'Inglés', 'english|eng|ingl[eé]s|ing', '🇬🇧|🇺🇸'], ['spa', 'Español', 'spanish|spa|esp|castellano|latino|espa[nñ]ol', '🇪🇸|🇲🇽'], ['fre', 'Francés', 'french|fre|fra|vff|vfq|vfi|vf|truefrench|francais', '🇫🇷'], ['ita', 'Italiano', 'italian|ita|italiano', '🇮🇹'], ['ger', 'Alemán', 'german|ger|deu|deutsch', '🇩🇪'], ['por', 'Portugués', 'portuguese|por|dublado|portugues', '🇵🇹|🇧🇷'], ['rus', 'Ruso', 'russian|rus', '🇷🇺'], ['ukr', 'Ucraniano', 'ukrainian|ukr', '🇺🇦'], ['pol', 'Polaco', 'polish|pol|lektor', '🇵🇱'], ['tur', 'Turco', 'turkish|tur', '🇹🇷'], ['hin', 'Hindi', 'hindi|hin', '🇮🇳'], ['jpn', 'Japonés', 'japanese|jpn', '🇯🇵'], ['kor', 'Coreano', 'korean|kor', '🇰🇷'], ['chi', 'Chino', 'chinese|chi|mandarin', '🇨🇳'], ['ara', 'Árabe', 'arabic|ara', '🇸🇦'], ['dut', 'Neerlandés', 'dutch|nld', '🇳🇱'], ['cat', 'Catalán', 'catalan|catal[aà]', ''], ['oth', 'Otro', '', '']];
+var LW = LANGS.map(function (l) { return l[2] ? new RegExp('^(?:' + l[2] + ')$') : null; }), LF = LANGS.map(function (l) { return l[3] ? new RegExp(l[3]) : null; });
+var SUBW = /^(?:subs?|subbed|subt|subtitle[sd]?|subt[ií]tulos?|subtitulad[oa]s?|legendado|legendas|vos|vost|m(?:ulti)?subs?)$/, SUBL = { vose: 'spa', subesp: 'spa', subspa: 'spa', 'subespañol': 'spa', vosi: 'eng', vosta: 'eng', esub: 'eng', esubs: 'eng', engsub: 'eng', engsubs: 'eng', subeng: 'eng', vostfr: 'fre', subfrench: 'fre', subita: 'ita' };
+function wordLang(w) { for (var i = 0; i < LW.length; i++) if (LW[i] && LW[i].test(w)) return LANGS[i][0]; return ''; }
+function flagsIn(t, to) { LF.forEach(function (r, i) { if (r && r.test(t)) to[LANGS[i][0]] = 1; }); }
+function heard(text) {
+  var said = {}, flags = {}, subs = {};
+  String(text).toLowerCase().split(/\n|\||;/).forEach(function (line) {
+    line = line.replace(/(?:📝|💬)((?:(?!📝|💬|🔊|🎧|👤|💾|⚙|🌐|🎬|📺|🔗)[^])*)/g, function (a, in_) { flagsIn(in_, subs); in_.split(/[^a-z0-9à-ÿ]+/).forEach(function (w) { var l = wordLang(w); if (l) subs[l] = 1; }); return ' '; }); flagsIn(line, flags);
+    var w = line.split(/[^a-z0-9à-ÿ]+/).filter(Boolean), i, j, l, got; for (i = 0; i < w.length; i++) {
+      if (SUBL[w[i]]) { subs[SUBL[w[i]]] = 1; w[i] = ''; continue; } if (!SUBW.test(w[i])) continue; w[i] = ''; got = 0;
+      for (j = i + 1; j < w.length; j++) { if (/^(?:y|and|e|et|in|en)$/.test(w[j])) continue; l = wordLang(w[j]); if (!l) break; subs[l] = 1; w[j] = ''; got = 1; }
+      if (!got && i && (l = wordLang(w[i - 1]))) { subs[l] = 1; w[i - 1] = ''; } }
+    w.forEach(function (x) { var l = x && wordLang(x); if (l) said[l] = 1; });
+  });
+  return LANGS.map(function (l) { return l[0]; }).filter(function (l) { return said[l] || flags[l] && !subs[l]; });
+}
+/* what each file really had, read from its tracks when it was opened here: [its name or hash, 'eng+spa'], the newest first */
+function audKey(st) { var f = (st.behaviorHints || {}).filename || ''; return f.length >= 14 ? f.toLowerCase().slice(0, 90) : st.infoHash ? String(st.infoHash).toLowerCase() + '/' + fileNo(st) : ''; }
+function opened(st) { var k = audKey(st), e = k && get('srcAud', []).filter(function (x) { return x[0] === k; })[0]; return e ? e[1].split('+') : null; }
+function langCode(c) { c = String(c || '').toLowerCase().split(/[-_]/)[0]; if (!c || /^(?:und|zxx|mis|mul)$/.test(c)) return ''; var two = { en: 'eng', es: 'spa', spl: 'spa', fr: 'fre', it: 'ita', de: 'ger', pt: 'por', pob: 'por', ru: 'rus', uk: 'ukr', pl: 'pol', tr: 'tur', hi: 'hin', ja: 'jpn', ko: 'kor', zh: 'chi', zho: 'chi', ar: 'ara', nl: 'dut', ca: 'cat', cat: 'cat' }; return two[c] || wordLang(c) || 'oth'; }
+function langSay(c) { return LANGS.filter(function (l) { return l[0] === c; })[0][1]; }
+function lang1() { return get('lang1', 'eng') === 'spa' ? 'spa' : 'eng'; } function lang2() { return lang1() === 'eng' ? 'spa' : 'eng'; }
+/* 0 the first language, 1 the second, 3 only others. One that says none is taken for English, the original of most */
+function rankOf(l) { var a = lang1(), b = lang2(); if (!l.length) return a === 'eng' ? 0 : 1; return l.indexOf(a) >= 0 ? 0 : l.indexOf(b) >= 0 ? 1 : 3; }
+/* once the film plays: its tracks' languages kept, if every one says its own; and when the first is in neither of the two
+   languages and another is, that one is put */
+function hearTracks(me, n) {
+  if (P !== me) return; var au = tracks().filter(function (t) { return t.type === 'AUDIO'; }), ls = au.map(function (t) { return langCode(extra(t).language); }), k = audKey(me.o.src.st), u = [], i;
+  if (!au.length) { if (n < 20) setTimeout(function () { hearTracks(me, n + 1); }, 1500); return; }
+  ls.forEach(function (l) { if (l && u.indexOf(l) < 0) u.push(l); }); if (k && ls.every(Boolean)) set('srcAud', [[k, u.join('+')]].concat(get('srcAud', []).filter(function (x) { return x[0] !== k; })).slice(0, 200));
+  if (me.audio === undefined && ls[0] && ls[0] !== lang1() && ls[0] !== lang2()) { i = ls.indexOf(lang1()); if (i < 0) i = ls.indexOf(lang2()); if (i > 0) try { AV.setSelectTrack('AUDIO', au[i].index); me.audio = au[i].index; } catch (e) {} }
+}
 function judge(st, dur) {
   var t = [st.name, st.title, st.description, st.behaviorHints && st.behaviorHints.filename].filter(Boolean).join(' '), o = { text: t, warn: [], score: 0 }, gb = sizeOf(st, t);
   o.res = /2160|\b4k\b|\buhd\b/i.test(t) ? 2160 : /1080|full\s?hd|\bfhd\b/i.test(t) ? 1080 : /720/.test(t) ? 720 : /480|576|\bsd\b/i.test(t) ? 480 : 0;
@@ -621,21 +656,23 @@ function judge(st, dur) {
   /* how good its picture is: a 4K or 1080p squeezed under what it takes looks worse than a good file one step down */
   var r = o.res, k = hevc ? 1 : 1.6; if (/up.?scale/i.test(t) && r > 1080) r = 1080; if (o.need && r === 2160 && o.need < 7 * k) r = 1080; else if (o.need && r === 1080 && o.need < 2.2 * k) r = 720;
   o.q = { 2160: 400, 1080: 300, 720: 200, 480: 80, 0: 160 }[r] + Math.min(40, 20 * Math.log(1 + o.need * (hevc ? 1.6 : 1) / { 2160: 20, 1080: 6, 720: 3, 480: 1.5, 0: 3 }[r]) / Math.LN2) + (/remux/i.test(t) ? 30 : /blu.?ray|bdrip|brrip/i.test(t) ? 24 : /web/i.test(t) ? 20 : 0) + (/HDR/i.test(t) ? 12 : 0);
+  o.score += (o.q - { 2160: 400, 1080: 300, 720: 200, 480: 80, 0: 160 }[r]) / 6; if (r < o.res) o.score -= 8; /* (how good it is inside its size) */
   if (/\bAV1\b/i.test(t)) { o.no = 1; o.score -= 100; o.warn.push('AV1: esta TV no lo reproduce'); }
   if (/true-?hd/i.test(t)) { o.score -= 20; o.q -= 60; o.warn.push('audio TrueHD: puede no oírse'); }
   if (/dolby.?vision|\bDo?V[iI]?\b/.test(t) && !/HDR/i.test(t)) { o.score -= 50; o.q -= 110; o.warn.push('solo Dolby Vision: puede verse con mal color'); }
   if (/\b(HD)?(CAM|TS|TELESYNC|SCREENER)(Rip)?\b/.test(t)) { o.score -= 45; o.no = 1; }
   if (/\[(RD|AD|PM|TB|DL|OC)\+\]|⚡/.test(t)) o.score += 25; else if (/\[(RD|AD|PM|TB|DL|OC) download\]|⏳|⬇/i.test(t)) { o.score -= 40; o.no = 1; o.warn.push('hay que descargarla antes'); }
-  if (/castellano|espa[nñ]ol|spanish|🇪🇸/i.test(t)) { o.score += 10; o.q += 30; } else if (/latino|🇲🇽/i.test(t)) { o.score += 5; o.q += 15; }
+  var op = opened(st); o.langs = op || heard([st.name, st.title, st.description, st.behaviorHints && st.behaviorHints.filename].filter(Boolean).join('\n')); o.rank = rankOf(o.langs); o.score += [8, 4, 0, -60][o.rank]; o.q += [10, 5, 0, -120][o.rank]; /* (a push: how it holds and its picture decide; in neither language, last) */
+  if (op) { o.aud = o.rank === 3 ? 3 : 1; o.audSay = (o.rank === 3 ? 'No está en tus idiomas. Su audio: ' : 'Audio comprobado: ') + op.map(langSay).slice(0, 4).join(', '); }
   o.ease = o.need ? 100 / o.need : 0; /* (a link: this TV's network port is the limit) */
   if (tor) { /* a torrent: enough people, and a size this TV's engine keeps up with. A listing's seeds are a claim, not a promise */
-    var m = /(?:👤|seed\w*\s*:?|semillas\s*:?)\s*(\d+)/i.exec(t); o.seeds = m ? +m[1] : null; o.tor = 1; o.score -= 6;
+    var m = /(?:👤|seed\w*\s*:?|semillas\s*:?)\s*(\d+)/i.exec(t); o.seeds = m ? +m[1] : null; o.tor = 1; o.score -= 6; if (o.seeds > 0) o.score += Math.min(10, 1.2 * Math.log(o.seeds + 1) / Math.LN2); /* (its people) */
     var e = seenOf(st.infoHash), few = o.seeds !== null && o.seeds < 8; o.ease = o.need && (o.seeds !== null || e) ? (e && !e[3] && o.seeds === null ? e[2] : carry(st.infoHash, o.seeds)) / o.need : 0;
     /* whether it keeps up with its film, and why: 1 it does, 2 just, 3 it does not (src/core/best.c, best_verdict) */
     if (o.ease || few || e && e[3]) {
       o.lv = e && e[3] ? 3 : e && o.ease >= 1 ? 1 : few || o.ease < 1.3 ? 3 : o.ease < 2.5 ? 2 : 1;
       o.ver = (o.need ? 'Necesita ' + (o.need / 8).toFixed(1).replace('.', ',') + ' MB/s  ·  ' : '') + (e && e[3] ? 'aquí fue lenta la última vez' : e && o.ease >= 1 ? 'aquí fue bien' : few ? 'pocas semillas, se parará' : o.lv === 1 ? 'debería ir sin cortes' : o.lv === 2 ? 'va justa, puede pararse' : 'probablemente se pare');
-      o.score -= e && e[3] ? 60 : o.lv === 3 ? 45 : o.lv === 2 ? 15 : 0; if (o.lv === 1) o.score += e || o.seeds >= 50 ? 8 : 0;
+      o.score -= e && e[3] ? 60 : o.lv === 3 ? 45 : o.lv === 2 ? 15 : 0; if (o.lv === 1 && e) o.score += 6;
     } else if (gb > 12) { o.score -= 20; o.warn.push('grande para un torrent: puede cortarse'); } else if (gb > 6) o.score -= 5;
     if (o.res === 2160) o.score -= 8;
   }
@@ -680,9 +717,12 @@ function urlOf(st) {
   if (st.infoHash) return server() + '/' + String(st.infoHash).toLowerCase() + '/' + (st.fileIdx === undefined || st.fileIdx === null ? -1 : st.fileIdx);
   return null;
 }
+/* something in one of the person's languages that holds without stopping: then nothing in neither is pointed out */
+function ours(l) { return l.some(function (x) { return !x.j.no && x.j.lv !== 3 && x.j.rank < 3; }); }
+function bestOf(l) { var o = ours(l); return l.filter(function (x) { return !x.j.no && (!o || x.j.rank < 3); })[0] || l[0]; }
 /* of a list, the one least likely to stop and the one with the best picture (src/core/best.c, best_extremes) */
 function extremes(l) {
-  var f = null, q = null, can = [null, null], m, fm = 0; l.forEach(function (x) { var j = x.j, hi; if (j.no || j.tor && j.seeds !== null && j.seeds < 8) return;
+  var f = null, q = null, can = [null, null], m, fm = 0, no = ours(l); l = l.filter(function (x) { return !no || x.j.rank < 3; }); l.forEach(function (x) { var j = x.j, hi; if (j.no || j.tor && j.seeds !== null && j.seeds < 8) return;
     if (!q || j.q > q.j.q) q = x; hi = j.res === 2160 ? 1 : 0; if ((j.ease >= 0.8 || !j.ease && !j.tor) && (!can[hi] || j.q > can[hi].j.q)) can[hi] = x;
     if (j.res < 720 || !j.ease) return; m = Math.min(4, j.ease); if (!f || m > fm + 0.05 || m > fm - 0.05 && j.q > f.j.q) { fm = m; f = x; } });
   /* (one that can't keep up gives its place to another of its resolution that can) */
@@ -694,22 +734,31 @@ function streams(meta, vid, ep, at, noauto, cont) {
   screen(function (s) {
     var name = meta.name + (ep && meta.type !== 'movie' ? '  T' + epId(ep) + ' E' + epNo(ep) : ''), pn = el('div', 'panel', null, s.el), b = el('div', 'scroll', null, pn); s.up = 330; s.acc = (stack[stack.length - 2] || {}).acc; s.panel = 1;
     el('div', 'k', 'Fuentes', b); el('h1', '', name, b); var info = el('div', 'info', 'Buscando fuentes…', b), all = [], tor = 0, left, bad = [], res = 0, from = '', moved = 0, own = 0, went = noauto ? 1 : 0, dur = lengthOf(meta, vid), lst = lastOf(vid); cont = cont && lst;
-    var tabs = chips(b, [['Todos', '']], 0, pickFrom), rs = chips(b, [['Todas', 0], ['4K', 2160], ['1080p', 1080], ['720p', 720]], 0, function (x) { res = x; draw(1); }), g = group(b, '', 1); tabs.className += ' strip'; g.style.marginTop = '10px';
+    var tabs = chips(b, [['Todos', '']], 0, pickFrom), rs = chips(b, [['Todas', 0], ['4K', 2160], ['1080p', 1080], ['720p', 720]], 0, function (x) { res = x; draw(1); }), ls = group(b, 'chips langs'), lg = '', g = group(b, '', 1); tabs.className += ' strip'; g.style.marginTop = '10px';
+    /* the languages they name: all, the two first, then the ones with most, and those that say none */
+    function inLang(x) { return !lg || (lg === '-' ? !x.j.langs.length : x.j.langs.indexOf(lg) >= 0); }
+    function langTabs() {
+      var c = {}, l, f = s.focus, was = f && groupOf(f) === ls ? f._l : null; all.forEach(function (x) { (x.j.langs.length ? x.j.langs : ['-']).forEach(function (k) { c[k] = (c[k] || 0) + 1; }); });
+      l = Object.keys(c).filter(function (k) { return k !== '-'; }).sort(function (a, b) { function o(k) { return k === lang1() ? 1e6 : k === lang2() ? 1e5 : c[k]; } return o(b) - o(a); }).slice(0, 5); if (lg && lg !== '-' && l.indexOf(lg) < 0) l[l.length < 5 ? l.length : 4] = lg; if (c['-'] || lg === '-') l.push('-'); l.unshift('');
+      var key = l.join(); if (key === ls._key) return; ls._key = key; ls.textContent = ''; ls.style.display = l.length > 2 ? '' : 'none'; if (l.length < 3) { if (was !== null) s.focus = null; return; }
+      l.forEach(function (k) { var e = act(el('span', 'chip' + (k === lg ? ' on' : ''), !k ? 'Todos los idiomas' : k === '-' ? 'Sin indicar' : langSay(k), ls), function () { items(ls).forEach(function (q) { q.classList.remove('on'); }); e.classList.add('on'); ls._last = e; lg = k; draw(1); }); e._l = k; if (k === lg) ls._last = e; if (k === was) { s.focus = null; own = 1; focus(e, s); own = 0; } });
+      if (was !== null && !s.focus) { own = 1; focus(items(ls)[0], s); own = 0; }
+    }
     function pickFrom(x) { from = x; draw(1); }
     function tab(n) { var t = items(tabs).filter(function (q) { return q._n === n; })[0], c = all.filter(function (x) { return x.from === n; }).length; if (!t) { t = act(el('span', 'chip', '', tabs), function () { items(tabs).forEach(function (q) { q.classList.remove('on'); }); t.classList.add('on'); pickFrom(n); }); t._n = n; } t.textContent = n + ' ' + c; }
     var emb = ep && ep.streams || [], l = addons().filter(function (a) { return serves(a, 'stream', meta.type, vid); }); left = l.length;
     function add(list, n) { var had = all.length; list.forEach(function (st) { var u = urlOf(st); if (!u) { if (st.infoHash) tor++; return; } all.push({ st: st, url: u, j: judge(st, dur), from: n, n: all.length }); }); if (all.length > had) tab(n); }
     function go(x) { went = 1; play({ meta: meta, vid: vid, ep: ep, at: s.at === undefined ? at : s.at, src: x, title: name }); }
-    function facts(j) { return [j.res ? (j.res === 2160 ? '4K' : j.res + 'p') : '', j.gb ? j.gb.toFixed(1).replace('.', ',') + ' GB' : '', j.tor ? (j.seeds !== null ? j.seeds + (j.seeds === 1 ? ' semilla' : ' semillas') : 'Torrent') : ''].filter(Boolean).join('  ·  '); }
+    function facts(j) { return [j.langs.length ? j.langs.slice(0, 4).map(function (l) { return { spa: 'ES', eng: 'EN', fre: 'FR', ger: 'DE', por: 'PT', jpn: 'JA', kor: 'KO', chi: 'ZH', dut: 'NL', oth: '…' }[l] || l.slice(0, 2).toUpperCase(); }).join(' ') : '', j.res ? (j.res === 2160 ? '4K' : j.res + 'p') : '', j.gb ? j.gb.toFixed(1).replace('.', ',') + ' GB' : '', j.tor ? (j.seeds !== null ? j.seeds + (j.seeds === 1 ? ' semilla' : ' semillas') : 'Torrent') : ''].filter(Boolean).join('  ·  '); }
     function draw(keepOn) {
-      if (s.dead) return; all.sort(function (a, b) { return b.j.score - a.j.score || a.n - b.n; });
-      var f = s.focus, inList = f && groupOf(f) === g, keep = inList && f._x, kp = inList && f._pin, want = null, show = all.filter(function (x) { return (!from || x.from === from) && (!res || x.j.res === res); }); g.textContent = ''; if (inList) s.focus = null;
-      function notes(x, r) { if (x.j.ver) { var v = el('div', 'ver v' + x.j.lv, null, r); el('span', 'dot', ['✓', '!', '✕'][x.j.lv - 1], v); v.appendChild(document.createTextNode(x.j.ver)); } if (x.j.warn.length) el('div', 'warn', x.j.warn.join(' · '), r); }
+      if (s.dead) return; all.sort(function (a, b) { return b.j.score - a.j.score || a.n - b.n; }); langTabs();
+      var f = s.focus, inList = f && groupOf(f) === g, keep = inList && f._x, kp = inList && f._pin, want = null, show = all.filter(function (x) { return (!from || x.from === from) && (!res || x.j.res === res) && inLang(x); }); g.textContent = ''; if (inList) s.focus = null;
+      function notes(x, r) { var v; if (x.j.ver) { v = el('div', 'ver v' + x.j.lv, null, r); el('span', 'dot', ['✓', '!', '✕'][x.j.lv - 1], v); v.appendChild(document.createTextNode(x.j.ver)); } if (x.j.aud) { v = el('div', 'ver v' + x.j.aud, null, r); el('span', 'dot', x.j.aud === 3 ? '✕' : '✓', v); v.appendChild(document.createTextNode(x.j.audSay)); } if (x.j.warn.length) el('div', 'warn', x.j.warn.join(' · '), r); }
       function pin(k, name, x) { var t = act(el('div', 'item srctop', null, g), function () { go(x); }), h = el('div', 't', null, t); t._pin = k; icon(k === 'last' ? 'restart' : 'play', h); h.appendChild(document.createTextNode(name)); el('div', 'd', [facts(x.j), x.from].filter(Boolean).join('  ·  '), t); notes(x, t); if (moved || keepOn ? kp === k : !want && !(k === 'last' && slow && best)) want = t; last = t; }
-      var last = null, u = lastOf(vid), best = show[0], e = extremes(show), up = u && !from && !res && mine(u), slow = up && up.j.tor && (seenOf(up.st.infoHash) || [])[3];
+      var last = null, u = lastOf(vid), best = show.length ? bestOf(show) : null, e = extremes(show), up = u && !from && !res && !lg && mine(u), slow = up && up.j.tor && (seenOf(up.st.infoHash) || [])[3];
       /* nothing of a worse picture is offered over what the person chose, nor anything as heavy when that one stopped here */
       function less(x) { return up && x && (x.j.q <= up.j.q + 1 || slow && x.j.tor && x.j.need >= up.j.need * 0.75); }
-      if (up && best && sameSrc(best.st, up.st) || less(best)) best = null; if (up) pin('last', 'Reanudar la última fuente', up); if (e.qual && less(e.qual)) e.qual = null; if (up && e.fast && (sameSrc(e.fast.st, up.st) || slow && e.fast.j.tor && e.fast.j.need >= up.j.need * 0.75)) e.fast = null; if (up && e.qual && sameSrc(e.qual.st, up.st) || e.qual && e.qual.j.lv === 3) e.qual = null;
+      if (up && best && sameSrc(best.st, up.st) || (slow ? up && best && best.j.tor && best.j.need >= up.j.need * 0.75 : less(best))) best = null; if (up) pin('last', 'Reanudar la última fuente', up); if (e.qual && less(e.qual)) e.qual = null; if (up && e.fast && (sameSrc(e.fast.st, up.st) || slow && e.fast.j.tor && e.fast.j.need >= up.j.need * 0.75)) e.fast = null; if (up && e.qual && sameSrc(e.qual.st, up.st) || e.qual && e.qual.j.lv === 3) e.qual = null;
       if (best) pin('best', 'La mejor para esta TV' + (e.fast === best ? '  ·  La que menos se parará' : '') + (e.qual === best ? '  ·  La mejor calidad' : ''), best);
       if (e.fast && e.fast !== best) pin('fast', 'La que menos se parará' + (e.qual === e.fast ? ' y la de mejor calidad' : ''), e.fast); if (e.qual && e.qual !== best && e.qual !== e.fast) pin('qual', 'La mejor calidad', e.qual);
       if (last) last.style.marginBottom = '26px';
@@ -726,7 +775,7 @@ function streams(meta, vid, ep, at, noauto, cont) {
     function resume() { setTimeout(function () { if (went || moved || s.dead || top() !== s || P) return; go(mine(lst)); }, 0); }
     s.again = function () { all.forEach(function (x) { x.j = judge(x.st, dur); }); draw(); };
     /* "Reproducir la mejor fuente directamente": once every addon has answered, or eight seconds after opening */
-    function auto() { if (went || moved || s.dead || top() !== s || P || cont || !get('auto', false) || !all.length) return; go(all[0]); }
+    function auto() { if (went || moved || s.dead || top() !== s || P || cont || !get('auto', false) || !all.length) return; go(bestOf(all)); }
     setTimeout(function () { if (cont) resume(); else auto(); }, 8000);
     s.onfocus = function () { if (!own) moved = 1; };
     add(emb, 'Addon'); draw();
@@ -839,7 +888,7 @@ function open(url, at) {
     AV.prepareAsync(function () {
       if (!live()) return; clearTimeout(P.openT);
       try { P.dur = AV.getDuration() || 0; } catch (e) {} var short = P.dur > 0 && at > P.dur + 60000; if (short) P.owed = at; if (P.dur && at > P.dur - 15000) at = 0; /* (short: a notice in the film's place, "downloading...": the place is still owed) */
-      function go() { if (!live() || P.ready) return; P.ready = true; P.okAt = P.calm = Date.now(); if (P.tor && !P.tor.on) P.tor.on = P.okAt; if (!short) keepLast(P.o); try { AV.play(); } catch (e) { fail(e); return; } try { AV.setSilentSubtitle(true); } catch (e) {} dressed(); spin(null); osd(); }
+      function go() { if (!live() || P.ready) return; P.ready = true; P.okAt = P.calm = Date.now(); if (P.tor && !P.tor.on) P.tor.on = P.okAt; if (!short) keepLast(P.o); try { AV.play(); } catch (e) { fail(e); return; } try { AV.setSilentSubtitle(true); } catch (e) {} dressed(); spin(null); osd(); var h = P; setTimeout(function () { hearTracks(h, 0); }, 1500); }
       /* refused, or no answer: it plays from the start, one more jump is tried, and the place is still owed */
       function stay() { if (!live() || P.ready) return; P.owed = at; go(); setTimeout(function () { if (!live() || !owed() || P.seek !== null) return; try { AV.seekTo(at, function () { if (live()) P.owed = 0; }, sorry); } catch (e) { sorry(); } }, 4000); }
       function sorry() { if (live() && owed()) toast('Esta fuente no deja saltar a ' + when(at) + '. Elige otra en Fuentes y seguirá ahí'); }
@@ -926,7 +975,8 @@ function subLoad(u) { var me = P; subOff(); P.sub = u; xhr('GET', u.url, null, f
 function full(s, cls) { s.el.className += ' ' + (cls || 'glow'); var v = el('div', '', null, s.el); v.style.cssText = 'position:absolute;left:0;top:0;width:1920px;height:1080px;overflow:hidden'; var b = el('div', 'scroll', null, v); b.style.paddingTop = '60px'; return b; }
 function toggle(g, t, d, key, def, fn) { var o = el('div', 'opt', null, g), w; el('div', '', t, o); if (d) el('div', 'd', d, o); w = el('span', 'sw' + (get(key, def) ? ' on' : ''), null, o); el('i', '', null, w); return act(o, function () { var v = !get(key, def); set(key, v); w.classList[v ? 'add' : 'remove']('on'); if (fn) fn(v); }); }
 var SETS = [
-  ['set_play', 'Reproducción', function (s, b) { var g = group(b, '', 1); toggle(g, 'Reproducir la mejor fuente directamente', 'Al darle a Reproducir empieza sola la que mejor va en esta TV, sin enseñar la lista. Desde el reproductor puedes cambiarla', 'auto', false); return [g]; }],
+  ['set_play', 'Reproducción', function (s, b) { var g = group(b, '', 1); toggle(g, 'Reproducir la mejor fuente directamente', 'Al darle a Reproducir empieza sola la que mejor va en esta TV, sin enseñar la lista. Desde el reproductor puedes cambiarla', 'auto', false);
+    var lr = act(row1(g, 'Idioma de las fuentes', 'Mandan la calidad y que no se pare. Entre parecidas gana la que tenga este idioma, aunque lleve más', langSay(lang1())), function () { set('lang1', lang2()); lr.lastChild.textContent = langSay(lang1()); }); return [g]; }],
   ['set_net', 'Bloqueos (Cloudflare)', function (s, b) {
     el('div', 'note', 'Cloudflare WARP abre lo que bloquea tu operadora. Es gratis y no hay que instalar nada. Vale para addons, carteles y enlaces directos; los torrents van por la conexión de casa.', b);
     var g = group(b, '', 1), modes = [['auto', 'Solo si algo no responde', 'Recomendado'], ['always', 'Siempre', 'Más lento'], ['off', 'Apagado', '']], mark = function () { items(g).forEach(function (o, i) { o.lastChild.textContent = modes[i][0] === warpMode() ? '●' : ''; }); };
@@ -1023,6 +1073,6 @@ document.addEventListener('visibilitychange', function () {
 });
 ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaRewind', 'MediaFastForward', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].forEach(function (n) { try { window.tizen.tvinputdevice.registerKey(n); } catch (e) {} });
 window.onerror = function (m, f, l) { toast('Error: ' + m + ' (' + l + ')'); };
-window.SB = { parseSubs: parseSubs, judge: judge, serves: serves, forKids: forKids, forKidsCm: forKidsCm, state: function () { return { P: P, stack: stack, lib: lib, people: people() }; } };
+window.SB = { parseSubs: parseSubs, judge: judge, heard: heard, bestOf: bestOf, serves: serves, forKids: forKids, forKidsCm: forKidsCm, state: function () { return { P: P, stack: stack, lib: lib, people: people() }; } };
 start();
 })();

@@ -1089,17 +1089,34 @@ static void aud_label(const VidTrack *t, char *out, size_t cap) { /* "AC3 5.1" *
 /* Original (Settings > Audio): the track in the title's original language (TMDB's), when the file has one and it is
    not the one playing; the file's own choice otherwise. Asked while the tracks come, until it is known */
 static int aud_original_mode(void) { return !strcmp(store_get("defaultAudioTrack", "orig"), "orig") || strcmp(store_get("enableDefaultAudioTrack", "false"), "true"); }
+/* (Stremio Claude) the original can't be told, or isn't in the file, and what plays is in neither of the person's two
+   languages (a file with Russian first and English after): the first of the two that is there. 1 when it was put */
+static int aud_ours(const VidTrack *ts, int n) {
+  int cur = video_audio_current(); best_langs_load();
+  for (int i = 0; i < n; i++) if (ts[i].idx == cur || (cur < 0 && !i)) { const char *c = best_lang_tag(ts[i].lang); if (!c || !strcmp(c, best_lang_code(best_lang_first(0))) || !strcmp(c, best_lang_code(best_lang_first(1)))) return 0; }
+  for (int k = 0; k < 2; k++) { const char *w = best_lang_code(best_lang_first(k)); int p = -1; if (!*w) continue;
+    for (int i = 0; i < n; i++) { const char *c = best_lang_tag(ts[i].lang); if (c && !strcmp(c, w) && (p < 0 || (aud_bad(&ts[p]) && !aud_bad(&ts[i])))) p = i; }
+    if (p >= 0) { set_audio(ts[p].idx); fprintf(stderr, "[audio] in neither of the two languages: the %s track (%d of %d)\n", w, p + 1, n); return 1; } }
+  return 0; }
 static void auto_audio_original(void) {
   if (P.isTrailer || !aud_original_mode()) { P.autoAudDone = 1; subs_reeval_for_audio(); return; }
   const char *ol = tmdb_orig_lang(P.id); if (!ol) return; /* (still asked: again in a moment) */
-  if (!*ol) { P.autoAudDone = 1; fprintf(stderr, "[audio] Original: the title's language isn't known, the file's own track\n"); subs_reeval_for_audio(); return; }
   VidTrack ts[16]; int n = aud_list(ts, 16); if (!n) return; /* (the tracks not listed yet) */
+  if (!*ol) { P.autoAudDone = 1; if (aud_ours(ts, n)) return; fprintf(stderr, "[audio] Original: the title's language isn't known, the file's own track\n"); subs_reeval_for_audio(); return; }
   AudInfo ai[16]; MkvAudio ma[16]; int m = mkv && mkv_listed(mkv) ? mkv_audio_tracks(mkv, ma, 16) : 0;
   for (int i = 0; i < n; i++) { ai[i].lang = ts[i].lang; ai[i].name = ts[i].name[0] ? ts[i].name : m == n ? ma[i].name : ""; ai[i].def = m == n ? ma[i].def : 0; ai[i].bad = aud_bad(&ts[i]); }
   int pick = aud_pick_original(ol, ai, n, subs_lang_match); P.autoAudDone = 1;
-  if (pick < 0) { fprintf(stderr, "[audio] Original: no %s track in this file, its own stays\n", ol); subs_reeval_for_audio(); return; }
+  if (pick < 0) { if (aud_ours(ts, n)) return; fprintf(stderr, "[audio] Original: no %s track in this file, its own stays\n", ol); subs_reeval_for_audio(); return; }
   if (ts[pick].idx == video_audio_current()) { fprintf(stderr, "[audio] Original: %s already plays (%d of %d)\n", ol, pick + 1, n); subs_reeval_for_audio(); return; }
   set_audio(ts[pick].idx); fprintf(stderr, "[audio] Original: the %s track (%d of %d: %s)\n", ol, pick + 1, n, ai[pick].name); }
+/* (Stremio Claude) the languages this file really has, kept for the lists (best_audio_learn): once its tracks are listed and
+   each one says its own. One that doesn't tells nothing */
+static void learn_langs(void) {
+  static char done[sizeof P.st.url], cur[sizeof P.st.url]; static double at, t0; double t = now_(); if (P.isTrailer || !P.st.url[0] || !strcmp(P.type, "tv") || !strcmp(P.type, "channel") || !strcmp(P.type, "events") || !strcmp(done, P.st.url)) return;
+  if (strcmp(cur, P.st.url)) { snprintf(cur, sizeof cur, "%s", P.st.url); t0 = t; } if (t - at < 1) return; at = t; if (t - t0 > 60) { snprintf(done, sizeof done, "%s", P.st.url); return; }
+  VidTrack ts[16]; int n = aud_list(ts, 16); if (!n) return; char b[80] = ""; size_t o = 0;
+  for (int i = 0; i < n; i++) { const char *c = best_lang_tag(ts[i].lang); if (!c) return; if (strstr(b, c)) continue; if (o + 5 < sizeof b) o += (size_t)snprintf(b + o, sizeof b - o, "%s%s", o ? "+" : "", c); }
+  snprintf(done, sizeof done, "%s", P.st.url); best_audio_learn(&P.st, b); }
 static void auto_audio(void) {
   if (P.autoAudDone) return; const char *want = aud_want(), *an = js_str(show_pref(), "an", ""); if (!*want) { auto_audio_original(); return; } /* (this show's own, else the settings'; neither: Original) */
   VidTrack ts[16]; int n = aud_list(ts, 16); if (!n) return; int pick = -1;
@@ -1891,6 +1908,7 @@ static void src_best(void) { const Stream *all[600], *pick[3]; int gi[600], ii[6
   best_beside(all, n, best_dur(P.meta, P.type), NULL, -1, own, own && own->p2p && p2p_struggling(), pick);
   for (int k = 0; k < n; k++) { if (all[k] == pick[0]) { P.srcs.bg = gi[k]; P.srcs.bi = ii[k]; } for (int j = 0; j < 2; j++) if (all[k] == pick[j + 1]) { P.srcs.pn[j][0] = gi[k]; P.srcs.pn[j][1] = ii[k]; } } }
 static void on_src_part(StreamGroup *g, int gi, void *ud) { (void)gi; int k = P.open ? src_find((unsigned)(uintptr_t)ud) : -1; if (k < 0) { free(g->items); return; } /* a list for a tray since closed: dropped */
+  best_sort(g->items, g->n, best_dur(P.meta, P.type)); /* (Stremio Claude) the best for this TV on top */
   free(P.srcs.g[k].items); free(P.srcs.g[k].f); P.srcs.g[k].items = g->items; P.srcs.g[k].n = g->n; P.srcs.g[k].nf = 0; P.srcs.g[k].f = calloc(g->n ? g->n : 1, sizeof(BestFacts)); /* the list is ours now; its streams are read a few a frame (src_tick) */
   if (!P.srcs.g[k].f) { free(g->items); P.srcs.g[k].items = NULL; P.srcs.g[k].n = 0; } }
 /* an addon whose streams have all been read: shown (its rows fade in where the waiting ones were), the best fit again */
@@ -1905,7 +1923,7 @@ static void src_tick(float dt) { int budget = 12, dm = -1;
     if (g->came && g->st == 1 && g->nf >= g->n) src_shown(k); } }
 static void src_ask(int k) { if (k < 0 || k >= P.srcs.ng || P.srcs.g[k].st) return; P.srcs.g[k].st = 1; if (!++srcAsk) ++srcAsk; P.srcs.g[k].tok = srcAsk;
   sb_streams_one(P.type, P.srcs.vid, k, on_src_part, on_src_done, (void *)(uintptr_t)srcAsk); } /* (an addon that is gone answers at once: empty) */
-static void srcs_begin(const char *vid) {
+static void srcs_begin(const char *vid) { best_langs_load();
   if (P.srcs.on && !strcmp(P.srcs.vid, vid)) return; srcs_free(); snprintf(P.srcs.vid, sizeof P.srcs.vid, "%s", vid); P.srcs.on = 1;
   char names[SRC_G][96]; int n = sb_stream_addons(P.type, vid, names, SRC_G);
   for (int i = 0; i < n; i++) { snprintf(P.srcs.g[i].name, sizeof P.srcs.g[i].name, "%s", names[i][0] ? names[i] : T("Addon")); mo_set(&P.srcs.g[i].ia, 1); } P.srcs.ng = n;
@@ -3109,6 +3127,7 @@ void player_tick(float dt) {
   if (P.started && !P.ldd && dur() > 0) P.ldd = 1; /* the length is known: the loading line fades before the picture comes */
   /* the art stays until the picture really runs: the resume jump is made behind it, and it fades only once playing has
      been steady for a moment (never a frozen first frame, then a spinner) */
+  if (P.liveT0) learn_langs();
   if (P.liveT0 && !P.autoAudDone && now_() - P.liveT0 < 15) { static double aAt; if (now_() - aAt > 0.5) { aAt = now_(); auto_audio(); } } /* (the player may list the file's tracks a moment after the first picture: asked again until it has, 15 s at most) */
   if (!P.live && P.started && video_live()) { /* (P.started: this title's own stream asked for, as start_video says; before it, a picture still running is another's: Home's trailer while the best stream is chosen) */
     if (!P.liveT0) { P.liveT0 = now_(); P.steadyAt = 0; apply_aspect(); try_resume(); auto_audio(); load_emb_tracks(); }
