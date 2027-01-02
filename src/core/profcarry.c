@@ -21,6 +21,7 @@ copy, with your own key, is welcome.
 #include "core/net.h"
 #include <SDL2/SDL.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -79,7 +80,7 @@ static cJSON *old_unwrap(const cJSON *item, char *name, size_t cap) {
 typedef struct Job { struct Job *next; int write; char key[200]; cJSON *items; } Job; /* write: items [[name, payload|null, iso]...]; read: the account's items */
 typedef struct Res { struct Res *next; char name[200]; cJSON *v; } Res;
 static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t qcv = PTHREAD_COND_INITIALIZER;
-static Job *jobs, **jobsTail = &jobs; static Res *res; static int worker;
+static Job *jobs, **jobsTail = &jobs; static Res *res; static int worker, working; static pthread_cond_t idleCv = PTHREAD_COND_INITIALIZER; static unsigned ag; /* working: a job taken and not done; ag: bumps with the account (an answer for the one before is dropped) */
 /* nothing is written before the account's own entries were read once (and merged) this session: a start that wrote
    first (offline, or before the library's first answer) put a list holding only this device's main over the
    account's, the other profiles gone from it for every device that comes later. A write the account did not take is
@@ -90,7 +91,7 @@ static void put(const char *key, cJSON *changes) { if (!key[0] || !cJSON_GetArra
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", key); cJSON_AddStringToObject(o, "collection", "libraryItem"); cJSON_AddItemToObject(o, "changes", changes);
   char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/datastorePut", body, on_put, NULL); free(body); }
 static void *work(void *u) { (void)u;
-  for (;;) { pthread_mutex_lock(&qmu); while (!jobs) pthread_cond_wait(&qcv, &qmu); Job *j = jobs; jobs = j->next; if (!jobs) jobsTail = &jobs; pthread_mutex_unlock(&qmu);
+  for (;;) { pthread_mutex_lock(&qmu); working = 0; pthread_cond_broadcast(&idleCv); while (!jobs) pthread_cond_wait(&qcv, &qmu); working = 1; Job *j = jobs; jobs = j->next; if (!jobs) jobsTail = &jobs; pthread_mutex_unlock(&qmu);
     const cJSON *e;
     if (j->write) { cJSON *ch = cJSON_CreateArray();
       cJSON_ArrayForEach(e, j->items) { const char *nm = cJSON_GetArrayItem(e, 0)->valuestring, *iso = cJSON_GetArrayItem(e, 2)->valuestring; const cJSON *pl = cJSON_GetArrayItem(e, 1);
@@ -124,7 +125,7 @@ static void take(const char *name, const cJSON *p) {
   else if (!strncmp(name, nm_pref(), lp)) took += profsync_merge_bundle(name + lp, p, NULL);
   else if (!strncmp(name, nm_lib(), ll)) { char pid[16]; const char *c = strchr(name + ll, ':'); if (!c || c - (name + ll) >= (int)sizeof pid) return; snprintf(pid, sizeof pid, "%.*s", (int)(c - (name + ll)), name + ll);
     cJSON *a = cJSON_CreateArray(); cJSON_AddItemToArray(a, cJSON_Duplicate(p, 1)); took += profsync_plib_take(pid, a); cJSON_Delete(a); } }
-static void on_get(int st, const unsigned char *b, size_t n, void *ud) { (void)n; (void)ud; cJSON *j = st == 200 ? net_json(b) : NULL; const cJSON *r = cJSON_GetObjectItemCaseSensitive(j, "result"), *it; took = 0;
+static void on_get(int st, const unsigned char *b, size_t n, void *ud) { (void)n; if ((unsigned)(uintptr_t)ud != ag) return; cJSON *j = st == 200 ? net_json(b) : NULL; const cJSON *r = cJSON_GetObjectItemCaseSensitive(j, "result"), *it; took = 0;
   cJSON *sealed = cJSON_CreateArray();
   cJSON_ArrayForEach(it, r) { const cJSON *id = cJSON_GetObjectItemCaseSensitive(it, "_id"); if (!cJSON_IsString(id)) continue; char nm[200];
     if (!strncmp(id->valuestring, old_prefix(), 7)) { cJSON *v = old_unwrap(it, nm, sizeof nm); /* (from before the seal: merged, then emptied) */
@@ -138,7 +139,14 @@ void profcarry_fetch(void) {
   for (int i = 0; i < nseen; i++) if (seen[i].mt > seen[i].got) { cJSON_AddItemToArray(ids, cJSON_CreateString(seen[i].id)); seen[i].got = seen[i].mt; if (++n == 100) break; }
   if (!n) { gotOnce = 1; cJSON_Delete(ids); return; } /* (read already, or none there: writing may start) */
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", sb_auth_key()); cJSON_AddStringToObject(o, "collection", "libraryItem"); cJSON_AddItemToObject(o, "ids", ids); cJSON_AddBoolToObject(o, "all", 0);
-  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/datastoreGet", body, on_get, NULL); free(body); }
+  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/datastoreGet", body, on_get, (void *)(uintptr_t)ag); free(body); }
+
+/* (Stremio Claude, core/accounts.c) another account is about to come: what is queued is sealed with this one's key and
+   sent with its session, then nothing of it is left here */
+void profcarry_settle(void) {
+  pthread_mutex_lock(&qmu); while (worker && (jobs || working)) pthread_cond_wait(&idleCv, &qmu); Res *r = res; res = NULL; readsPending = 0; pthread_mutex_unlock(&qmu);
+  while (r) { Res *nx = r->next; cJSON_Delete(r->v); free(r); r = nx; }
+  ag++; nseen = 0; gotOnce = 0; migrate = 0; cJSON_Delete(blank); blank = NULL; writeFailed = writeTaken = 0; }
 
 /* ---- writing ---- */
 static unsigned fnv(const char *s) { unsigned h = 2166136261u; for (; s && *s; s++) h = (h ^ (unsigned char)*s) * 16777619u; return h; }
@@ -160,7 +168,7 @@ void profcarry_tick(void) {
     while (r) { Res *nx = r->next; took = 0; take(r->name, r->v); t += took; cJSON_Delete(r->v); free(r); r = nx; }
     if (t) { CLOG("[carry] %d changes\n", t); profcarry_applied(); } }
   if (!profcarry_on() || !profiles_on() || !sb_signed_in()) return;
-  { static char who[64]; const char *me = sb_user_id(); if (me && strcmp(who, me)) { snprintf(who, sizeof who, "%s", me); listSent = 0; memset(sent, 0, sizeof sent); nsent = 0; pending = 1; gotOnce = 0; sent_load(); } } /* (this account's record, again when the account changes) */
+  { static char who[64]; static unsigned whoAg; const char *me = sb_user_id(); if (me && (strcmp(who, me) || whoAg != ag)) { snprintf(who, sizeof who, "%s", me); whoAg = ag; listSent = 0; memset(sent, 0, sizeof sent); nsent = 0; pending = 1; gotOnce = 0; sent_load(); } } /* (this account's record, again when the account changes) */
   if (migrate) { migrate = 0; listSent = 0; memset(sent, 0, sizeof sent); nsent = 0; pending = 1; changedAt = SDL_GetTicks() - 3000; } /* (entries from before the seal were read: all of it written sealed now) */
   { static Uint32 retryAt; if (writeFailed) { writeFailed = 0; listSent = 0; memset(sent, 0, sizeof sent); nsent = 0; pending = 1; sent_save(); retryAt = SDL_GetTicks() + 60000; CLOG("[carry] the account did not take a write: written again in a minute\n"); }
     if (retryAt && SDL_GetTicks() < retryAt) return; retryAt = 0; } /* (offline: once a minute, not every few seconds) */

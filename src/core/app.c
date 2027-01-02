@@ -26,6 +26,7 @@
 #include "ui/glass.h"
 #include "screens/welcome.h"
 #include "screens/whos.h"
+#include "screens/accountsui.h"
 #include "ui/face.h"
 #include "core/profiles.h"
 #include "ui/gfx.h"
@@ -917,6 +918,7 @@ void app_go(Scr s, const void *params, int noStack) {
   text_gc();
   topnav_paint();
 }
+void app_forget_back(void) { nback = 0; colorFromSet = 0; }
 void app_back(void) {
   if (topNav.want >= 0) { topnav_flush(1); Scr cur = (SCR == SCR_DETAIL || SCR == SCR_SIM) ? SCR_HOME : SCR; for (int j = 0; j < NAV_FACE; j++) if (chipScr(j) == cur) topNav.idx = j; topnav_paint(); return; } /* Back while the pill travels: it returns */
   if (app_overlay) { app_overlay->key(K_BACK); return; }
@@ -1275,7 +1277,7 @@ void app_tick(float dt) {
   accent_tick(dt); tint_tick(); toast_tick(dt); clock_tick(); if (SCR == SCR_LOGIN || splash_signed_in()) login_glow_bake(); /* (the sign-in's glass: the glows under it) */ amb_bake(); topnav_tick(dt); bg_tick(dt); lg_tick(); sync_tick(); scrobble_tick(); tw_tick(); live_tick(); update_tick(dt); best_tick();
   curKey = 0; /* (a page switch later in the frame is not a key's) */
   { extern void taste_tick(int); taste_tick(player_open()); } /* (Taste: a build when due, its answers taken) */
-  btr_tick(dt); lpk_tick(dt); { extern void profiles_tick(void), profcarry_tick(void), face_tick(float); profiles_tick(); profcarry_tick(); face_tick(dt); } whos_tick(); welcome_tick(); { extern void supportcard_tick(void), crashcard_tick(void); supportcard_tick(); crashcard_tick(); } lift_tick(dt); if (!whos_covers()) tabs_warm_tick(); /* (the other tabs made once the profiles page has gone: its first seconds stuttered under them) */
+  btr_tick(dt); lpk_tick(dt); { extern void profiles_tick(void), profcarry_tick(void), face_tick(float); profiles_tick(); profcarry_tick(); face_tick(dt); } accts_tick(); whos_tick(); welcome_tick(); { extern void supportcard_tick(void), crashcard_tick(void); supportcard_tick(); crashcard_tick(); } lift_tick(dt); if (!whos_covers()) tabs_warm_tick(); /* (the other tabs made once the profiles page has gone: its first seconds stuttered under them) */
   { static int greeted; if (!greeted && app_splash_done) { greeted = 1; sound_play(SND_START); } } /* start-up: one very faint sound */
   { static int wasP, wasQ; int po = player_open(); if (po != wasP) { wasP = po; if (po) sound_play(SND_PLAY); }
     int q = po && !player_page_morphing(); if (q != wasQ) { wasQ = q; sound_quiet(q); } { extern int hub_on(void); sound_keep(hub_on() && !po); } } /* into the player: one faint sound, then the film has the audio alone (let go once a preview has grown: closing the sound device mid-move cost the TV a frame) */

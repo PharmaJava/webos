@@ -87,6 +87,11 @@ Regla: **cada fallo nuevo se apunta aquí** (qué pasó y cómo evitarlo), en el
   y luego español) desempata entre parecidas, y sólo lo que no tiene ninguno de los dos baja al final. Ver `best_sort` y `lang_sc`.
 - **Samsung 2017: avanzar dos veces seguidas volvía al principio** (hasta 0.3.0): la respuesta de un salto anterior borraba el nuevo.
   Las respuestas del reproductor, de la cuenta y de los addons se comprueban contra la película, el perfil y la cuenta de ese momento.
+- **Cosas de una cuenta en otra** (hasta 1.8.0): al cerrar sesión se quedaban listas y gustos, y entrar con otra cuenta tras caducar la sesión mezclaba las bibliotecas.
+  Desde la 1.9.0 todo cambio de cuenta pasa por `src/core/accounts.c` (`acct_signed_in`, `acct_use`, `acct_leave`, `acct_remove`): una clave nueva que sea de la
+  cuenta va en `is_acct_key`, y toda respuesta de red que se guarde comprueba `acct_gen()`. Nunca guardar la `authKey` antes de saber de quién es
+  (`getUser`). `tests/accounts/run.sh` lo comprueba, también con la luz cortada a mitad.
+- **Dos funciones con el mismo nombre en `samsung2017/app/app.js`** (visto antes de publicar la 0.9.0): la segunda anula a la primera sin avisar. `tests/run.js` lo mira ahora.
 - **Respuestas sin comprobar**: antes de decir que algo falta o está hecho, mirarlo (se dijo que el PR a Stremio Origin
   no llevaba el arreglo del salvapantallas y sí lo llevaba).
 - **«Buscando pares…» para siempre a los pocos minutos** (motor, hasta 1.7.6): en un torrent híbrido (huellas v1 y v2) la
