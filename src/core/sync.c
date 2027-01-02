@@ -43,6 +43,7 @@ void sync_init(void) {
   SDL_AddEventWatch(on_event, NULL);
 }
 static void on_notify(void) { board_invalidate(); if (!rebuildWanted) { rebuildWanted = 1; rebuildSince = app_now(); } } /* new episodes or what is coming changed: the rows again, in a pause */
+void sync_restart(void) { libBoot = addonBoot = 0; bootAt = app_now(); rebuildWanted = 0; }
 void sync_tick(void) {
   double now = app_now();
   if (!profiles_active()) return;

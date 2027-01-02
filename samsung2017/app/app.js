@@ -2,7 +2,7 @@
    Chromium 47: ES5 only (tests/run.sh checks it). Films play in Samsung's own player (webapis.avplay). */
 (function () {
 'use strict';
-var VERSION = '0.8.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
+var VERSION = '0.9.0', API = 'https://api.strem.io/api/', LINK = 'https://link.stremio.com/api/';
 var D = window.SBD, AV = null; try { AV = window.webapis && window.webapis.avplay || null; } catch (e) {}
 function $(id) { return document.getElementById(id); }
 function noop() {}
@@ -67,6 +67,7 @@ function json(method, url, body, cb, ms) {
 function api(name, body, cb) {
   body.authKey = get('key', null);
   json('POST', API + name, body, function (err, j) {
+    if (get('key', null) !== body.authKey) return; /* another account came meanwhile: this answer is the other one's */
     var e = j && j.error;
     if (e && (e.code === 1 || /session does not exist/i.test(e.message || ''))) { signedOut('La sesión ha terminado. Vuelve a entrar.'); return; }
     cb(err || (e && (e.message || 'Error')) || null, j && j.result);
@@ -189,7 +190,7 @@ function whos(edit) {
     s.el.className += ' whos'; s.who = 1; el('div', 'q', edit ? 'Editar perfiles' : '¿Quién está viendo?', s.el); var p = people(), g = group(s.el, 'faces');
     p.list.forEach(function (x) { var w = act(el('div', 'who' + (x.id === p.active ? ' def' : ''), null, g), function () { if (edit) guard(function () { if (x.pin && !people().list[0].pin) askPin('PIN de ' + x.name, x, function () { editor(x); }); else editor(x); }); else choose(x); }); var f = face(x, w); if (edit) f.appendChild(pen()); else if (x.pin) f.appendChild(lock()); el('div', 'l', x.name, w); if (x.kids) el('div', 'kidt', 'INFANTIL', w); });
     if (p.list.length < 5) { var a = act(el('div', 'who', null, g), function () { guard(function () { editor(null); }); }); icon('plus', a, 'add').style.display = 'block'; el('div', 'l', 'Añadir', a); }
-    var u = group(s.el, 'under'); act(el('span', 'btn', edit ? 'Listo' : 'Editar perfiles', u), function () { whos(!edit); }); s.onroot = function () { if (edit) { whos(); return true; } if (s.from && !me().pin) { board('home'); return true; } return false; }; s.from = chosen; s.onback = function () { whos(edit); };
+    var u = group(s.el, 'under'); act(el('span', 'btn', edit ? 'Listo' : 'Editar perfiles', u), function () { whos(!edit); }); if (!edit) act(el('span', 'btn', 'Cambiar de cuenta', u), function () { accounts(); }); s.onroot = function () { if (edit) { whos(); return true; } if (s.from && !me().pin) { board('home'); return true; } return false; }; s.from = chosen; s.onback = function () { whos(edit); };
   }, true);
 }
 function pen() { var u = el('u'); u.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zM20.7 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>'; return u; }
@@ -203,14 +204,58 @@ function choose(x) {
 }
 var wrong = get('wrong', 0), shutTill = Math.min(get('shut', 0), Date.now() + 30000);
 function misses(n) { wrong = n; if (n >= 5) { wrong = 0; shutTill = Date.now() + 30000; set('shut', shutTill); } set('wrong', wrong); }
-function askPin(title, x, fn) { pinPad(title, function (v, bad) { if (Date.now() < shutTill) { bad('Espera ' + Math.ceil((shutTill - Date.now()) / 1000) + ' s'); return; } var a = x.pin.split('$'); if (hashPin(a[0], v) === a[1]) { misses(0); back(); fn(); } else { misses(wrong + 1); bad('PIN incorrecto'); } }); }
-function pinPad(title, cb) {
+function askPin(title, x, fn, lost) { pinPad(title, function (v, bad) { if (Date.now() < shutTill) { bad('Espera ' + Math.ceil((shutTill - Date.now()) / 1000) + ' s'); return; } var a = x.pin.split('$'); if (hashPin(a[0], v) === a[1]) { misses(0); back(); fn(); } else { misses(wrong + 1); bad('PIN incorrecto'); } }, false, lost); }
+/* must: no way back without one. lost: a button under it for who forgot the PIN */
+function pinPad(title, cb, must, lost) {
   screen(function (s) {
     s.el.className += ' whos'; var q = el('div', 'q', title, s.el), w = el('div', 'pin', null, s.el), d = el('div', 'dots', '', w), v = '', box = group(w, 'pinbox', 3); w.style.top = '380px';
     function show() { d.textContent = '●●●●'.slice(0, v.length) + '○○○○'.slice(v.length); } show();
     s.digit = function (n) { if (v.length > 3) return; q.textContent = title; v += n; show(); if (v.length === 4) setTimeout(function () { var x = v; v = ''; if (!s.dead) cb(x, function (why) { q.textContent = why; show(); }); }, 150); };
     '123456789'.split('').concat('del', '0').forEach(function (n) { var k = act(el('span', 'key', n === 'del' ? '⌫' : n, box), function () { if (n === 'del') { v = v.slice(0, -1); show(); } else s.digit(n); }); if (n === '5') k.className += ' def'; });
-  });
+    if (lost) act(el('span', 'btn lost', 'He olvidado el PIN', group(w)), lost); if (must) s.onroot = function () { toast('Esta cuenta necesita un PIN para poder cambiar entre cuentas'); return true; };
+  }, must);
+}
+function newPin(title, cb, must) { pinPad(title, function (v) { if (!must) back(); pinPad('Repite el PIN', function (w, bad) { if (w !== v) { bad('No coincide. Repítelo'); return; } var salt = Math.random().toString(36).slice(2, 10); if (!must) back(); cb(salt + '$' + hashPin(salt, v)); toast('PIN guardado'); }, must); }, must); }
+/* ---- several Stremio accounts on this TV, each entered with its PIN: { m: address, key, addons, pin, name, k, c }. The one in
+   use is the one in 'key', 'addons', 'email' and 'prof', as always; each one's people wait in 'prof:<address>'. A change
+   is written down first ('sw') and made again at the next start if the TV goes off halfway ---- */
+function accts() { return get('accts', []) || []; }
+function acctOf(mail) { return accts().filter(function (a) { return a.m === mail; })[0]; }
+function acctSet(mail, o) { var l = accts(), a = l.filter(function (x) { return x.m === mail; })[0], k; if (!a) { if (l.length > 4) return false; a = { m: mail }; l.push(a); } for (k in o) a[k] = o[k]; set('accts', l); return JSON.stringify(accts()) === JSON.stringify(l); }
+function drop(k) { try { localStorage.removeItem(k); } catch (e) {} }
+function mailNow() { return get('key', null) ? get('email', '') : ''; }
+/* the one in use, kept on the list as it is now. false: no room, nothing changed */
+function keepAcct() { var m = mailNow(), x; if (!m) return !get('key', null); ownerIs(m); x = people().list[0]; return acctSet(m, { key: get('key', null), addons: addons(), name: x.name, k: x.k, c: x.c }); }
+function away() { if (P) stop(true); if (!keepAcct()) { toast('No hay espacio en la TV para más cuentas'); return false; } chosen = 0; lib = {}; drop('key'); drop('addons'); drop('email'); return true; }
+function bring(mail) { var a = acctOf(mail); if (!a || !a.key) return false; set('sw', mail); set('email', mail); if (a.addons && a.addons.length) set('addons', a.addons); else drop('addons'); ownerIs(mail); set('key', a.key); drop('sw'); return true; }
+function enter1(a) { if (mailNow() === a.m) { whos(); return; } if (!a.key) { if (!away()) return; login(); toast('Vuelve a iniciar sesión como ' + a.m); return; } if (!away()) return; bring(a.m); start(); }
+/* a sign-in just answered: whose it is is known before anything of it is loaded */
+function signIn(mail, key) { var a = acctOf(mail); if (a || accts().length) { var o = { key: key }; if (forgot === mail) o.pin = ''; if (!acctSet(mail, o)) { toast('No hay espacio en la TV para más cuentas'); accounts(); return; } } forgot = ''; if (a) bring(mail); else { drop('addons'); set('email', mail); ownerIs(mail); set('key', key); } chosen = 0; lib = {}; if (accts().length) keepAcct(); start(true); }
+function needPin() { var a = acctOf(mailNow()); return accts().length > 1 && a && !a.pin; }
+var forgot = '';
+function acctPin(a, fn) { askPin('PIN de la cuenta de ' + a.name, a, fn, function () { forgot = a.m; if (!away()) return; login(); toast('Inicia sesión con ' + a.m + ' para elegir un PIN nuevo'); }); }
+/* leaving the one in use (or taking it off) from a child's profile asks a grown-up's PIN */
+function acctGuard(always, fn) { var a = acctOf(mailNow()); if (a && a.pin && (always || kid())) acctPin(a, fn); else if (mailNow()) guard(fn); else fn(); }
+function forget(mail) { /* everything of an account kept on this TV */
+  var now = mailNow() === mail, a = acctOf(mail), key = now ? get('key', null) : a && a.key, p = now || people().owner === mail ? people() : get('prof:' + mail, null);
+  if (key) json('POST', API + 'logout', { authKey: key }, noop); if (now) { if (P) stop(true); chosen = 0; lib = {}; drop('key'); drop('addons'); drop('email'); }
+  var l = accts().filter(function (x) { return x.m !== mail; }); if (l.length) set('accts', l); else drop('accts');
+  (p && p.list || []).forEach(function (x) { if (x.id !== 'main') { drop('lib_' + x.id); drop('last_' + x.id); } }); drop('last_main:' + mail); drop('prof:' + mail); if (PR && PR.owner === mail) { drop('prof'); PR = null; }
+}
+function accounts(del) {
+  if (!keepAcct()) toast('No hay espacio en la TV para más cuentas');
+  screen(function (s) {
+    s.el.className += ' whos'; var q = el('div', 'q', del ? '¿Qué cuenta quitas de esta TV?' : 'Cuentas de Stremio', s.el), box = el('div', 'accs', null, s.el), g = group(box, '', 1), l = accts(), on = mailNow(); q.style.top = '110px';
+    el('div', 'note', del ? 'Se borran de esta TV sus perfiles y lo que han visto. La cuenta de Stremio sigue como está.' : 'Cada una con sus addons, sus perfiles y su historial', box).style.textAlign = 'center'; box.insertBefore(box.lastChild, g);
+    l.forEach(function (a) { var sure = 0, r = act(row1(g, a.name || a.m, a.m, a.m === on ? 'En uso' : a.pin ? 'Con PIN' : ''), function () {
+      if (!del) { if (a.m === on) whos(); else if (a.pin && a.key) acctPin(a, function () { enter1(a); }); else enter1(a); return; }
+      function go() { if (!sure) { sure = 1; toast('Pulsa otra vez para quitar ' + a.m); setTimeout(function () { sure = 0; }, 6000); return; } forget(a.m); toast('Cuenta quitada de esta TV'); if (accts().length) accounts(); else if (mailNow()) whos(); else login(); }
+      if (sure || !a.pin) { if (sure || a.m !== on) go(); else acctGuard(true, go); } else acctPin(a, go); });
+      r.className += ' acc'; face({ k: a.k || 0, c: a.c || 0 }, r); if (!del && a.m !== on && !g._d) { g._d = 1; r.className += ' def'; } });
+    if (!del && l.length < 5) act(row1(g, 'Añadir otra cuenta', 'Inicias sesión una vez; después, solo su PIN', ''), function () { acctGuard(false, function () { var a = acctOf(mailNow()); function go() { if (away()) login(); } if (a && !a.pin) newPin('Elige un PIN de 4 cifras para la cuenta de ' + a.name, function (p) { acctSet(a.m, { pin: p }); go(); }); else go(); }); });
+    if (l.length) act(row1(g, del ? 'No quitar ninguna' : 'Quitar una cuenta de esta TV', del ? '' : 'Borra de esta TV todo lo suyo', ''), function () { accounts(!del); });
+    s.onroot = function () { if (del) { accounts(); return true; } if (mailNow()) { whos(); return true; } return false; };
+  }, true);
 }
 /* the TV's own remote has no letters: a keyboard of ours, as Search's */
 function keyboard(parent, get0, put, names) {
@@ -1011,7 +1056,8 @@ var SETS = [
     var g = group(b, '', 1), m = get('email', ''), sure = 0; if (m) el('div', 'note', m, b); b.insertBefore(b.lastChild, g); if (!m) b.appendChild(g);
     act(row1(g, 'Cambiar de perfil', 'Crear, editar y elegir quién está viendo', me().name), function () { whos(); });
     act(row1(g, 'Actualizar addons y biblioteca', 'Trae los cambios hechos en otros aparatos', ''), function () { toast('Actualizando…'); syncAddons(function (e) { syncLib(function (f) { toast(e || f ? 'No se ha podido actualizar: ' + (e || f) : 'Actualizado: ' + addons().length + ' addons'); }); }); });
-    act(row1(g, 'Cerrar sesión', 'En esta TV', ''), function () { if (!sure) { sure = 1; toast('Pulsa otra vez para cerrar la sesión en esta TV'); setTimeout(function () { sure = 0; }, 5000); return; } json('POST', API + 'logout', { authKey: get('key', null) }, noop); signedOut(); }); return [g]; }],
+    act(row1(g, 'Cambiar de cuenta', 'Otra cuenta de Stremio, solo con su PIN', ''), function () { accounts(); });
+    act(row1(g, 'Cerrar sesión', acctOf(m) ? 'Quita esta cuenta de la TV' : 'En esta TV', ''), function () { function go() { if (!sure) { sure = 1; toast('Pulsa otra vez para cerrar la sesión en esta TV'); setTimeout(function () { sure = 0; }, 5000); return; } if (acctOf(m)) { forget(m); if (accts().length) accounts(); else login(); return; } json('POST', API + 'logout', { authKey: get('key', null) }, noop); signedOut(); } if (sure || !acctOf(m)) go(); else acctGuard(true, go); }); return [g]; }],
   ['set_addon', 'Addons', function (s, b) { el('div', 'note', 'Son los de tu cuenta de Stremio. Se añaden y se quitan desde el móvil o el ordenador.', b); var g = group(b, '', 1); addons().forEach(function (a) { act(row1(g, (a.manifest || {}).name || '', String((a.manifest || {}).description || '').slice(0, 120), ''), noop).classList.add('wide'); }); return [g]; }],
   ['info', 'Acerca de', function (s, b) { el('div', 'note', 'Stremio Claude ' + VERSION + ' para Samsung de 2017', b); var g = group(b, '', 1); act(row1(g, 'Comprobar conexión', 'Mira si funcionan los addons, los torrents y Cloudflare', ''), function () { checks(); }); el('div', 'note', 'Listas de cada plataforma: JustWatch. Fichas: Cinemeta. Letra: Inter (SIL Open Font License). El motor de torrents y WARP usan software libre: sus licencias van dentro de la aplicación.', b); return [g]; }]];
 function settings() {
@@ -1042,23 +1088,25 @@ function checks() {
 }
 
 /* ---- signing in: a code on the TV, opened on the phone; no password typed here ---- */
-function signedOut(msg) { if (P) stop(true); chosen = 0; ['key', 'addons', 'email'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} }); lib = {}; login(); if (msg) toast(msg); }
+function signedOut(msg) { if (P) stop(true); if (acctOf(mailNow())) acctSet(mailNow(), { key: '' }); chosen = 0; /* (a remembered one stays on the list, to sign in again) */ ['key', 'addons', 'email'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} }); lib = {}; login(); if (msg) toast(msg); }
 function login() {
   screen(function (s) {
     var b = full(s); b.className += ' login'; b.style.paddingTop = 0; pic('logo.png', b, 'logo'); el('h1', '', 'Entra con tu cuenta de Stremio', b);
     var info = el('div', 'dim', 'Preparando el código…', b), qr = el('div', '', null, b), code = el('div', 'code', '', b), t, made = 0, c = null;
-    var g = group(b); act(el('span', 'btn', 'Nuevo código', g), make); act(el('span', 'btn', 'Comprobar conexión', g), checks);
+    var g = group(b); act(el('span', 'btn', 'Nuevo código', g), make); act(el('span', 'btn', 'Comprobar conexión', g), checks); if (accts().length) { act(el('span', 'btn', 'Cuentas de esta TV', g), function () { accounts(); }); s.onroot = function () { accounts(); return true; }; }
+    function who(k, n) { json('POST', API + 'getUser', { authKey: k }, function (e, j) { var r = j && j.result; if (r && r.email) { signIn(r.email, k); return; } if (n > 2 || j && j.error) { login(); toast('No se ha podido entrar: ' + (e || j && j.error && j.error.message || 'sin respuesta')); return; } setTimeout(function () { who(k, n + 1); }, 1500); }); } /* (never in without knowing whose it is: one account's people and films mixed with another's) */
     function make() { made = Date.now(); json('GET', LINK + 'create', null, function (e, j) { if (s.dead) return; if (e || !j || !j.code) { info.textContent = 'No se ha podido pedir el código: ' + (e || 'sin respuesta') + '. Se reintenta en unos segundos.'; made = Date.now() - 225000; return; }
       c = j.code; code.textContent = c; info.textContent = 'Escanea el código con el móvil o abre link.stremio.com/' + c; qr.textContent = ''; pic(j.qrcode, qr, 'qr'); }); }
     function poll() { if (s.dead) return; t = setTimeout(poll, 3000); if (Date.now() - made > 240000) { make(); return; } if (!c) return;
-      json('GET', LINK + 'read?code=' + encodeURIComponent(c), null, function (e, j) { var k = !e && j && j.result && j.result.authKey; if (!k || s.dead) return; s.dead = 1; clearTimeout(t); set('key', k); start(true); }); }
+      json('GET', LINK + 'read?code=' + encodeURIComponent(c), null, function (e, j) { var k = !e && j && j.result && j.result.authKey; if (!k || s.dead) return; s.dead = 1; clearTimeout(t); info.textContent = 'Entrando…'; who(k, 0); }); }
     make(); t = setTimeout(poll, 3000);
   }, true);
 }
 function start(fresh) {
-  if (!get('key', null)) { login(); return; }
+  if (get('sw', '')) bring(get('sw', '')); /* (the TV went off while changing accounts) */
+  if (!get('key', null)) { if (accts().length) accounts(); else login(); return; }
   var b, s = screen(function (s) { b = full(s); b.className += ' login'; pic('logo.png', b, 'logo'); s.m = el('div', 'msg', 'Cargando tu cuenta…', b); }, true), left = 2, bad = null, who = fresh || !get('email', '');
-  function done(e) { bad = bad || e; if (--left || s.dead) return; if (!addons().length) { s.m.textContent = 'No se ha podido cargar la cuenta: ' + bad; var g = group(b); act(el('span', 'btn', 'Reintentar', g), function () { start(true); }); act(el('span', 'btn', 'Comprobar conexión', g), checks); focusFirst(s); return; } whos(); if (bad) toast('Algo no se ha podido actualizar: ' + bad); }
+  function done(e) { bad = bad || e; if (--left || s.dead) return; if (!addons().length) { s.m.textContent = 'No se ha podido cargar la cuenta: ' + bad; var g = group(b); act(el('span', 'btn', 'Reintentar', g), function () { start(true); }); act(el('span', 'btn', 'Comprobar conexión', g), checks); if (accts().length > 1) act(el('span', 'btn', 'Cambiar de cuenta', g), function () { accounts(); }); focusFirst(s); return; } if (accts().length) keepAcct(); function in_() { whos(); } if (needPin()) newPin('Elige un PIN de 4 cifras para la cuenta de ' + people().list[0].name, function (p) { acctSet(mailNow(), { pin: p }); in_(); }, true); else in_(); if (bad) toast('Algo no se ha podido actualizar: ' + bad); }
   /* (left-overs of a TV switched off mid-film go now) */
   engine(function (e) { if (!e && get('usb', false)) usbSet(noop); }); if (!get('usb', false) && !get('usbTold', false)) usbDrives(function (d) { if (d.length) { set('usbTold', true); setTimeout(function () { toast('USB detectado. Puedes usarlo para los torrents en Ajustes, Torrents'); }, 9000); } }); if (warpMode() === 'always') warpUp(noop); raw('GET', 'https://www.cloudflare.com/cdn-cgi/trace', null, function (e, t) { var m = /loc=([A-Z]{2})/.exec(t || ''); if (m) set('geo', m[1]); }, 8000);
   syncAddons(done); if (who) api('getUser', {}, function (e, r) { if (r && r.email) { set('email', r.email); ownerIs(r.email); } done(null); }); else { ownerIs(get('email', '')); done(null); }

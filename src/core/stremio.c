@@ -18,6 +18,7 @@
 #include "core/profiles.h"
 #include "core/profsync.h"
 #include "core/profcarry.h"
+#include "core/accounts.h"
 #include "core/json.h"
 #include "core/i18n.h"
 #include "core/addons.h"
@@ -79,39 +80,40 @@ int sb_session_check(const cJSON *j) { const cJSON *e = js_obj(j, "error"); if (
 int sb_session_gone_take(void) { int g = sessGone; sessGone = 0; return g; }
 const char *sb_user_email(void) { return js_str(store_node("user"), "email", ""); }
 const char *sb_user_id(void) { return js_str(store_node("user"), "_id", ""); }
-typedef struct { SbCb cb; void *ud; } CbBox;
+/* (Stremio Claude) whoever signs in goes through core/accounts.c: the one before put away, this one's own things back */
+typedef struct { SbCb cb; void *ud; char key[256]; int tries; } CbBox;
+void sb_key_end(const char *ak) { cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/logout", body, NULL, NULL); free(body); }
+static void entered(CbBox *x, const cJSON *user, const char *ak) { int ok = acct_signed_in(user, ak); x->cb(ok, ok ? NULL : T("There is not enough room on this device"), x->ud); free(x); }
 static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud; cJSON *j = st == 200 ? net_json(b) : NULL; const cJSON *r = js_obj(j, "result");
   const char *ak = js_str(r, "authKey", NULL);
-  if (ak) { store_set("authKey", ak); const cJSON *u = js_obj(r, "user"); if (u) store_set_node("user", cJSON_Duplicate(u, 1)); profiles_account_enter(sb_user_id()); store_flush(); x->cb(1, NULL, x->ud); }
+  if (ak) { const cJSON *u = js_obj(r, "user"); if (*js_str(u, "_id", "")) entered(x, u, ak); else { sb_finish_login(ak, x->cb, x->ud); free(x); } net_json_free(j); return; }
   else { const cJSON *e = js_obj(j, "error"); x->cb(0, js_str(e, "message", st ? "Sign-in failed" : "No connection"), x->ud); }
   net_json_free(j); free(x);
 }
 void sb_login(const char *email, const char *password, SbCb cb, void *ud) {
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "email", email); cJSON_AddStringToObject(o, "password", password);
   char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  CbBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud;
+  CbBox *x = calloc(1, sizeof *x); x->cb = cb; x->ud = ud;
   net_post_json(STREMIO_API "/api/login", body, on_login, x); free(body);
 }
+static void ask_user(CbBox *x);
 static void on_user(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud; cJSON *j = st == 200 ? net_json(b) : NULL; const cJSON *r = js_obj(j, "result");
-  if (sb_session_check(j)) { sb_session_gone_take(); net_json_free(j); x->cb(0, T("This sign-in has ended. Sign in again"), x->ud); free(x); return; } /* (a key that is no longer good: the sign-in says so) */
-  if (r) store_set_node("user", cJSON_Duplicate(r, 1));
-  profiles_account_enter(sb_user_id()); store_flush(); net_json_free(j); x->cb(1, NULL, x->ud); free(x);
+  if (js_obj(j, "error")) { net_json_free(j); x->cb(0, T("This sign-in has ended. Sign in again"), x->ud); free(x); return; } /* (a key that is no longer good: the sign-in says so) */
+  if (*js_str(r, "_id", "")) entered(x, r, x->key); else if (++x->tries < 3) ask_user(x); else { x->cb(0, T("No connection"), x->ud); free(x); } /* (whose key it is must be known before anything is brought down: another account's library was merged into it) */
+  net_json_free(j);
 }
 void sb_finish_login(const char *ak, SbCb cb, void *ud) {
-  store_set("authKey", ak);
-  cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  CbBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud;
-  net_post_json(STREMIO_API "/api/getUser", body, on_user, x); free(body);
-}
+  CbBox *x = calloc(1, sizeof *x); x->cb = cb; x->ud = ud; snprintf(x->key, sizeof x->key, "%s", ak); ask_user(x); }
+static void ask_user(CbBox *x) { cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", x->key); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+  net_post_json(STREMIO_API "/api/getUser", body, on_user, x); free(body); }
 void sb_logout(void) {
-  const char *ak = sb_auth_key();
-  if (ak) { cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/logout", body, NULL, NULL); free(body); }
+  const char *ak = sb_auth_key(); if (ak) sb_key_end(ak);
   sb_forget_local();
 }
 static unsigned adGen; static int adGenOk; /* (see addon_gen) */
-void sb_forget_local(void) { profiles_account_leave(); /* (this account's profiles parked under its id, main in use: what follows is main's and the account's) */ if (scrobble_state() != TRAKT_OFF) scrobble_unlink(); tw_forget(); traktrows_forget(); store_remove("notifs"); /* (another account's new episodes and Trakt rows never show to the next one) */ /* (Trakt goes with the account: connected under it, never left for the next one) */ store_remove("authKey"); store_remove("user"); store_remove("addons"); store_remove("lib"); store_remove("streams"); store_flush(); lib_invalidate(); adGenOk = 0; }
+void sb_forget_local(void) { profiles_account_leave(); /* (this account's profiles parked under its id, main in use: what follows is main's and the account's) */ if (scrobble_state() != TRAKT_OFF) scrobble_unlink(); tw_forget(); traktrows_forget(); store_remove("notifs"); /* (another account's new episodes and Trakt rows never show to the next one) */ /* (Trakt goes with the account: connected under it, never left for the next one) */ store_remove("authKey"); store_remove("user"); store_remove("addons"); store_remove("lib"); store_remove("streams"); { static const char *const K[] = { "cwHide", "upHide", "twHide", "twPbDrop", "livePins", "liveRecent", "showPrefs", "wlDay", "prevReadySeen", "tasteMarks", "tasteStarts", "tasteQuiet", "tasteLast", "tasteRest", "tasteFall", "tasteCalls", "tasteListed", "tasteMoods", "tasteOffered", "acctTag", "parentPin", "incognito", NULL }; for (int i = 0; K[i]; i++) store_root_remove(K[i]); } /* (what they hid, pinned and liked: theirs too) */ store_flush(); lib_invalidate(); adGenOk = 0; }
 /* addons */
 cJSON *sb_addons(void) { cJSON *a = store_node("addons"); return cJSON_IsArray(a) ? a : NULL; }
 /* a number for the addons as they are set up now (their addresses, which carry their configuration): the title
@@ -129,13 +131,13 @@ static unsigned addon_gen(void) {
 void sb_addon_key(const cJSON *a, char *out, size_t cap) { const char *id = js_str(js_obj(a, "manifest"), "id", NULL); copy_str(out, cap, id && *id ? id : js_str(a, "transportUrl", "")); }
 unsigned sb_addons_sig(void) { unsigned h = 2166136261u; cJSON *l = sb_addons(); const cJSON *a; if (l) cJSON_ArrayForEach(a, l) { if (!sb_addon_on(a)) continue; char k[300]; sb_addon_key(a, k, sizeof k); for (const char *p = k; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u; h = (h ^ 0x2c) * 16777619u; } return h; } /* the addons on now (the profile in use's), as one number */
 int sb_addon_on(const cJSON *a) { char k[300], sk[320]; sb_addon_key(a, k, sizeof k); snprintf(sk, sizeof sk, "adOn_%s", k); return strcmp(store_get(sk, "true"), "false") != 0; }
-typedef struct { void (*cb)(int, void *); void *ud; } ChBox;
+typedef struct { void (*cb)(int, void *); void *ud; unsigned ag; } ChBox; /* ag: the account it was asked for (core/accounts.c): an answer for another is dropped */
 /* the last sync's outcome: how many addons came in and went out (by address) */
 static int addAdded, addRemoved;
 void sb_addon_sync_counts(int *added, int *removed) { if (added) *added = addAdded; if (removed) *removed = addRemoved; }
 static int has_addon(const cJSON *list, const char *url) { const cJSON *a; cJSON_ArrayForEach(a, list) if (!strcmp(js_str(a, "transportUrl", ""), url)) return 1; return 0; }
 static void on_addons(int st, const unsigned char *b, size_t n, void *ud) {
-  ChBox *x = ud; cJSON *j = st == 200 ? net_json(b) : NULL; sb_session_check(j); const cJSON *got = js_arr(js_obj(j, "result"), "addons");
+  ChBox *x = ud; if (x->ag != acct_gen()) { if (x->cb) x->cb(0, x->ud); free(x); return; } cJSON *j = st == 200 ? net_json(b) : NULL; sb_session_check(j); const cJSON *got = js_arr(js_obj(j, "result"), "addons");
   int changed = 0; addAdded = addRemoved = 0;
   if (!got || !cJSON_GetArraySize(got)) { changed = -1; fprintf(stderr, "[addons] sync failed (%d%s)\n", st, j ? ", no addon list" : ""); } /* no answer: said so, never "up to date" */
   else {
@@ -152,7 +154,7 @@ static void on_addons(int st, const unsigned char *b, size_t n, void *ud) {
 void sb_sync_addons(void (*cb)(int, void *), void *ud) {
   const char *ak = sb_auth_key(); if (!ak) { if (cb) cb(-2, ud); return; }
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddBoolToObject(o, "update", 1); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  ChBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; net_post_json(STREMIO_API "/api/addonCollectionGet", body, on_addons, x); free(body);
+  ChBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; x->ag = acct_gen(); net_post_json(STREMIO_API "/api/addonCollectionGet", body, on_addons, x); free(body);
 }
 /* (Stremio Claude) the account's addon list changed here: sent back whole (addonCollectionSet), kept at once */
 static void on_set(int st, const unsigned char *b, size_t n, void *ud) { (void)b; (void)n; ChBox *x = ud; if (x->cb) x->cb(st == 200, x->ud); free(x); }
@@ -160,13 +162,13 @@ static void addons_send(cJSON *list, void (*cb)(int, void *), void *ud) {
   store_set_node("addons", list); store_flush(); adGenOk = 0;
   const char *ak = sb_auth_key(); if (!ak) { if (cb) cb(1, ud); return; } /* signed out: kept on this device only */
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddItemToObject(o, "addons", cJSON_Duplicate(sb_addons(), 1)); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  ChBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; net_post_json(STREMIO_API "/api/addonCollectionSet", body, on_set, x); free(body); }
+  ChBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; x->ag = acct_gen(); net_post_json(STREMIO_API "/api/addonCollectionSet", body, on_set, x); free(body); }
 /* an addon added by its link (".../manifest.json", or "stremio://..."): its manifest fetched, the addon put last */
 static char addLastName[128];
 const char *sb_addon_last_name(void) { return addLastName; }
-typedef struct { void (*cb)(int, void *); void *ud; char url[SB_URL_MAX]; } AddBox;
+typedef struct { void (*cb)(int, void *); void *ud; unsigned ag; char url[SB_URL_MAX]; } AddBox;
 static void on_manifest(int st, const unsigned char *b, size_t n, void *ud) { (void)n; AddBox *x = ud; cJSON *m = st == 200 ? net_json(b) : NULL;
-  if (!m || !js_str(m, "id", NULL)) { net_json_free(m); if (x->cb) x->cb(0, x->ud); free(x); return; }
+  if (!m || !js_str(m, "id", NULL) || x->ag != acct_gen()) { net_json_free(m); if (x->cb) x->cb(0, x->ud); free(x); return; }
   snprintf(addLastName, sizeof addLastName, "%s", js_str(m, "name", js_str(m, "id", "")));
   cJSON *list = sb_addons() ? cJSON_Duplicate(sb_addons(), 1) : cJSON_CreateArray(); const cJSON *ad; int at = 0, dup = -1;
   cJSON_ArrayForEach(ad, list) { if (!strcmp(js_str(ad, "transportUrl", ""), x->url)) dup = at; at++; } if (dup >= 0) cJSON_DeleteItemFromArray(list, dup);
@@ -177,7 +179,7 @@ int sb_addon_link_ok(const char *link) { const char *u = link; while (*u == ' ' 
   return (!strncmp(u, "stremio://", 10) || !strncmp(u, "http://", 7) || !strncmp(u, "https://", 8)) && strstr(u, "manifest.json"); }
 void sb_addon_install(const char *link, void (*cb)(int ok, void *ud), void *ud) {
   if (!sb_addon_link_ok(link)) { if (cb) cb(0, ud); return; }
-  AddBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; const char *u = link; while (*u == ' ' || *u == '\n' || *u == '\t') u++;
+  AddBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; x->ag = acct_gen(); const char *u = link; while (*u == ' ' || *u == '\n' || *u == '\t') u++;
   if (!strncmp(u, "stremio://", 10)) snprintf(x->url, sizeof x->url, "https://%s", u + 10); else snprintf(x->url, sizeof x->url, "%s", u);
   size_t l = strlen(x->url); while (l && (x->url[l - 1] == ' ' || x->url[l - 1] == '\n' || x->url[l - 1] == '\r')) x->url[--l] = 0;
   net_get(x->url, on_manifest, x); }
@@ -759,7 +761,9 @@ void lib_invalidate(void) { libVer++; }
 /* the person in use changed (profiles): what keeps a person's state outside the store starts again (their Trakt link,
    their marks, the rows from Trakt, the new episodes of their library) */
 static void on_person(void) { scrobble_reload(); tw_reload(); traktrows_forget(); libVer++; notify_refresh(); }
-void sb_profiles_init(void) { profiles_on_switch(on_person); profsync_init(); }
+/* another account in use (core/accounts.c): what this file keeps of one starts again */
+static void on_account(void) { adGenOk = 0; libSyncing = 0; libSyncT = 0; libVer++; sessGone = 0; }
+void sb_profiles_init(void) { profiles_on_switch(on_person); acct_on_leave(profcarry_settle); acct_on_change(on_account); profsync_init(); }
 void lib_reset_sync(void) { libSyncing = 0; libSyncT = 0; }
 unsigned lib_version(void) { return libVer; }
 static void push_raw(cJSON *it) { /* to the account's library (callers say it is the real one) */
@@ -1157,8 +1161,9 @@ unsigned sb_lib_sync_age(void) { return libSyncT ? SDL_GetTicks() - libSyncT : 0
 /* two-way sync with the account, newest _mtime wins */
 typedef struct { void (*cb)(int, void *); void *ud; int changed; unsigned session; char (*ids)[SB_ID]; int nwant, at; } PullReq; /* ids: every title the account has newer, newest first */
 static void pull_next(PullReq *r);
+static int pull_old(PullReq *r) { if (r->session == acct_gen()) return 0; if (r->cb) r->cb(0, r->ud); free(r->ids); free(r); return 1; } /* (asked for another account, core/accounts.c: nothing of it is taken) */
 static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
-  PullReq *r = ud; cJSON *j = st == 200 ? net_json(b) : NULL; sb_session_check(j); const cJSON *items = js_arr(j, "result"), *it;
+  PullReq *r = ud; if (pull_old(r)) return; cJSON *j = st == 200 ? net_json(b) : NULL; sb_session_check(j); const cJSON *items = js_arr(j, "result"), *it;
   if (items) cJSON_ArrayForEach(it, items) { const char *id = js_str(it, "_id", NULL); if (id && !sb_hidden_id(id) && !(!strcmp(js_str(it, "type", ""), "other") && js_bool(it, "removed", 0) && !js_bool(it, "temp", 0))) { cJSON_DeleteItemFromObjectCaseSensitive(root_lib(), id); /* (another app\'s hidden entry, or ours under another account: never kept) */ cJSON_AddItemToObject(root_lib(), id, cJSON_Duplicate(it, 1)); r->changed = 1; } }
   net_json_free(j); pull_next(r);
 }
@@ -1172,7 +1177,7 @@ static void pull_next(PullReq *r) {
 typedef struct { char id[SB_ID]; double mt; } Want; /* a title the account has newer, and when it changed there */
 static int want_newer(const void *a, const void *b) { double x = ((const Want *)a)->mt, y = ((const Want *)b)->mt; return x < y ? 1 : x > y ? -1 : 0; }
 static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
-  PullReq *r = ud; cJSON *j = st == 200 ? net_json(b) : NULL; sb_session_check(j); const cJSON *rows = js_arr(j, "result");
+  PullReq *r = ud; if (pull_old(r)) return; cJSON *j = st == 200 ? net_json(b) : NULL; sb_session_check(j); const cJSON *rows = js_arr(j, "result");
   if (!rows) { net_json_free(j); libSyncing = 0; int ch = lib_migrate_legacy(); if (ch) { store_root_set_node("lib", store_root_node("lib")); store_flush(); } if (r->cb) r->cb(ch, r->ud); free(r); return; }
   cJSON *lib = root_lib(); const cJSON *row; cJSON *remote = cJSON_CreateObject();
   /* what the account has newer than us */
@@ -1200,7 +1205,7 @@ void sb_pull_library(void (*cb)(int, void *), void *ud) {
   const char *ak = sb_auth_key(); if (!ak || libSyncing) { if (cb) cb(0, ud); return; }
   libSyncing = 1; libSyncT = SDL_GetTicks();
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddStringToObject(o, "collection", "libraryItem"); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  PullReq *r = calloc(1, sizeof *r); r->cb = cb; r->ud = ud; net_post_json(STREMIO_API "/api/datastoreMeta", body, on_pull_meta, r); free(body);
+  PullReq *r = calloc(1, sizeof *r); r->cb = cb; r->ud = ud; r->session = acct_gen(); net_post_json(STREMIO_API "/api/datastoreMeta", body, on_pull_meta, r); free(body);
 }
 
 /* ---- streams ------------------------------------------------------------------------------- */

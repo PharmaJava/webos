@@ -247,3 +247,11 @@ input { width: 100%; height: 72px; font: 600 28px Inter, sans-serif; padding: 0 
 .who.focus .face, .who.focus .add, .top .me.focus { box-shadow: 0 0 0 6px #b895ff; }
 .pick.focus { border-color: #fff; box-shadow: 0 0 0 5px #b895ff; }
 input.focus { border-color: #fff; box-shadow: 0 0 0 4px #b895ff; }
+
+/* the accounts of this TV */
+.accs { position: absolute; left: 460px; top: 230px; width: 1000px; }
+.accs .note { margin-bottom: 26px; }
+.accs .opt { min-height: 66px; margin-bottom: 8px; }
+.accs .acc { padding-left: 112px; }
+.accs .acc .face { position: absolute; left: 20px; top: 50%; margin-top: -36px; width: 72px; height: 72px; }
+.lost { margin-top: 26px; }

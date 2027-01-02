@@ -13,6 +13,7 @@ void whos_lock_then(const char *id, void (*then)(void)); /* a locked profile's c
 void whos_edit_from(const char *id, float x, float y, float d); /* the same, its face growing out of a face drawn there (Settings' card) */       /* a profile's editor (NULL: a new one) */
 void whos_strip_open(void);           /* the top bar's quick switch */
 int  whos_is_open(void);
+void whos_drop(void);                 /* gone at once, to be asked again once Home is there (another account came: screens/accountsui.c) */
 int  whos_covers(void);               /* fully in: the page under it need not be drawn */
 /* the face of the one in use, for the top bar: d across, centred on (cx, cy); focus 0..1 */
 void whos_bar_face(float cx, float cy, float d, float focus);

@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <fcntl.h>
+#include <unistd.h>
 #include <dirent.h>
 #include <SDL2/SDL.h>
 
@@ -24,13 +25,14 @@ static char *read_all(const char *p, size_t *len) {
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
   char *b = malloc(n + 1); size_t got = fread(b, 1, n, f); fclose(f); b[got] = 0; if (len) *len = got; return b;
 }
-static int write_all(const char *p, const void *data, size_t len) {
+static int write_all_(const char *p, const void *data, size_t len, int sure) {
   static unsigned seq; char tmp[1240]; snprintf(tmp, sizeof tmp, "%s.%u.tmp", p, __sync_add_and_fetch(&seq, 1)); /* the writer thread and the exit flush never share one */
   FILE *f = fopen(tmp, "wb"); if (!f) return 0;
-  size_t w = fwrite(data, 1, len, f); fclose(f);
+  size_t w = fwrite(data, 1, len, f); if (sure && (fflush(f) || fsync(fileno(f)))) w = 0; if (fclose(f)) w = 0; /* (sure: on the disk before the old one is replaced) */
   if (w != len) { remove(tmp); return 0; }
   return rename(tmp, p) == 0;
 }
+static int write_all(const char *p, const void *data, size_t len) { return write_all_(p, data, len, 0); }
 void store_init(const char *dataDir) {
   snprintf(dir, sizeof dir, "%s", dataDir); snprintf(path, sizeof path, "%s/state.json", dir); snprintf(R.path, sizeof R.path, "%s", path);
   char *t = read_all(path, NULL); root = t ? cJSON_Parse(t) : NULL; free(t);
@@ -90,6 +92,8 @@ cJSON *store_root_node(const char *k) { return tfind(&R, k); }
 const char *store_root_get(const char *k, const char *def) { cJSON *v = tfind(&R, k); return cJSON_IsString(v) && v->valuestring ? v->valuestring : def; }
 void store_root_set(const char *k, const char *val) { const char *cur = store_root_get(k, NULL); if ((cur && val && !strcmp(cur, val)) || (!cur && !val)) return; cJSON_DeleteItemFromObjectCaseSensitive(root, k); if (val) cJSON_AddStringToObject(root, k, val); ttouch(&R); }
 void store_root_set_node(const char *k, cJSON *n) { if (n && tfind(&R, k) == n) { ttouch(&R); return; } cJSON_DeleteItemFromObjectCaseSensitive(root, k); if (n) cJSON_AddItemToObject(root, k, n); ttouch(&R); }
+cJSON *store_root_take(int (*mine)(const char *k)) { cJSON *o = cJSON_CreateObject(), *e = root->child, *nx; for (; e; e = nx) { nx = e->next; if (e->string && mine(e->string)) { cJSON_DetachItemViaPointer(root, e); cJSON_AddItemToObject(o, e->string, e); } } ttouch(&R); return o; }
+void store_root_put(cJSON *o) { cJSON *e; while (o && (e = o->child)) { cJSON_DetachItemViaPointer(o, e); cJSON_DeleteItemFromObjectCaseSensitive(root, e->string); cJSON_AddItemToObject(root, e->string, e); } cJSON_Delete(o); ttouch(&R); }
 void store_root_remove(const char *k) { if (tfind(&R, k)) { cJSON_DeleteItemFromObjectCaseSensitive(root, k); ttouch(&R); } }
 /* cache files are written on a thread of their own: a disk write in the middle of a frame was a long frame on the TV
    (its flash can take tens of ms) */
@@ -127,6 +131,7 @@ static void write_drop(const char *path) { pthread_mutex_lock(&cwMu);
   CW **pp = &cwHead, *last = NULL; while (*pp) { CW *w = *pp; if (!strcmp(w->path, path)) { *pp = w->next; free(w->data); free(w); } else { last = w; pp = &w->next; } } cwTail = last;
   while (cwThread && cwBusy && !strcmp(cwNow, path)) pthread_cond_wait(&cwDone, &cwMu); pthread_mutex_unlock(&cwMu); }
 static void tree_flush(Tree *t) { if (!t->j || !t->dirty) return; t->dirty = 0; char *x = cJSON_PrintUnformatted(t->j); if (!x) return; write_drop(t->path); if (!write_all(t->path, x, strlen(x))) fprintf(stderr, "[store] could not write a state file\n"); free(x); }
+int store_commit(void) { char *x = cJSON_PrintUnformatted(R.j); if (!x) return 0; write_drop(R.path); int ok = write_all_(R.path, x, strlen(x), 1); free(x); if (ok) R.dirty = 0; else { R.dirty = 1; fprintf(stderr, "[store] could not write a state file\n"); } return ok; }
 void store_flush(void) { tree_flush(&R); tree_flush(&P); }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
@@ -142,6 +147,7 @@ int store_person_on(void) { return P.j != NULL; }
    parse is kept aside as <file>.bad and *bad set (never another person's data in its place) */
 cJSON *store_read_json(const char *file, int *bad) { if (bad) *bad = 0; char *t = read_all(file, NULL); if (!t) return NULL; cJSON *j = cJSON_Parse(t); free(t);
   if (!j) { char b[1300]; snprintf(b, sizeof b, "%s.bad", file); rename(file, b); if (bad) *bad = 1; fprintf(stderr, "[store] a state file did not read: kept aside\n"); } return j; }
+int store_write_json_sync(const char *file, const cJSON *j) { char *x = cJSON_PrintUnformatted(j); if (!x) return 0; write_drop(file); int ok = write_all_(file, x, strlen(x), 1); free(x); return ok; }
 int store_write_json(const char *file, const cJSON *j) { char *x = cJSON_PrintUnformatted(j); if (!x) return 0; int ok = write_all(file, x, strlen(x)); free(x); return ok; }
 long long store_free_bytes(void) { struct statvfs v; if (statvfs(dir, &v)) return -1; return (long long)v.f_bavail * (long long)v.f_frsize; }
 

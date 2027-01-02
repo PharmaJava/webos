@@ -45,6 +45,12 @@ const char *store_root_get(const char *k, const char *def);
 void        store_root_set(const char *k, const char *value);
 void        store_root_set_node(const char *k, cJSON *node);  /* takes ownership */
 void        store_root_remove(const char *k);
+/* (Stremio Claude, core/accounts.c) an account's keys: taken out of the root (those mine() says yes to, as an object), and
+   put back, each in place of the one of its name (o is taken) */
+cJSON      *store_root_take(int (*mine)(const char *k));
+void        store_root_put(cJSON *o);
+int         store_commit(void);                              /* the root written now and truly on the disk; 0 not written */
+int         store_write_json_sync(const char *file, const cJSON *j); /* the same for a file of its own */
 /* JSON files of the data folder: read (NULL when absent; one that fails to parse is kept aside as .bad, *bad set) and written (temp, then rename) */
 cJSON      *store_read_json(const char *file, int *bad);
 int         store_write_json(const char *file, const cJSON *j);

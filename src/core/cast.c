@@ -28,7 +28,7 @@
 #define OUTCAP 32768
 #define MAXTOK 8
 
-typedef struct { int fd, ws, auth; char *in; int inN; char *out; int outN; int lastS; double lastAt, heardAt, pingAt; char *msg; int msgN, msgOp; unsigned trHash; char pname[48], sid[8]; } Client; /* sid: the session's id, logged here and told to the phone (both reports name it) */ /* pname: the phone's name, from its hello */ /* trHash: the tracks last told */ /* msg: a message arriving in fragments */
+typedef struct { int fd, ws, auth; char *in; int inN; char *out; int outN; int lastS; double lastAt, heardAt, pingAt; char *msg; int msgN, msgOp; unsigned trHash; char pname[48], sid[8], uid[64]; } Client; /* uid: the Stremio account this phone said it is on ("" not said) */ /* sid: the session's id, logged here and told to the phone (both reports name it) */ /* pname: the phone's name, from its hello */ /* trHash: the tracks last told */ /* msg: a message arriving in fragments */
 static CastHooks H; static int udp = -1, lis = -1, on; static Client C[MAXC];
 static char tvId[40], mac[24], code[8]; static int codeFor = -1, wrong; static double codeAt, lockUntil;
 
@@ -116,6 +116,7 @@ static unsigned fnv(const char *s) { unsigned h = 2166136261u; for (; *s; s++) h
 /* ---- the phone's messages ---- */
 static const char *js(const cJSON *o, const char *k) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k); return cJSON_IsString(v) ? v->valuestring : ""; }
 static double json_num(const cJSON *o, const char *k) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k); return cJSON_IsNumber(v) ? v->valuedouble : 0; }
+static int foreign(const Client *c) { return c->uid[0] && H.mine && !H.mine(c->uid); }
 static void on_msg(Client *c, const char *s) {
   cJSON *j = cJSON_Parse(s); if (!j) return; const char *t = js(j, "t"); double now = mono();
   if (!strcmp(t, "pair")) {
@@ -138,13 +139,13 @@ static void on_msg(Client *c, const char *s) {
       CastSub subs[16]; int ns = 0; const cJSON *sl = cJSON_GetObjectItemCaseSensitive(j, "subs"), *e;
       cJSON_ArrayForEach(e, sl) { if (ns < 16 && *js(e, "url")) { subs[ns].url = js(e, "url"); subs[ns].lang = js(e, "lang"); ns++; } }
       const cJSON *m = cJSON_GetObjectItemCaseSensitive(j, "meta");
-      CastPlay p = { js(j, "url"), js(j, "title"), js(m, "type"), js(m, "id"), "", js(m, "poster"), js(m, "background"), js(m, "logo"), json_num(j, "pos"), (int)json_num(m, "season"), (int)json_num(m, "episode"), subs, ns, js(j, "profile"), js(j, "pv") };
+      CastPlay p = { js(j, "url"), js(j, "title"), js(m, "type"), js(m, "id"), "", js(m, "poster"), js(m, "background"), js(m, "logo"), json_num(j, "pos"), (int)json_num(m, "season"), (int)json_num(m, "episode"), subs, ns, foreign(c) ? "" : js(j, "profile"), js(j, "pv") };
       int chan = !strcmp(p.type, "tv") || !strcmp(p.type, "channel"); /* (a channel: no stream needed, the TV finds its own) */
       if ((*p.url || (chan && *p.id)) && H.play) { fprintf(stderr, "[cast] play \"%s\" at %.0f s, %d subtitles\n", p.title, p.pos, ns); H.play(&p); }
       else send_err(c, "no url");
     } else if (!strcmp(t, "playbest")) { /* the phone names the title; this TV picks its stream (its own best-stream rules: what this TV plays best) */
       const cJSON *m = cJSON_GetObjectItemCaseSensitive(j, "meta");
-      CastPlay p = { "", js(j, "title"), js(m, "type"), js(m, "id"), js(m, "vid"), js(m, "poster"), js(m, "background"), js(m, "logo"), json_num(j, "pos"), (int)json_num(m, "season"), (int)json_num(m, "episode"), NULL, 0, js(j, "profile") };
+      CastPlay p = { "", js(j, "title"), js(m, "type"), js(m, "id"), js(m, "vid"), js(m, "poster"), js(m, "background"), js(m, "logo"), json_num(j, "pos"), (int)json_num(m, "season"), (int)json_num(m, "episode"), NULL, 0, foreign(c) ? "" : js(j, "profile") };
       if (*p.id && H.playbest) { fprintf(stderr, "[cast] playbest \"%s\" (%s) at %.0f s\n", p.title, *p.vid ? p.vid : p.id, p.pos); H.playbest(&p); }
       else send_err(c, "no id");
     } else if (!strcmp(t, "pause")) H.cmd(1, 0);
@@ -152,8 +153,9 @@ static void on_msg(Client *c, const char *s) {
     else if (!strcmp(t, "seek")) H.cmd(3, json_num(j, "pos"));
     else if (!strcmp(t, "stop")) H.cmd(4, 0);
     else if (!strcmp(t, "playnow")) H.cmd(5, 0); /* (the seek previews' wait: the film starts now, as OK on the TV) */
-    else if (!strcmp(t, "account")) { const cJSON *u = cJSON_GetObjectItemCaseSensitive(j, "user"); char *us = u ? cJSON_PrintUnformatted(u) : NULL;
+    else if (!strcmp(t, "account")) { const cJSON *u = cJSON_GetObjectItemCaseSensitive(j, "user"); snprintf(c->uid, sizeof c->uid, "%s", js(u, "_id")); char *us = u ? cJSON_PrintUnformatted(u) : NULL;
       if (H.account) H.account(js(j, "authKey"), us ? us : ""); free(us); }
+    else if (foreign(c) && (!strcmp(t, "settings") || !strcmp(t, "pswitch") || !strcmp(t, "profiles") || !strncmp(t, "plib", 4) || !strncmp(t, "pset", 4))) { } /* (this TV is on another account, core/accounts.c: nobody's profiles, libraries or settings cross over) */
     else if (!strcmp(t, "settings")) { static const char *K[] = { "autoBest", "subsLang", "defaultAudioTrack", "enableDefaultAudioTrack", "subtitleSize", "subsColor", "subsBgStyle",
         "subsOutlineColor", "subsAssStyle", "subsPosPct", "enableNextVideo", "bingeWatch", "seekStep", "aspectMode", "bgTrailer", "bgTrailerVol", "trailerPlace", "uiSound", "uiSoundVol", "accent", "ssDelay", "uiLang", "subsFont", "subsFontAr", "subsBright", "seekPreviews", "subsMode" }; /* (subsMode: the phone sent it and it was dropped here) */
       /* (every setting the phone and the TV share, the language too; never one of this TV's own: its USB drive, Dolby Vision conversion) */
@@ -280,7 +282,7 @@ void cast_tick(void) {
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
     Client *c = &C[slot]; if (!c->in) c->in = malloc(INCAP + 1); if (!c->out) c->out = malloc(OUTCAP); if (!c->in || !c->out) { close(fd); continue; }
-    c->fd = fd; c->ws = c->auth = 0; c->inN = c->outN = 0; c->lastS = -1; c->lastAt = 0; c->heardAt = c->pingAt = mono(); c->msgN = c->msgOp = 0; }
+    c->fd = fd; c->ws = c->auth = 0; c->inN = c->outN = 0; c->lastS = -1; c->lastAt = 0; c->heardAt = c->pingAt = mono(); c->msgN = c->msgOp = 0; c->uid[0] = 0; }
   for (int i = 0; i < MAXC; i++) { Client *c = &C[i]; if (c->fd < 0) continue;
     for (;;) { if (c->inN >= INCAP) { drop(c); break; } ssize_t n = recv(c->fd, c->in + c->inN, (size_t)(INCAP - c->inN), 0);
       if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) { drop(c); break; } if (n < 0) break; c->inN += (int)n; c->heardAt = now;
