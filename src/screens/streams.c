@@ -23,6 +23,7 @@
 #include "core/store.h"
 #include "core/json.h"
 #include "core/p2p.h"
+#include "core/srcprobe.h"
 
 #define MAXG 48
 #define MAXITEMS (STORE_MAX + 4) /* (the pinned ones on top, listed again in their place) */
@@ -47,7 +48,7 @@ static const char *quality_name(int q) {
 }
 static int quality_of(const Stream *s) {
   char label[2048]; sb_stream_info(s, label, sizeof label);
-  const char *res = best_res_of(label);
+  const char *res = best_res_seen(s); if (!res[0]) res = best_res_of(label); /* (Stremio Claude) what its file has, once looked into, over what its name says */
   for (int q = 1; q < Q_UNKNOWN; q++) if (!strcmp(res, quality_name(q))) return q;
   return Q_UNKNOWN;
 }
@@ -170,6 +171,23 @@ static void add(const Stream *arr, int n, int gIdx, const char *gName, int resum
   count_redo(); if (!resume) best_find();
   if (S.open) { render_chips(); if (S.filter < 0 || S.filter == gIdx) rebuild(); }
 }
+/* (Stremio Claude) the ones suggested looked into while the list is read (srcprobe.h): first the best fit, and only if it isn't
+   what its name says the next one in its place, then the other two rows; PROBES files a title at most, one at a time */
+#define PROBES 4
+static struct { unsigned tok; int n, busy; char url[PROBES][SB_URL_MAX]; } PB;
+static void on_probed(const Stream *s, const char *facts, void *ud) { PB.busy = 0; if (facts[0]) best_audio_learn(s, facts);
+  if ((unsigned)(uintptr_t)ud != S.tok || !facts[0]) return; double dur = best_dur(sb_meta_cached(S.type, S.id), S.type);
+  for (int g = 0; g < S.ng; g++) { Group *G = &S.groups[g]; int hit = 0; if (G->resume) continue;
+    for (int i = 0; i < G->n; i++) if (!strcmp(G->items[i].url, s->url) || !strcasecmp(G->items[i].filename, s->filename)) hit = 1;
+    if (!hit) continue; if (!S.moved && !S.holding && !S.info) best_sort(G->items, G->n, dur); /* (never under the person's focus) */
+    for (int i = 0; i < G->n; i++) { G->quality[i] = (unsigned char)quality_of(&G->items[i]); G->langs[i] = best_langs(&G->items[i], NULL, NULL); } }
+  best_find(); if (S.open) rebuild(); }
+static void probe_tick(void) {
+  if (!S.open || S.closing || PB.busy || !S.best || is_live(S.type) || player_open() || app_now() - S.t < (S.loading ? 6 : 0.6) || strcmp(store_get("srcProbe", "true"), "true")) return;
+  if (PB.tok != S.tok) { PB.tok = S.tok; PB.n = 0; } if (PB.n >= PROBES) return;
+  const Stream *c[3] = { S.best, S.qual.s, S.fast.s };
+  for (int i = 0; i < 3; i++) { if (!c[i] || best_known(c[i]) || !best_probe_ok(c[i])) continue; int had = 0; for (int k = 0; k < PB.n; k++) had |= !strcmp(PB.url[k], c[i]->url); if (had) continue;
+    if (src_probe(c[i], on_probed, (void *)(uintptr_t)S.tok)) { PB.busy = 1; snprintf(PB.url[PB.n++], SB_URL_MAX, "%s", c[i]->url); } return; } }
 static void on_part(StreamGroup *g, int gi, void *ud) { if ((unsigned)(uintptr_t)ud == S.tok) add(g->items, g->n, gi + 1, g->name, 0); free(g->items); } /* the part is ours: add() keeps copies */
 static void on_any(int pending, int count, void *ud) { if ((unsigned)(uintptr_t)ud != S.tok) return; S.pend = pending; S.asked = count; }
 static void on_caps(const TvCaps *c, void *ud) { (void)c; if ((unsigned)(uintptr_t)ud != S.tok || !S.ng) return; best_find(); if (S.open) rebuild(); }
@@ -379,6 +397,7 @@ static void tick(float dt) {
     if (nl[0] && strcmp(nl, S.left)) { snprintf(S.leftOld, sizeof S.leftOld, "%s", S.left); snprintf(S.left, sizeof S.left, "%s", nl); S.leftAt = app_now(); } /* (a new count: it fades in over the last) */
     tween_to(&S.leftA, S.loading && S.pend > 0 && app_now() - S.t > 1.2 ? 1 : 0, 0.3f, EASE_IN_OUT); tween_tick(&S.leftA, dt); } /* (said only once the wait is noticed: a quick answer never flashes it) */
   tween_tick(&S.phA, dt); tween_tick(&S.msgA, dt); tween_tick(&S.spA, dt); tween_tick(&S.infoK, dt); qt_tick(&S.infoY, dt); sglass_tick(&S.pglass, dt);
+  probe_tick();
   { int rk = S.zone * 1000 + S.idx + (S.idx < S.n ? S.kind[S.idx] * 100000 : 0); if (rk != S.restKey) { S.restKey = rk; S.restAt = app_now(); } }
   if (S.holding) {
     if (S.zone != 0 || S.idx >= S.n || S.kind[S.idx] == R_PLAIN || !S.open) S.holding = 0;
@@ -541,7 +560,8 @@ static void draw(void) {
       text_draw(vk ? S.aTx[i] : S.vTx[i], rtl ? vx - 28 : vx + 28, vy + (VD_LH - text_line_height(24)) / 2, 24, 600, f ? ACC_FG : WHITE_A(225), 0, LW - 48 - 28, al); }
     if (S.kind[i] != R_PLAIN && f) { float ha = (float)((now - S.restAt - 3) / 0.4); ha = ha < 0 ? 0 : ha > 1 ? 1 : ha; /* resting on it 3 s: how to see all of it, faint */
       if (S.holding || S.info) ha = 0;
-      if (ha > 0) key_hint(rtl ? x0 + 24 + nx : x0 + LW - 24 + nx, iy + 18 + ny + NM_LH / 2, K_OK, T("Hold for details"), col_alpha(ACC_FG, 0.8f * ha), !rtl); /* the remote's OK, then what holding it does */
+      float hw = text_width(T("Hold for details"), 21, 600, 0) + 130; int l1 = nl == 1 && (ico ? ICO + 10 : 0) + text_width(nm, NM_PX, 600, 0.2f) + hw < LW - 48, l2 = dn <= 1 && text_width(ds, DS_PX, 400, 0) + hw < LW - 48; if (!l1 && !l2) ha = 0; /* (by the name, else by its specs: never over the words) */
+      if (ha > 0) key_hint(rtl ? x0 + 24 + nx : x0 + LW - 24 + nx, l1 ? iy + 18 + ny + NM_LH / 2 : ty + DS_LH / 2, K_OK, T("Hold for details"), col_alpha(ACC_FG, 0.8f * ha), !rtl); /* the remote's OK, then what holding it does */
       float hk = S.holding ? app_hold_k(S.holdAt) : 0; if (hk > 0) hold_trace_draw(x0 + nx, iy + ny, LW, ih, 18, ease_apply(EASE_IN_OUT, hk)); }
     if (rdy > 0.01f) gfx_offset_pop(); if (fa < 1) gfx_opacity_pop(); }
   gfx_offset_pop(); gfx_clip_pop();

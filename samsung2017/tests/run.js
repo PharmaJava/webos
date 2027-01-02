@@ -1,6 +1,6 @@
 /* The app in a real Chromium 47 (what a Samsung of 2017 has), with a pretend account, addons and player.
    node tests/run.js <chromium 47 binary> <folder for the screenshots>      (needs an X display: xvfb-run -s "-screen 0 1920x1200x24")
-   PART=1 | 2 | 3: only the first person's checks | only the profiles' | only the torrents' (to run them at once)
+   PART=1 | 2 | 3: only the first person's checks | only the profiles' | only the torrents' | 4: only the links looked into (to run them at once)
    SB_ARGS="--headless=new": more arguments for the browser (a newer one without an X display)
    LIVE=1: no checks, only screenshots with the real lists and pictures, to compare with the LG app */
 'use strict';
@@ -18,6 +18,16 @@ const ADDONS = [
 if (LIVE) ADDONS[0] = { transportUrl: 'https://v3-cinemeta.strem.io/manifest.json', manifest: { id: 'c', name: 'Cinemeta', types: ['movie', 'series'], idPrefixes: ['tt'], resources: ['catalog', 'meta'], catalogs: ['movie', 'series'].map(type => ({ type, id: 'top', name: 'Popular', extra: [{ name: 'search' }, { name: 'skip' }] })) } };
 const LIB = { tt5: { _id: 'tt5', name: 'A medias', type: 'movie', removed: false, temp: false, _mtime: past, extraKept: 7, state: { timeOffset: 600000, duration: 6000000, video_id: 'tt5', watched: 'keepme' } } };
 let hold = 0, reads = 0, jwDown = 0; const jw = []; const eng = { up: 0, n: 0, got: [] };
+/* direct links with a real Matroska head, of 4 GB as they say: what their names tell is not what they have */
+const vint = z => Buffer.from([0x10 | z >>> 24 & 15, z >>> 16 & 255, z >>> 8 & 255, z & 255]), E = (id, b) => Buffer.concat([Buffer.from(id, 'hex'), vint(b.length), b]), U2 = v => Buffer.from([v >> 8, v & 255]), TR = 4e9 - 9000;
+const mkv = (w, h, langs, late) => { const trk = E('1654ae6b', Buffer.concat([E('ae', Buffer.concat([E('83', Buffer.from([1])), E('e0', Buffer.concat([E('b0', U2(w)), E('ba', U2(h))]))]))].concat(langs.map(l => E('ae', Buffer.concat([E('83', Buffer.from([2])), E('22b59c', Buffer.from(l))])))))), top = E('1a45dfa3', Buffer.from('4286810142f78101', 'hex')), seg = Buffer.from('1853806701ffffffffffffff', 'hex'), pos = Buffer.alloc(4); pos.writeUInt32BE(late ? TR - top.length - 12 : 0);
+  return late ? [Buffer.concat([top, seg, E('114d9b74', E('4dbb', Buffer.concat([E('53ab', Buffer.from('1654ae6b', 'hex')), E('53ac', pos)]))), E('1f43b675', Buffer.alloc(40))]), trk] : [Buffer.concat([top, seg, trk])]; };
+const KF = { rus: mkv(1920, 800, ['rus']), dual: mkv(3840, 1600, ['spa', 'eng'], 1), full: mkv(1920, 1080, ['eng']) }, LINKS = [['rus', '[RD+] K', 'Film.2026.2160p.WEB-DL.ENG.HEVC.mkv', 24], ['dual', '[RD+] K', 'Film.2026.2160p.WEB-DL.Dual.HEVC.mkv', 20], ['no', '[RD download] K', 'Film.2026.2160p.Remux.ENG.HEVC.mkv', 26], ['no', 'Torrentio', 'Film.2026.1080p.BluRay.ENG.x265.mkv', 9], ['full', 'K', 'Film.2026.1080p.WEB-DL.ENG.x264.mkv', 8]].map(x => ({ name: x[1], title: x[2] + '\n' + x[3] + ' GB', url: 'http://v.test/k/' + x[0], behaviorHints: { filename: x[2] } })), looks = [];
+function piece(t, q, r) {
+  const k = t.split('/').pop(), m = /bytes=(\d+)-(\d+)/.exec(q.headers.range || ''); looks.push(k + ' ' + (q.headers.range || 'all')); if (!m || k === 'no') { r.statusCode = 403; return r.end(); } if (k === 'full' && eng.whole) { r.statusCode = 200; r.write(Buffer.alloc(9e4)); return; }
+  const a = +m[1], b = Math.min(+m[2], 4e9 - 1), o = Buffer.alloc(b - a + 1); [[0, KF[k][0]], [TR, KF[k][1]]].forEach(([at, h]) => { if (h) for (let i = 0; i < h.length; i++) if (at + i >= a && at + i <= b) o[at + i - a] = h[i]; });
+  setTimeout(() => { r.writeHead(206, { 'Content-Range': `bytes ${a}-${b}/4000000000`, 'Content-Length': o.length }); r.end(o); }, eng.lag || 30);
+}
 function answer(u, body) {
   const p = new URL(u), q = decodeURIComponent(p.pathname), h = p.host;
   if (h === 'link.stremio.com') return q.endsWith('create') ? { code: 'AB12', link: u, qrcode: 'https://img.test/qr' } : ++reads > 1 ? { result: { authKey: 'K' } } : { result: null, error: { code: 101 } };
@@ -31,6 +41,7 @@ function answer(u, body) {
       if (/search=/.test(q)) return { metas: t === 'movie' ? [{ id: 'tt77', type: t, name: 'Encontrada' }] : [] }; const k = +(/skip=(\d+)/.exec(q) || [0, 0])[1];
       return { metas: k > 60 ? [] : Array.from({ length: 30 }, (_, i) => ({ id: t === 'series' && !i ? 'tt9' : 'tt' + (100 + k + i), type: t, name: t + ' ' + (k + i), poster: i % 5 ? 'https://img.test/p' + i : '' })) }; }
     const [, , type, id] = q.replace('.json', '').split('/'); return { meta: { id, type, name: id === 'tt9' ? 'Serie <b>9</b>' : 'Película', description: 'Descripción. '.repeat(30), releaseInfo: '2020', videos: id === 'tt9' ? vids : [] } }; }
+  if (h === 'str.test' && eng.look) return { streams: LINKS };
   if (h === 'str.test') return { streams: [
     { name: 'A 4k', title: 'Peli 2160p AV1 10 GB', url: 'http://v.test/av1' }, { name: 'B', title: 'Peli 2160p HEVC 60 GB', url: 'http://v.test/huge' },
     { name: '[RD+] C', title: 'Peli 1080p Castellano ENG 6 GB', url: 'http://v.test/redir' }, { name: 'T', title: 'torrent 1080p', infoHash: 'ABCDEF0123456789ABCDEF0123456789ABCDEF01', fileIdx: 2, sources: ['tracker:udp://t.test:1/announce', 'dht:x'], behaviorHints: { filename: 'e.mkv' } }, { name: 'T0', title: 'muerto 1080p 👤 1 💾 2 GB', infoHash: 'BBCDEF0123456789ABCDEF0123456789ABCDEF01' }, { name: 'G', title: 'Serie 1080p WEB x265 👤 200 💾 4 GB', infoHash: 'CCCDEF0123456789ABCDEF0123456789ABCDEF01', fileIdx: 0 }, { name: 'H', title: 'Serie 2160p WEB HEVC HDR10 👤 90 💾 7 GB', infoHash: 'DDCDEF0123456789ABCDEF0123456789ABCDEF01', fileIdx: 0 }, { name: 'Y', ytId: 'x' }] };
@@ -60,6 +71,7 @@ const srv = http.createServer((q, r) => {
     if (u.pathname === '/fwd') { const t = u.searchParams.get('u'); asked.push(t); if (LIVE && !/\.test\/|stremio\.com|api\.strem\.io|127\.0\.0\.1/.test(t)) return live(t, q.method, b, r);
       if (/img\.test|metahub|images\.justwatch|image\.tmdb/.test(t)) { if (/logo/.test(t)) { r.statusCode = 404; return r.end(); } r.setHeader('Content-Type', 'image/png'); return r.end(PNG); }
       if (/\.srt$/.test(t)) return r.end('1\r\n00:00:01,000 --> 00:50:00,000\r\n<i>Hola</i> a todos\r\n');
+      if (/\/k\//.test(t)) return piece(t, q, r);
       if (/v\.test/.test(t)) { r.statusCode = 206; return r.end('xx'); }
       if (/^https:\/\/blk\.test/.test(t)) return q.socket.destroy();
       if (/slow\.test/.test(t)) { r.statusCode = 500; return r.end(); }
@@ -170,6 +182,17 @@ srv.listen(0, async () => {
     await ev('webapis.avplay.jump(20000)'); await sleep(700); await key(B, 500); ok(/Continuar T1 E\d en 15:/.test(await cur()), 'the place is not lost for that (' + await cur() + ')'); await ev('webapis.avplay.noseek=0');
     await ev('webapis.avplay.len=60000;webapis.avplay.log=[]'); await key(OK, 6500); await ev('webapis.avplay.jump(59800)'); await sleep(1500); ok(/no era la película entera/.test(await ev(`document.getElementById('toast').textContent`)) && await P_('!P'), 'a notice in the place of the film'); await ev('webapis.avplay.len=0'); await key(B, 500); ok(/Continuar T1 E\d en 15:/.test(await cur()), 'does not take the place either (' + await cur() + ')');
     await key(R); await key(OK, 1500); ok(/La mejor para esta TV/.test(await cur()), 'the list starts on the best of the others'); await key(U); ok(/Reanudar la última fuente/.test(await cur()) && /aquí fue lenta la última vez/.test(await cur()), 'the last one is above it, and what it did here'); ok(!/La mejor calidad/.test(await pan()), 'nothing heavier is suggested over one that stopped'); await shot('16b-lenta'); await key(B); await key(B);
+    }
+    if (!PART || PART === '4') {
+    /* ---- direct links looked into: what they really have, before offering them ---- */
+    const pan = () => ev(`document.querySelector('.panel').innerText`); eng.look = 1; await nav('Series'); await sleep(900); await key(OK, 700); await key(OK, 2600); t = await pan();
+    ok(/La mejor para esta TV[^]*?ES EN\s+·\s+4K\s+·\s+20,0 GB[^]*?Audio comprobado: Español, Inglés/.test(t), 'the best one is the one that really has the languages and the 4K'); ok(/RU\s+·\s+1080p\s+·\s+24,0 GB[^]*No está en tus idiomas\. Su audio: Ruso[^]*Su imagen es en realidad 1080p/.test(t), 'the one that lied says what it is'); ok(t.lastIndexOf('24,0 GB') > t.lastIndexOf('8,0 GB'), 'and goes below'); await shot('17-comprobadas');
+    ok(!looks.some(l => /^no /.test(l)), 'never a link that could make the service fetch the file'); ok(looks.length <= 6 && looks.every(l => /bytes=\d+-\d+$/.test(l)), 'a few small pieces only (' + looks.length + ')'); ok(/La mejor para esta TV/.test(await cur()), 'the focus is on the best one');
+    await key(B, 300); looks.length = 0; await key(OK, 1500); ok(!looks.some(l => /rus|dual/.test(l)), 'what is known is not asked again'); await key(B, 300);
+    await ev(`localStorage.srcAud='[]';localStorage.auto='true'`); await ev('webapis.avplay.log=[]'); await key(OK, 3000); ok(/^open http:\/\/v\.test\/k\/dual/.test(await log()), 'Play goes straight to the one that is really the best (' + (await log()).slice(0, 40) + ')'); await key(B, 500);
+    await ev(`localStorage.srcAud='[]';localStorage['last_'+JSON.parse(localStorage.me||'{"id":0}').id]='{}';Object.keys(localStorage).forEach(function(k){if(/^last_/.test(k))localStorage.removeItem(k)})`); await key(B, 600); await key(OK, 700); eng.lag = 9000; await ev('webapis.avplay.log=[]'); await key(OK, 2500); ok(!/open/.test(await log()) && /Comprobando la fuente/.test(await pan()), 'one that is slow to answer: says it is being checked'); await sleep(3500); ok(/^open http/.test(await log()), 'and after four seconds it plays all the same'); eng.lag = 0; await key(B, 500);
+    looks.length = 0; await ev(`localStorage.srcAud='[]';localStorage.auto='false';localStorage.probe='false'`); await key(B, 600); await key(OK, 700); await key(R); await key(OK, 2000); ok(!looks.length, 'switched off: none is looked into'); await ev(`localStorage.probe='true'`); eng.whole = 1; await key(B, 400); eng.look = 0;
+    await nav(0); ok(/Comprobar las mejores fuentes/.test(await txt()), 'its switch, in the settings'); await shot('17b-ajuste');
     }
     if (!PART || PART === '2') {
     /* ---- a child ---- */

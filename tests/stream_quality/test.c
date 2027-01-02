@@ -10,6 +10,7 @@ int best_on(void) { return 0; }
 const char *store_get(const char *k, const char *def) { (void)k; return def; }
 void best_caps_probe(void (*cb)(const TvCaps *, void *), void *ud) { (void)cb; (void)ud; }
 int best_dur(const cJSON *meta, const char *type) { return 0; }
+int src_probe(const Stream *s, void (*cb)(const Stream *, const char *, void *), void *ud) { (void)s; (void)cb; (void)ud; return 0; }
 cJSON *sb_meta_cached(const char *type, const char *id) { return NULL; }
 void sb_stream_info(const Stream *s, char *out, size_t cap) {
   snprintf(out, cap, "%s %s %s", s->name, s->title, s->filename);

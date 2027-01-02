@@ -16,6 +16,9 @@ en la 0.4.1, falta verlo en la TV).
   para la TV, la que menos se parará y la de mejor calidad. «Continuar» sigue solo con la última fuente usada.
 - Idiomas de las fuentes (0.7.0): fila con los idiomas, orden por estabilidad, imagen, semillas e idioma (*Ajustes > Reproducción > Idioma de las fuentes*; inglés y luego español),
   los subtítulos no cuentan como audio, y el audio real de lo ya abierto se recuerda.
+- Comprobar las mejores fuentes (0.8.0): `app/probe.js` lee el principio de los mejores enlaces directos (Matroska y MP4, trozos de 64 KB) y
+  saca su idioma y su imagen de verdad antes de ofrecerlos. De uno en uno, cuatro por título; nunca un enlace que haría al servicio
+  debrid bajar el archivo, ni torrents. Se apaga en *Ajustes > Reproducción*. Se prueba con `node tests/probe.js` (ffmpeg) y `PART=4`.
 - USB para los torrents (0.6.0): *Ajustes > Torrents > Guardar los torrents en un USB* (apagado de serie). La página pregunta a la TV
   qué unidades hay (`tizen.filesystem`) y `engine/usb.js` solo usa una unidad montada aparte de la memoria de la TV, tras escribir y
   leer en ella: hasta el 70 % de lo libre, 8 GB como mucho, en `stremio-claude-torrents/`. Se borra al cerrar la película y, si la TV
@@ -39,6 +42,6 @@ su prueba, con un enjambre local: `node engine/test.js <node 4.4.3>`. La de WARP
 
 Empaquetar: `samsung2017/build.sh`. Instalar: Apps2Samsung, eligiendo el `.wgt`, encima de la anterior. El fichero se llama siempre
 igual, así el enlace da la última: https://github.com/PharmaJava/webos/raw/main/samsung2017/stremio-claude-samsung-2017.wgt
-Las tres partes de las pruebas a la vez, con un Chrome actual y sin pantalla: `PART=1|2|3 SB_ARGS="--headless=new" node tests/run.js <chrome> <carpeta>`
+Las cuatro partes de las pruebas a la vez, con un Chrome actual y sin pantalla: `PART=1|2|3|4 SB_ARGS="--headless=new" node tests/run.js <chrome> <carpeta>`
 (no sustituye a Chromium 47, que es lo que lleva la TV).
 Probar: `xvfb-run -s "-screen 0 1920x1200x24" node samsung2017/tests/run.js <chromium 47> <carpeta de capturas>`.
