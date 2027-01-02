@@ -52,16 +52,17 @@ function _toPrimitive(t, e) { if ("object" != _typeof(t) && "function" != typeof
   }, {}],
   2: [function (require, module, exports) {
     /* The torrent engine of the Samsung 2017 app: runs in the TV's own Node.js (4.4.3) as the package's service and serves
-       a torrent's film to Samsung's player on 127.0.0.1. Pieces are kept in memory only, a window around what is played:
-       the TV's flash is small and is not worn. No let/const outside strict mode, no newer syntax: Node 4. */
+       a torrent's film to Samsung's player on 127.0.0.1. Pieces are kept in memory, a window around what is played, and
+       on a USB drive when the person asks for it (usb.js): never on the TV's own flash, small and easily worn. No let/const outside strict mode, no newer syntax: Node 4. */
     'use strict';
 
     var http = require('http'),
       urlm = require('url'),
       torrentStream = require('torrent-stream'),
-      warp = require('./warp.js');
+      warp = require('./warp.js'),
+      usb = require('./usb.js');
     var PORT = 11499,
-      VERSION = '0.3.0',
+      VERSION = '0.4.0',
       AHEAD = 48e6,
       CAP = 96e6,
       IDLE = 180000;
@@ -81,35 +82,116 @@ function _toPrimitive(t, e) { if ("object" != _typeof(t) && "function" != typeof
       known = {},
       seen = Date.now();
 
-    /* the pieces in memory, the least used let go first */
+    /* the pieces in memory, the least used let go first; with a USB drive each one goes there too, and memory keeps only those in use */
     function Store(t) {
       this.p = {};
       this.bytes = 0;
       this.t = t;
+      this.d = {};
+      this.dbytes = 0;
+      this.dirty = 0;
+      this.wait = {};
+      this.disk = usb.disk();
+      this.cap = this.disk ? this.disk.cap : 0;
     }
     Store.prototype.put = function (i, b, cb) {
-      if (!this.p[i]) this.bytes += b.length;
+      var o = this.p[i];
+      if (!o) this.bytes += b.length;
       this.p[i] = {
         b: b,
-        at: Date.now()
+        at: Date.now(),
+        w: o && o.w
       };
+      this.save(i);
       if (this.t.trim) this.t.trim();
       if (this.t.got) this.t.got();
       if (cb) cb(null);
+    };
+    Store.prototype.save = function (i) {
+      var s = this,
+        x = s.p[i],
+        n = x.b.length;
+      if (!s.disk || s.d[i] || x.w) return;
+      x.w = 1;
+      s.dirty += n;
+      s.disk.write(i, x.b, function (e) {
+        x.w = 0;
+        s.dirty -= n;
+        if (s.over || !s.disk) return;
+        if (e) {
+          if (e.code === 'ENOSPC') {
+            s.disk.drop(i);
+            s.cap = Math.min(s.cap, s.dbytes) * 0.9;
+          } else return s.lose(e);
+        } else {
+          s.d[i] = n;
+          s.dbytes += n;
+        }
+        if (s.t.trim) s.t.trim();
+        if (s.t.got) s.t.got();
+      });
+    };
+    /* the drive pulled out, or failing: on with memory alone, and what was only there is asked for again */
+    Store.prototype.lose = function (e) {
+      var s = this,
+        d = s.d,
+        k = s.disk;
+      if (!k) return;
+      console.log('[engine] usb lost: ' + (e.code || e.message));
+      s.disk = null;
+      s.d = {};
+      s.dbytes = s.dirty = 0;
+      s.lost = e.code || e.message;
+      k.end();
+      Object.keys(d).forEach(function (i) {
+        if (!s.p[i]) s.t.e.forget(+i);
+      });
+      s.t.key = null;
+      if (s.t.trim) s.t.trim();
+      if (s.t.got) s.t.got();
+    };
+    /* a piece on the drive, back in memory */
+    Store.prototype.load = function (i) {
+      var s = this;
+      if (s.p[i] || !s.d[i] || s.wait[i]) return;
+      s.wait[i] = 1;
+      s.disk.read(i, null, 0, function (e, b) {
+        delete s.wait[i];
+        if (s.over || !s.d[i]) return;
+        if (e || b.length !== s.d[i]) return s.lose(e || new Error('short'));
+        if (!s.p[i]) {
+          s.p[i] = {
+            b: b,
+            at: Date.now()
+          };
+          s.bytes += b.length;
+        }
+        if (s.t.got) s.t.got();
+        if (s.t.trim) s.t.trim();
+      });
     };
     Store.prototype.get = function (i, o, cb) {
       if (typeof o === 'function') {
         cb = o;
         o = null;
       }
-      var x = this.p[i];
-      if (!x) return cb(new Error('gone'));
-      x.at = Date.now();
-      cb(null, o ? x.b.slice(o.offset || 0, (o.offset || 0) + (o.length || x.b.length)) : x.b);
+      var s = this,
+        x = s.p[i],
+        a = o && o.offset || 0;
+      if (x) {
+        x.at = Date.now();
+        return cb(null, o ? x.b.slice(a, a + (o.length || x.b.length)) : x.b);
+      }
+      if (!s.d[i]) return cb(new Error('gone'));
+      s.disk.read(i, a, o && o.length || s.d[i] - a, cb);
     };
     Store.prototype.close = Store.prototype.destroy = function (cb) {
+      this.over = 1;
       this.p = {};
-      this.bytes = 0;
+      this.d = {};
+      this.bytes = this.dbytes = this.dirty = 0;
+      if (this.disk) this.disk.end();
+      this.disk = null;
       if (cb) cb(null);
     };
     function open(ih, idx, hint) {
@@ -206,7 +288,12 @@ function _toPrimitive(t, e) { if ("object" != _typeof(t) && "function" != typeof
       });
     }
     function has(t, i) {
-      return !!t.store.p[i];
+      return !!(t.store.p[i] || t.store.d[i]);
+    }
+    /* how far ahead: on a drive, most of its share (a good minute is kept for the bad ones), unless it writes slower than the film comes */
+    function ahead(t) {
+      var s = t.store;
+      return s.disk && s.dirty < 32e6 ? Math.max(AHEAD, s.cap * 0.75) : AHEAD;
     }
     /* what is asked of the swarm: the start and the end of the file (a player reads both to open it), then the window of the
        connection in use; the others, one piece each */
@@ -214,7 +301,7 @@ function _toPrimitive(t, e) { if ("object" != _typeof(t) && "function" != typeof
       var l = t.readers.slice().sort(function (a, b) {
           return b.at - a.at;
         }),
-        n = Math.max(3, Math.ceil(AHEAD / t.plen)),
+        n = Math.max(3, Math.ceil(ahead(t) / t.plen)),
         w = [];
       l.forEach(function (r, k) {
         w.push([r.i, Math.min(t.last, r.i + (k ? 0 : n)), 9 - Math.min(k, 5)]);
@@ -240,21 +327,46 @@ function _toPrimitive(t, e) { if ("object" != _typeof(t) && "function" != typeof
     }
     function trim(t) {
       var s = t.store,
-        cap = Math.max(CAP, 7 * t.plen);
-      if (s.bytes <= cap || !t.file) return;
-      var w = windows(t);
-      Object.keys(s.p).map(Number).filter(function (i) {
-        return !w.some(function (x) {
-          return i >= x[0] - 1 && i <= x[1];
+        cap = Math.max(CAP, 7 * t.plen),
+        w;
+      if (!t.file) return;
+      if (s.bytes > cap) {
+        w = windows(t);
+        var hot = function hot(i) {
+          return t.readers.some(function (r) {
+            return i >= r.i - 1 && i <= r.i + 2;
+          });
+        };
+        Object.keys(s.p).map(Number).filter(function (i) {
+          return !s.p[i].w && (s.d[i] ? !hot(i) : !w.some(function (x) {
+            return i >= x[0] - 1 && i <= x[1];
+          }));
+        }).sort(function (a, b) {
+          return (s.d[b] ? 1 : 0) - (s.d[a] ? 1 : 0) || s.p[a].at - s.p[b].at;
+        }).some(function (i) {
+          s.bytes -= s.p[i].b.length;
+          delete s.p[i];
+          if (!s.d[i]) t.e.forget(i);
+          return s.bytes <= cap;
         });
-      }).sort(function (a, b) {
-        return s.p[a].at - s.p[b].at;
-      }).some(function (i) {
-        s.bytes -= s.p[i].b.length;
-        delete s.p[i];
-        t.e.forget(i);
-        return s.bytes <= cap;
-      });
+      }
+      if (s.dbytes > s.cap) {
+        /* the drive's share: first what was watched longest ago */
+        w = windows(t);
+        Object.keys(s.d).map(Number).filter(function (i) {
+          return !s.wait[i] && !w.some(function (x) {
+            return i >= x[0] - 1 && i <= x[1];
+          });
+        }).sort(function (a, b) {
+          return a - b;
+        }).some(function (i) {
+          s.dbytes -= s.d[i];
+          delete s.d[i];
+          s.disk.drop(i);
+          if (!s.p[i]) t.e.forget(i);
+          return s.dbytes <= s.cap;
+        });
+      }
     }
     function Reader(t, from, to, res) {
       var r = this,
@@ -283,6 +395,10 @@ function _toPrimitive(t, e) { if ("object" != _typeof(t) && "function" != typeof
             r.i = i;
             r.at = Date.now();
             retarget(t);
+          }
+          if (t.store.disk) {
+            if (!x) t.store.load(i);
+            t.store.load(i + 1);
           }
           if (!x) return;
           x.at = Date.now();
@@ -330,6 +446,9 @@ function _toPrimitive(t, e) { if ("object" != _typeof(t) && "function" != typeof
         speed: Math.round(s.downloadSpeed()),
         down: s.downloaded,
         memory: T.store.bytes,
+        usb: !!T.store.disk,
+        disk: T.store.dbytes,
+        usbLost: T.store.lost,
         ready: !!f && has(T, T.first) && has(T, T.last)
       };
     }
@@ -382,6 +501,9 @@ function _toPrimitive(t, e) { if ("object" != _typeof(t) && "function" != typeof
       }
       if (u.pathname === '/get') return body(req, function (b) {
         warp.proxy(req, res, String(u.query.u || ''), b);
+      });
+      if (u.pathname === '/usb') return usb.setup(u.query.on === '1', [].concat(u.query.dir || []).slice(0, 8), +u.query.free || 0, function (s) {
+        reply(res, 200, s);
       });
       if (u.pathname === '/stop') {
         close();
@@ -487,7 +609,8 @@ function _toPrimitive(t, e) { if ("object" != _typeof(t) && "function" != typeof
     };
     if (process.env.SB_PORT) start();
   }, {
-    "./warp.js": 163,
+    "./usb.js": 163,
+    "./warp.js": 164,
     "http": undefined,
     "torrent-stream": 154,
     "url": undefined
@@ -30195,6 +30318,261 @@ function _toPrimitive(t, e) { if ("object" != _typeof(t) && "function" != typeof
     }
   }, {}],
   163: [function (require, module, exports) {
+    /* A USB drive for the torrents, when the person asks for it: a folder of our own on it, one file a piece. Only a drive the TV
+       itself has mounted is ever written to (never its own flash), after writing there and reading it back. What a TV switched
+       off mid-film left is removed as soon as the app asks for the drive again. Node 4: callbacks. */
+    'use strict';
+
+    var fs = require('fs'),
+      path = require('path'),
+      NAME = 'stremio-claude-torrents',
+      MIN = 512e6,
+      MAX = 8e9;
+    var U = null,
+      last = {
+        found: false
+      },
+      n = 0,
+      using = {};
+    function mounts() {
+      if (process.env.SB_USB) return [{
+        dir: process.env.SB_USB,
+        ro: false
+      }];
+      var l = [];
+      try {
+        fs.readFileSync(process.env.SB_MOUNTS || '/proc/mounts', 'utf8').split('\n').forEach(function (x) {
+          var p = x.split(' ');
+          if (p.length < 4) return;
+          var d = p[1].replace(/\\(\d{3})/g, function (a, o) {
+            return String.fromCharCode(parseInt(o, 8));
+          });
+          if (d !== '/' && !/^\/(opt\/usr|opt|usr|home|boot|csa)$/.test(d) && !/mmcblk/.test(p[0]) && (/^\/dev\/sd/.test(p[0]) || /usb/i.test(d) && /^(vfat|msdos|exfat|texfat|ntfs|ntfs3|tntfs|fuseblk|ext[234]|hfsplus)$/.test(p[2]))) l.push({
+            dir: d,
+            ro: /^ro(,|$)/.test(p[3])
+          });
+        });
+      } catch (e) {}
+      return l;
+    }
+    /* every file of a folder of ours, then the folder */
+    function wipe(dir, cb) {
+      fs.readdir(dir, function (e, l) {
+        if (e) return cb && cb();
+        (function next() {
+          var f = l.pop();
+          if (f === undefined) {
+            fs.rmdir(dir, function () {
+              if (cb) cb();
+            });
+            return;
+          }
+          fs.unlink(path.join(dir, f), next);
+        })();
+      });
+    }
+    function sweep(root, cb) {
+      fs.readdir(root, function (e, l) {
+        l = e ? [] : l.filter(function (f) {
+          return /^(t\d+-\d+|probe)$/.test(f) && !using[path.join(root, f)];
+        });
+        (function next() {
+          var f = l.pop();
+          if (!f) {
+            fs.rmdir(root, function () {
+              cb();
+            });
+            return;
+          }
+          var p = path.join(root, f);
+          fs.stat(p, function (e, s) {
+            if (!e && s.isDirectory()) wipe(p, next);else fs.unlink(p, function () {
+              next();
+            });
+          });
+        })();
+      });
+    }
+    function probe(root, cb) {
+      var f = path.join(root, 'probe'),
+        b = new Buffer(262144);
+      b.fill(7);
+      fs.mkdir(root, function (e) {
+        if (e && e.code !== 'EEXIST') return cb(e);
+        fs.writeFile(f, b, function (e) {
+          if (e) {
+            fs.unlink(f, function () {
+              cb(e);
+            });
+            return;
+          }
+          fs.readFile(f, function (e, r) {
+            fs.unlink(f, function () {
+              cb(e || (r.equals(b) ? null : new Error('EIO')));
+            });
+          });
+        });
+      });
+    }
+    /* dirs: where the TV's own list says its drives are; free: the room it says they have */
+    function setup(on, dirs, free, cb) {
+      var ms = mounts(),
+        l = [];
+      ms.forEach(function (m) {
+        l.push(m);
+      });
+      var near = null;
+      dirs.forEach(function (d) {
+        var r = d;
+        try {
+          r = fs.realpathSync(d);
+        } catch (e) {}
+        if (!ms.some(function (m) {
+          return m.dir === r || m.dir === d;
+        })) near = d;
+      });
+      U = null;
+      var err = null;
+      (function next() {
+        var m = l.shift();
+        if (!m) {
+          last = {
+            found: ms.length > 0 || !!near,
+            ok: false,
+            error: err || (near ? 'NOMOUNT' : null),
+            dir: near
+          };
+          return cb(last);
+        }
+        var root = path.join(m.dir, NAME);
+        if (m.ro) {
+          err = 'EROFS';
+          return next();
+        }
+        sweep(root, function () {
+          if (!on) {
+            last = {
+              found: true,
+              ok: true,
+              on: false,
+              dir: m.dir
+            };
+            return cb(last);
+          }
+          probe(root, function (e) {
+            if (e) {
+              err = e.code || e.message;
+              fs.rmdir(root, function () {
+                next();
+              });
+              return;
+            }
+            if (free && free < MIN) {
+              err = 'FULL';
+              fs.rmdir(root, function () {
+                next();
+              });
+              return;
+            }
+            U = {
+              root: root,
+              cap: +process.env.SB_USBCAP || Math.min(MAX, free ? free * 0.7 : 2e9)
+            };
+            last = {
+              found: true,
+              ok: true,
+              on: true,
+              dir: m.dir,
+              cap: U.cap
+            };
+            cb(last);
+          });
+        });
+      })();
+    }
+    /* one torrent's folder. Two writes at a time, so a slow drive leaves the engine its turn */
+    function Disk() {
+      this.dir = path.join(U.root, 't' + Date.now() + '-' + ++n);
+      this.cap = U.cap;
+      this.q = [];
+      this.busy = 0;
+      this.made = 0;
+      using[this.dir] = 1;
+    }
+    Disk.prototype.file = function (i) {
+      return path.join(this.dir, String(i));
+    };
+    Disk.prototype.write = function (i, b, cb) {
+      this.q.push([i, b, cb]);
+      this.run();
+    };
+    Disk.prototype.run = function () {
+      var d = this;
+      if (d.making) return;
+      if (!d.made && !d.over) {
+        d.making = 1;
+        fs.mkdir(U ? U.root : path.dirname(d.dir), function () {
+          fs.mkdir(d.dir, function (e) {
+            d.making = 0;
+            d.made = 1;
+            d.bad = e || null;
+            d.run();
+          });
+        });
+        return;
+      }
+      while (d.busy < 2 && d.q.length) (function (x) {
+        d.busy++;
+        function done(e) {
+          d.busy--;
+          x[2](e);
+          d.run();
+        }
+        if (d.over || d.bad) process.nextTick(function () {
+          done(d.bad || new Error('closed'));
+        });else fs.writeFile(d.file(x[0]), x[1], done);
+      })(d.q.shift());
+      if (d.over && !d.busy && !d.gone) {
+        d.gone = 1;
+        wipe(d.dir, function () {
+          delete using[d.dir];
+          fs.rmdir(path.dirname(d.dir), function () {});
+        });
+      }
+    };
+    Disk.prototype.read = function (i, o, len, cb) {
+      if (o === null) return fs.readFile(this.file(i), cb);
+      fs.open(this.file(i), 'r', function (e, fd) {
+        if (e) return cb(e);
+        var b = new Buffer(len);
+        fs.read(fd, b, 0, len, o, function (e, got) {
+          fs.close(fd, function () {
+            cb(e || (got === len ? null : new Error('short')), b);
+          });
+        });
+      });
+    };
+    Disk.prototype.drop = function (i) {
+      fs.unlink(this.file(i), function () {});
+    };
+    Disk.prototype.end = function () {
+      this.over = 1;
+      this.run();
+    };
+    module.exports = {
+      setup: setup,
+      disk: function disk() {
+        return U ? new Disk() : null;
+      },
+      state: function state() {
+        return last;
+      }
+    };
+  }, {
+    "fs": undefined,
+    "path": undefined
+  }],
+  164: [function (require, module, exports) {
     /* Cloudflare WARP inside this app alone, for addons and sources the internet provider blocks: the same as tools/warp (Go)
        does for LG, written for the TV's Node.js 4.4.3, where nothing native can be loaded. A WireGuard client, and over it
        the least of IPv4 that is needed: names (UDP to 1.1.1.1) and outgoing TCP. No setting of the TV is changed. */
