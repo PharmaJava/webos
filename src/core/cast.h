@@ -37,6 +37,7 @@ typedef struct {
   int  (*state)(double *pos, double *dur, char *title, int cap); /* CAST_* */
   void (*pairing)(const char *code);                         /* show the code ("" : take it away) */
   void (*connected)(int phones);                             /* authorised phones now (0: none) */
+  int  (*mine)(const char *userId);                          /* is this the account in use here? A phone on another one keeps its profiles and settings to itself */
   void (*account)(const char *authKey, const char *userJson); /* the phone's account ("" signed out), after ready and on a change */
   void (*pref)(const char *key, const char *value);         /* one of the phone's settings (only known keys reach it) */
   char *(*tracks)(void);                                     /* the "tracks" message now (malloc'd JSON), NULL when nothing plays */

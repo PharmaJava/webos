@@ -32,6 +32,12 @@ void profiles_account_enter(const char *acct);
 /* the account goes (log out, a phone signing the TV into another): its list and files parked under its id (two
    accounts kept at most, the oldest going first), main in use */
 void profiles_account_leave(void);
+/* (core/accounts.c) the list let go with the rest of a remembered account; an account's files deleted;
+   the switch's hooks run; what tells one account's main from another's in the cache ("" or "@<id>") */
+void profiles_account_drop(void);
+void profiles_account_purge(const char *acct);
+void profiles_run_hooks(void);
+const char *profiles_scope(const char *id);
 
 int  profiles_on(void);                     /* this account has its list of profiles (signed in: always, main at least) */
 int  profiles_count(void);                  /* profiles not deleted (main included; 1 with none made) */
@@ -47,12 +53,19 @@ int  profiles_add(const char *name, unsigned seed, int pal, char *outId, size_t 
 int  profiles_rename(const char *id, const char *name);
 void profiles_short(const char *in, char *out, size_t cap); /* a name cut to PROF_NAME_MAX characters (older, longer ones shown so) */
 int  profiles_set_face(const char *id, unsigned seed, int pal);
+/* a child's profile, and its daily limit (minutes) and bedtime (minutes after midnight; 0 none) */
+int  profiles_set_kids(const char *id, int on);
+int  profiles_kids(const char *id);
+int  profiles_kids_int(const char *id, const char *what, int def); /* what: "Limit" or "Bed" */
+void profiles_set_kids_int(const char *id, const char *what, int v);
 int  profiles_set_pin(const char *id, const char *pin4);   /* pin4 NULL: unlocked */
 int  profiles_check_pin(const char *id, const char *pin4); /* 1 right (or not locked) */
 int  profiles_locked(const char *id);
 int  profiles_delete(const char *id);                      /* never main; the one in use: main takes over */
 double profiles_pin_wait(void);  /* seconds the lock stays closed after five wrong codes (0: open); a wrong code counted with profiles_pin_wrong */
 void profiles_pin_wrong(void);
+int  profiles_pin_make(const char *pin4, char *out, size_t cap); /* "salt$hash", as a profile's lock keeps it */
+int  profiles_pin_match(const char *kept, const char *pin4);
 void profiles_pin_right(void);
 
 /* switching: refused while busy (a switch on its way). The person's file is read off the drawing thread and taken on

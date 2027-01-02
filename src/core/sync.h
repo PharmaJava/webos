@@ -4,5 +4,6 @@
 #ifndef SB_SYNC_H
 #define SB_SYNC_H
 void sync_init(void);   /* at start, before the first screen */
+void sync_restart(void); /* another account in use: its library and addons asked for again, as a moment after a start */
 void sync_tick(void);   /* once a frame */
 #endif

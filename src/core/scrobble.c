@@ -1,5 +1,6 @@
 #include "core/scrobble.h"
 #include "core/trakt.h"
+#include "core/mdblist.h"
 #include "core/net.h"
 #include "core/store.h"
 #include "core/stremio.h"
@@ -118,7 +119,7 @@ void scrobble_init(void) {
 }
 int scrobble_state(void) { if (!A.inited) scrobble_init(); return A.state; }
 const char *scrobble_user(void) { return A.user; }
-int scrobble_on(void) { return scrobble_state() == TRAKT_LINKED && strcmp(store_get("traktScrobble", "true"), "false") != 0; }
+int scrobble_on(void) { return scrobble_state() == TRAKT_LINKED && strcmp(store_get("traktScrobble", "true"), "false") != 0 && strcmp(store_get("incognito", "false"), "true") != 0; } /* (Incognito tells Trakt nothing) */
 
 /* ---- connecting with a device code ---- */
 static struct { int on, busy, done, over; unsigned tok; char device[160], code[24], url[160], err[160]; double interval, until, nextAt; void (*cb)(int, void *); void *ud; } L;
@@ -181,7 +182,7 @@ void scrobble_unlink(void) {
 
 /* ---- what Trakt is told: a short queue, sent one at a time, in order ---- */
 enum { J_START, J_PAUSE, J_STOP };
-typedef struct { int kind, tries; char key[160]; char *body; double notBefore, made; } Job;
+typedef struct { int kind, tries; unsigned g; char key[160], hdr[512]; char *body; double notBefore, made; } Job; /* g, hdr: whose it is and how it is sent, kept when the person or the account changes before it went (it went to the next one's Trakt) */
 #define QN 16
 static Job Q[QN]; static int qn, inFlight;
 static const char *KIND[3] = { "start", "pause", "stop" };
@@ -190,13 +191,13 @@ static void q_add(int kind, const char *key, cJSON *body) {
   if (kind != J_STOP) for (int i = qn - 1; i >= (inFlight ? 1 : 0); i--) if (Q[i].kind != J_STOP && !strcmp(Q[i].key, key)) q_drop(i); /* a newer start / pause of the same item replaces one not sent yet */
   if (qn == QN) { int i = 0; while (i < qn && (Q[i].kind == J_STOP || (inFlight && i == 0))) i++; if (i == qn) i = inFlight ? 1 : 0; if (i < qn) q_drop(i); } /* full: the oldest start / pause goes first */
   char *s = cJSON_PrintUnformatted(body); cJSON_Delete(body); if (!s || qn == QN) { free(s); return; }
-  Job *j = &Q[qn++]; memset(j, 0, sizeof *j); j->kind = kind; snprintf(j->key, sizeof j->key, "%s", key); j->body = s; j->made = mono();
+  Job *j = &Q[qn++]; memset(j, 0, sizeof *j); j->kind = kind; snprintf(j->key, sizeof j->key, "%s", key); j->body = s; j->made = mono(); j->g = AG; headers(j->hdr, sizeof j->hdr, 1);
 }
 static void on_sent(int st, const unsigned char *b, size_t n, void *ud) {
   (void)b; (void)n; (void)ud; inFlight = 0; if (!qn) return; Job *j = &Q[0];
   if (st == 201 || st == 200 || st == 409) { fprintf(stderr, "[trakt] %s sent%s\n", KIND[j->kind], st == 409 ? " (already watched just now)" : ""); q_drop(0); return; }
   if (st == 404 || st == 422 || st == 400) { fprintf(stderr, "[trakt] %s not taken (%d): Trakt doesn't know this item or its progress\n", KIND[j->kind], st); q_drop(0); return; }
-  if (st == 401 || st == 403) { fprintf(stderr, "[trakt] %s refused (%d): renewing the access\n", KIND[j->kind], st); if (A.state == TRAKT_LINKED) refresh_now(); j->tries++; if (j->tries > 2) q_drop(0); return; }
+  if (st == 401 || st == 403) { fprintf(stderr, "[trakt] %s refused (%d): renewing the access\n", KIND[j->kind], st); if (j->g != AG) { q_drop(0); return; } if (A.state == TRAKT_LINKED) refresh_now(); j->tries++; if (j->tries > 2) q_drop(0); return; }
   j->tries++; double wait = st == 429 ? 60 : 15 * j->tries; /* no answer, a busy Trakt: later */
   if (j->tries > (j->kind == J_STOP ? 6 : 3)) { fprintf(stderr, "[trakt] %s given up (%d)\n", KIND[j->kind], st); q_drop(0); return; }
   j->notBefore = mono() + wait; fprintf(stderr, "[trakt] %s failed (%d): again in %.0f s\n", KIND[j->kind], st, wait);
@@ -212,17 +213,19 @@ static void acct_check(void) {
 }
 void scrobble_tick(void) {
   if (!A.inited) scrobble_init();
+  mdblist_tick(); /* (MDBList's own queue: told the same, Trakt connected or not) */
   acct_check();
   if (due() && !A.refreshing && mono() >= A.retryAt) refresh_now();
   if (!qn || inFlight || A.refreshing) return;
-  if (A.state != TRAKT_LINKED) { while (qn) q_drop(0); return; } /* signed out meanwhile: nothing to send it with */
+  if (A.state != TRAKT_LINKED && Q[0].g == AG) { while (qn && Q[0].g == AG) q_drop(0); return; } /* signed out meanwhile: nothing to send it with */
   Job *j = &Q[0]; double now = mono(); if (now < j->notBefore) return;
   if (j->kind != J_STOP && now - j->made > 600) { q_drop(0); return; } /* a start / pause ten minutes old says nothing true any more */
-  char url[96], h[512]; snprintf(url, sizeof url, API "/scrobble/%s", KIND[j->kind]); headers(h, sizeof h, 1);
+  char url[96], h[512]; snprintf(url, sizeof url, API "/scrobble/%s", KIND[j->kind]); if (j->g == AG) headers(h, sizeof h, 1); else snprintf(h, sizeof h, "%s", j->hdr);
   inFlight = 1; if (!net_post_hdr_t(url, j->body, "application/json", h, 20000, on_sent, NULL)) { inFlight = 0; j->notBefore = now + 15; }
 }
 
-/* ---- the player's item, followed ---- */
+/* ---- the player's item, followed (for Trakt, MDBList or both) ---- */
+static int track_on(void) { return scrobble_on() || mdblist_on(); }
 static struct { char key[160]; cJSON *media; int sent, jumped; /* sent: 0 nothing yet, 1 started, 2 paused */ double playingSince, lastPos, lastAt, lastDur, lastProg; } C;
 static cJSON *media_of(const ScrobbleItem *it) { /* Trakt's object for it, NULL when it can't be named */
   const char *id = it->id ? it->id : ""; cJSON *ids = cJSON_CreateObject();
@@ -238,20 +241,22 @@ static cJSON *media_of(const ScrobbleItem *it) { /* Trakt's object for it, NULL 
 }
 static double prog(double pos, double dur) { double p = dur > 0 ? pos / dur * 100 : 0; return p < 0 ? 0 : p > 100 ? 100 : (double)((int)(p * 100)) / 100; }
 static void send(int kind, double p) {
-  if (!C.media) return; cJSON *b = cJSON_Duplicate(C.media, 1); cJSON_AddNumberToObject(b, "progress", p); q_add(kind, C.key, b); C.lastProg = p;
+  if (!C.media) return; cJSON *b = cJSON_Duplicate(C.media, 1); cJSON_AddNumberToObject(b, "progress", p);
+  if (mdblist_on()) mdblist_scrobble(KIND[kind], b); /* (MDBList: the same, a copy) */
+  if (scrobble_on()) q_add(kind, C.key, b); else cJSON_Delete(b); C.lastProg = p;
   fprintf(stderr, "[trakt] %s at %.1f %%\n", KIND[kind], p);
 }
 static void item_end(double pos, double dur, int ended) {
-  if (C.media && scrobble_on()) { double p = ended ? 100 : prog(pos, dur);
+  if (C.media && track_on()) { double p = ended ? 100 : prog(pos, dur);
     if (C.sent || p >= 80) { if (p >= 1) send(J_STOP, p); } } /* (under 1 %: Trakt ignores it; never started and not near the end: nothing to say) */
   cJSON_Delete(C.media); memset(&C, 0, sizeof C);
 }
 void scrobble_player(const ScrobbleItem *it, int state, double pos, double dur) {
   if (!it || !it->id || !it->type) return;
   char key[160]; snprintf(key, sizeof key, "%s|%s|%d|%d", it->type, it->id, it->season, it->episode);
-  if (strcmp(key, C.key)) { if (C.key[0]) item_end(C.lastPos, C.lastDur, 0); snprintf(C.key, sizeof C.key, "%s", key); C.media = scrobble_on() && dur > 0 && dur < 1e7 ? media_of(it) : NULL; C.lastPos = pos; C.lastAt = mono(); } /* another item (the next episode in the same player) */
-  if (!C.media) { if (scrobble_on() && dur > 0 && dur < 1e7) C.media = media_of(it); if (!C.media) return; } /* (its length known a moment after it opens) */
-  if (!scrobble_on()) return;
+  if (strcmp(key, C.key)) { if (C.key[0]) item_end(C.lastPos, C.lastDur, 0); snprintf(C.key, sizeof C.key, "%s", key); C.media = track_on() && dur > 0 && dur < 1e7 ? media_of(it) : NULL; C.lastPos = pos; C.lastAt = mono(); } /* another item (the next episode in the same player) */
+  if (!C.media) { if (track_on() && dur > 0 && dur < 1e7) C.media = media_of(it); if (!C.media) return; } /* (its length known a moment after it opens) */
+  if (!track_on()) return;
   double now = mono(), expect = C.lastPos + (state == 1 ? now - C.lastAt : 0);
   if (C.sent == 1 && (pos - expect > JUMP || expect - pos > JUMP)) C.jumped = 1; /* a seek (it usually passes through buffering): said once it plays again */
   if (state == 1) {

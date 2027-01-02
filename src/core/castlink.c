@@ -5,6 +5,7 @@
 #include "core/castlink.h"
 #include "core/net.h"
 #include "core/seekprev.h"
+#include "core/profiles.h"
 #include "core/cast.h"
 #include "core/app.h"
 #include "core/keys.h"
@@ -19,6 +20,7 @@
 #include "cJSON.h"
 #include "core/profiles.h"
 #include "core/profsync.h"
+#include "core/accounts.h"
 #include "core/scrobble.h"
 #include "screens/whos.h"
 #include <stdlib.h>
@@ -99,8 +101,9 @@ static void caster_tick(void) {
     fprintf(stderr, "[cast] the caster's session ended: the TV back on its own\n"); } }
 
 /* ---- profiles over the link (core/profsync.c): merged, answered only with what the phone lacks ---- */
-static cJSON *pendingProf; /* a "profiles" come while signing in: taken once signed in */
 static int metasSent; /* this TV's libraries told once a connection (a phone connecting: again) */
+static cJSON *pendingProf; static char phoneUid[64]; /* a "profiles" come while signing in: taken once signed in, when it is the phone's own account that did */
+static void on_acct_change(void) { if (sb_signed_in() && strcmp(phoneUid, sb_user_id())) { cJSON_Delete(pendingProf); pendingProf = NULL; } metasSent = 0; }
 static int lib_busy(const char *id) { return player_open() && strcmp(id, profiles_active()) != 0; } /* (never another's file loaded over a playing session) */
 static cJSON *on_prof(const char *t, const cJSON *m) {
   if (!sb_signed_in() || SCR == SCR_LOGIN) { if (!strcmp(t, "profiles")) { cJSON_Delete(pendingProf); pendingProf = cJSON_Duplicate(m, 1); } return NULL; }
@@ -133,15 +136,18 @@ static void on_key(int k) { if (saver_on()) { app_activity(); return; } app_acti
    library brought down and Home made again, as a sign-in here); the same user, or a phone signed out: left as it is */
 static void on_account(const char *ak, const char *userJson) { app_activity();
   if (!ak || !*ak) return; cJSON *u = cJSON_Parse(userJson ? userJson : ""); const cJSON *id = cJSON_GetObjectItemCaseSensitive(u, "_id");
+  snprintf(phoneUid, sizeof phoneUid, "%s", cJSON_IsString(id) ? id->valuestring : "");
   int same = sb_signed_in() && cJSON_IsString(id) && sb_user_id() && !strcmp(sb_user_id(), id->valuestring); cJSON_Delete(u);
   if (same || (sb_signed_in() && !strcmp(sb_auth_key(), ak))) return;
+  if (sb_signed_in() && acct_count() > 1) { fprintf(stderr, "[cast] the phone is on another account: this TV stays on the one chosen here\n"); return; } /* (several accounts on this TV, each entered with its PIN; a phone coming into the room never changes it, nor stops the film) */
   app_overlay_close(); /* (the sign-in opens: nothing left over it) */
   fprintf(stderr, "[cast] account from the phone: %s\n", sb_signed_in() ? "another user" : "signing in");
   if (player_open()) player_cast(4, 0);
-  if (sb_signed_in()) { sb_forget_local(); board_invalidate(); }
+  if (sb_signed_in()) { if (acct_get(sb_user_id())) acct_leave(); else sb_forget_local(); board_invalidate(); } /* (a remembered one is put away, never lost) */
   toast(T("Signing in with your phone\xe2\x80\x99s account"), 2500, NULL);
   extern void login_finish(const char *); if (SCR != SCR_LOGIN) app_go(SCR_LOGIN, NULL, 1); login_finish(ak); /* the sign-in's own loading, then Home */
 }
+static int on_mine(const char *uid) { return !sb_signed_in() || !strcmp(sb_user_id(), uid); }
 static void on_pref(const char *k, const char *v) { app_activity(); static double saidAt = -10;
   if (profiles_on() && !profiles_is_main() && store_is_person_key(k)) { store_root_set(k, v); return; } /* (a phone's settings are main's: never whichever extra profile is in use) */
   if (settings_apply_pref(k, v) && !player_open() && app_now() - saidAt > 3) { saidAt = app_now(); toast(T("Settings updated from your phone"), 2000, NULL); } } /* (once for a phone's settings sent together: each one changed had its own toast, nine at a connect) */ /* (one short notice, no key cap before it; none while a title plays: the change shows itself, the subtitles moving or changing) */
@@ -151,8 +157,8 @@ static void on_connected(int n) { static int was; if (n > was) app_activity(); /
 void castlink_start(void) {
   static CastHooks h; const char *dn = plat_device_name();
   h.plat = strstr(dn, "webOS") ? "webos" : strstr(dn, "Android") ? "androidtv" : strstr(dn, "Tizen") ? "tizen" : "mac"; h.ver = update_current(); h.name = tv_name;
-  h.pswitch = on_pswitch; h.get = store_get; h.set = store_set; h.play = on_play; h.playbest = on_playbest; h.cmd = on_cmd; h.key = on_key; h.state = on_state; h.ident = player_cast_ident; h.info = player_cast_info; h.chips = player_cast_chips; h.p2p = player_p2p_line; h.sync = player_cast_sync; h.pairing = on_pairing; h.prof = on_prof; h.trakt = on_trakt; h.connected = on_connected; h.account = on_account; h.pref = on_pref; h.tracks = player_cast_tracks; h.track = on_track; h.previews = player_cast_previews;
-  live_fail_hook = on_live_fail;
+  h.pswitch = on_pswitch; h.get = store_get; h.set = store_set; h.play = on_play; h.playbest = on_playbest; h.cmd = on_cmd; h.key = on_key; h.state = on_state; h.ident = player_cast_ident; h.info = player_cast_info; h.chips = player_cast_chips; h.p2p = player_p2p_line; h.sync = player_cast_sync; h.pairing = on_pairing; h.prof = on_prof; h.trakt = on_trakt; h.connected = on_connected; h.mine = on_mine; h.account = on_account; h.pref = on_pref; h.tracks = player_cast_tracks; h.track = on_track; h.previews = player_cast_previews;
+  live_fail_hook = on_live_fail; acct_on_change(on_acct_change);
   cast_start(&h);
 }
 void castlink_tick(float dt) { cast_tick(); caster_tick();

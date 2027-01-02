@@ -179,3 +179,10 @@ int main(void) {
   test_trakt(); test_accounts(); test_limits(); test_restart_and_switching(); test_two_devices();
   char cmd[700]; snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) {}
   printf(fails ? "%d of %d checks FAILED\n" : "all ok (%d checks)\n", fails ? fails : checks, checks); return fails ? 1 : 0; }
+
+/* MDBList: no key here (tests/mdblist has its own) */
+#include "core/mdblist.h"
+int mdblist_on(void) { return 0; }
+void mdblist_tick(void) { }
+void mdblist_scrobble(const char *kind, const cJSON *body) { (void)kind; (void)body; }
+void mdblist_mark(const char *id, const int *se, int n, int on) { (void)id; (void)se; (void)n; (void)on; }

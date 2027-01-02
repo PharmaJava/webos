@@ -45,6 +45,18 @@
 - Picture size: original, fill or zoom
 - The app's own screen saver
 - The pointer hides when idle, and OK presses what you point at
+- Several Stremio accounts on one TV, each entered with its own 4-digit PIN after the first sign-in
+- Child's profiles: only children's titles in every tab and in Search, a parent PIN, a daily limit and a bedtime
+- Films, Series and Anime tabs, with Top 10s, genres and wide cards
+- A row of streaming platforms on Home, each with its own page, look and the real lists of your country
+- Surprise me, premieres on Home, and For you from what each profile watched
+- The sources that should play without stopping and look best on top, filtered by language or resolution, with a dot for how each torrent keeps up
+- The best direct links checked for their real audio and picture before they are offered
+- Built-in Cloudflare WARP, or a proxy of your own, for addons the internet provider blocks
+- Home network: a DLNA browser for films, music and pictures
+- Sleep timer, incognito mode, smart forced subtitles, and MDBList history
+- Add an addon by its link from the phone
+- An Android TV / Google TV build: `tools/build-android.sh`
 - 28 languages, Arabic included (right to left); updates and Share logs from the app
 
 ## Install

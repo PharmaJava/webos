@@ -19,6 +19,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "core/hit.h"
+#include "core/accounts.h"
+#include "screens/accountsui.h"
+#include <stdint.h>
 
 static struct {
   int zone;                 /* 0 email, 1 password, 2 button */
@@ -26,7 +29,7 @@ static struct {
   char email[128], pass[128], err[256];
   char code[16], link[256], stat[128]; int qrOk, started, renewing; double pollAt, codeAt; unsigned pollReq;
   int revealed; double revealAt; Timer1 in;
-  int done; Timer1 doneT; int left; double doneAt; int restarting; Timer1 restart;
+  int done; Timer1 doneT; int left; double doneAt; int restarting, in_; /* in_: the account is known and in use */ Timer1 restart;
   Nudge nudge; double t0;
   Osk osk;
 } L;
@@ -34,7 +37,7 @@ static struct {
 static void reveal(void) { if (L.revealed) return; L.revealed = 1; timer_start(&L.in, 0.79f); }
 static void renew(const char *why);
 static void on_read(int status, const unsigned char *body, size_t len, void *ud) {
-  (void)len; (void)ud; L.pollReq = 0; if (L.done) return;
+  (void)len; (void)ud; L.pollReq = 0; if (L.done || SCR != SCR_LOGIN || app_overlay) return; /* (a remembered account entered, or being chosen over this page, meanwhile: this answer signs nobody in on top of it) */
   if (status == 404 || status == 410 || status == 400) { renew("the code expired"); return; } /* (the code gone: a new one) */
   if (status != 200) return;
   cJSON *j = net_json(body); if (!j) return;
@@ -56,18 +59,23 @@ static void on_create(int status, const unsigned char *body, size_t len, void *u
 static void renew(const char *why) { if (L.renewing || L.done) return; L.renewing = 1; fprintf(stderr, "[login] a new sign-in code (%s)\n", why); net_get("https://link.stremio.com/api/create", on_create, NULL); }
 static void start_qr(void) { if (L.started) return; L.started = 1; L.stat[0] = 0; net_get("https://link.stremio.com/api/create", on_create, NULL); }
 static void step(void) { if (--L.left <= 0 && !L.restarting) { L.restarting = 1; timer_start(&L.restart, 0.5f); } }
-static void on_user(int ok, const char *err, void *ud) { (void)ok; (void)err; (void)ud; step(); }
-static void on_addons(int changed, void *ud) { (void)changed; (void)ud; step(); }
-static void on_lib(int changed, void *ud) { (void)changed; (void)ud; step(); }
+static unsigned ltok; /* (one sign-in's answers, told from another's) */
+static int old_tok(void *ud) { return (unsigned)(uintptr_t)ud != ltok; }
+static void on_addons(int changed, void *ud) { (void)changed; if (!old_tok(ud)) step(); }
+static void on_lib(int changed, void *ud) { (void)changed; if (!old_tok(ud)) step(); }
+/* whose account it is, known: its addons and library come down (never before: core/accounts.c) */
+static void entered(void) { L.in_ = 1; L.left = 2; void *t = (void *)(uintptr_t)ltok; sb_sync_addons(on_addons, t); sb_pull_library(on_lib, t); }
+static void on_user(int ok, const char *err, void *ud) { if (old_tok(ud)) return; if (ok) { entered(); return; }
+  L.done = 0; L.doneT.on = 0; snprintf(L.err, sizeof L.err, "%s", err && *err ? err : T("Sign-in failed")); if (L.qrOk) renew("the sign-in did not go through"); } /* (the page again, with what happened) */
 /* signed in: the two halves step back, a slim line runs while the account comes down (library, addons), then
    the start screen fades in over it and Home is revealed from there like at any start: complete, never in pieces */
 void login_finish(const char *ak) {
-  if (L.done) return; L.done = 1; L.editing = 0; SDL_StopTextInput(); timer_start(&L.doneT, 0.6f); L.doneAt = app_now(); L.left = 3;
-  sb_finish_login(ak, on_user, NULL); sb_sync_addons(on_addons, NULL); sb_pull_library(on_lib, NULL);
+  if (L.done) return; L.done = 1; L.editing = 0; SDL_StopTextInput(); timer_start(&L.doneT, 0.6f); L.doneAt = app_now(); L.left = 3; L.in_ = 0; ltok++;
+  if (ak) sb_finish_login(ak, on_user, (void *)(uintptr_t)ltok); else entered();
 }
 static void on_login(int ok, const char *err, void *ud) { (void)ud;
   if (!ok) { snprintf(L.err, sizeof L.err, "%s", err && *err ? err : T("Sign-in failed")); return; }
-  L.err[0] = 0; /* sb_login stored the key and the user */ login_finish(sb_auth_key());
+  L.err[0] = 0; /* sb_login stored the key and the user */ login_finish(NULL); /* (and whose it is) */
 }
 static void do_email(void) {
   if (!L.email[0] || !L.pass[0]) { snprintf(L.err, sizeof L.err, "%s", T("Enter email and password")); return; }
@@ -88,7 +96,7 @@ static int key(int k) {
     if (k == K_UP) { L.editing = 0; SDL_StopTextInput(); return 1; }
     return 1;
   }
-  if (k == K_BACK) { app_quit(); return 1; } /* nowhere to go back to: Back closes the app */
+  if (k == K_BACK) { if (acct_count()) accts_open(); else app_quit(); return 1; } /* nowhere to go back to: Back closes the app (with accounts remembered here, their page) */
   if ((k == K_DOWN && L.zone == 2) || (k == K_UP && L.zone == 0) || k == K_LEFT || k == K_RIGHT) { nudge_start(&L.nudge, k); return 1; }
   if (k == K_DOWN) L.zone = L.zone < 2 ? L.zone + 1 : 2;
   else if (k == K_UP) L.zone = L.zone > 0 ? L.zone - 1 : 0;
@@ -100,11 +108,11 @@ static void tick(float dt) {
   timer_tick(&L.in, dt); nudge_tick(&L.nudge, dt); osk_tick(&L.osk, dt);
   if (!L.revealed && app_now() >= L.revealAt) reveal();
   if (L.qrOk && !L.done && !L.renewing && app_now() - L.codeAt > 240) renew("4 minutes old");
-  if (L.qrOk && !L.done && !L.pollReq && app_now() >= L.pollAt) { char u[320]; snprintf(u, sizeof u, "https://link.stremio.com/api/read?code=%s", L.code); L.pollReq = net_get(u, on_read, NULL); L.pollAt = app_now() + 2.5; }
+  if (L.qrOk && !L.done && !app_overlay && !L.pollReq && app_now() >= L.pollAt) { char u[320]; snprintf(u, sizeof u, "https://link.stremio.com/api/read?code=%s", L.code); L.pollReq = net_get(u, on_read, NULL); L.pollAt = app_now() + 2.5; }
   if (L.done) { timer_tick(&L.doneT, dt);
-    if (!L.restarting && app_now() - L.doneAt > 9) { L.restarting = 1; timer_start(&L.restart, 0.5f); } /* a slow network never keeps it here */
+    if (!L.restarting && L.in_ && app_now() - L.doneAt > 9) { L.restarting = 1; timer_start(&L.restart, 0.5f); } /* a slow network never keeps it here */
     if (L.restarting && timer_tick(&L.restart, dt) >= 1 && !L.restart.on) { /* the app restarts behind the start screen */
-      L.restart.on = 0; L.restarting = 2; app_splash_done = 0; splash_start(1, L.doneAt); topNav.idx = NAV_HOME; app_go(SCR_HOME, NULL, 1); memset(&L, 0, sizeof L); } }
+      L.restart.on = 0; L.restarting = 2; app_splash_done = 0; splash_start(1, L.doneAt); topNav.idx = NAV_HOME; app_forget_back(); app_go(SCR_HOME, NULL, 1); memset(&L, 0, sizeof L); } }
 }
 /* the glow: two big soft discs wandering slowly (as rings of falling alpha: no radial shader needed) */
 static void blob(float cx, float cy, uint32_t c, float peak) {
@@ -138,6 +146,7 @@ void login_backdrop_draw(void) {
   if (t) { float u0, v0, u1, v1; img_cover_uv(asp, SB_W / SB_H, 0, &u0, &v0, &u1, &v1); gfx_image(t, 0, 0, SB_W, SB_H, 0, WHITE_A(255), u0, v0, u1, v1); }
   login_glows_draw();
 }
+static void to_accounts(int a, int b) { (void)a; (void)b; if (!L.done) accts_open(); }
 static void draw(void) {
   login_glows_draw();
   int rtl = app_rtl();
@@ -187,6 +196,7 @@ static void draw(void) {
  RGB(0xff, 0x9a, 0x9a), 0, fW, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
     if (L.osk.a.v > 0.001f) { float kw = 10 * 76 + 9 * 8; osk_draw(&L.osk, fx + fW / 2 - kw / 2 + (L.osk.a.v < 1 ? 0 : 0), by + boxH + 30, kw); } /* the TV's keyboard under the fields */
     gfx_offset_pop(); gfx_opacity_pop();
+    if (acct_count() && L.osk.a.v < 0.01f) { const char *t = T("Accounts on this device"); float w = 34 + text_width(t, 25, 600, 0), x = SB_W / 2 - w / 2 - 20, cy = SB_H - 76; hit_act(x - 30, cy - 34, w + 100, 68, to_accounts, 0, 0); key_hint(x, cy, K_BACK, t, WHITE_A(200), 0); }
     gfx_scale_pop(); gfx_opacity_pop();
   }
   if (L.done) { /* "Signed in! Loading…" with the running line */

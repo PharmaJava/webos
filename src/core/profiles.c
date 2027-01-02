@@ -64,9 +64,13 @@ static void file_for(const char *base, const char *a, char *out, size_t cap) {
   if (!strcmp(a, PROF_MAIN)) { snprintf(out, cap, "%s", base); return; }
   const char *dot = strrchr(base, '.'), *sl = strrchr(base, '/'); if (!dot || (sl && dot < sl)) { snprintf(out, cap, "%s-%s", base, a); return; }
   snprintf(out, cap, "%.*s-%s%s", (int)(dot - base), base, a, dot); }
-void profiles_person_file(const char *base, char *out, size_t cap) { file_for(base, profiles_active(), out, cap); }
-/* the files beside the store that are a person's (their Trakt link and marks): gone with the person */
-static const char *const PFILES[] = { "trakt.auth", "trakt-watched.json", NULL };
+/* (core/accounts.c) several accounts remembered: each but the first has its main's files under its own
+   name ("trakt-acct-<id>.auth"); "acctTag" says whose, and is written with the rest of the account, at once */
+static void main_file(const char *base, char *out, size_t cap) { const char *t = store_root_get("acctTag", ""), *dot = strrchr(base, '.'); if (!*t || !dot) { snprintf(out, cap, "%s", base); return; } snprintf(out, cap, "%.*s-acct-%s%s", (int)(dot - base), base, t, dot); }
+const char *profiles_scope(const char *id) { static char s[80]; const char *t = id && !strcmp(id, PROF_MAIN) ? store_root_get("acctTag", "") : ""; snprintf(s, sizeof s, "%s%s", *t ? "@" : "", t); return s; }
+void profiles_person_file(const char *base, char *out, size_t cap) { if (profiles_is_main()) main_file(base, out, cap); else file_for(base, profiles_active(), out, cap); }
+/* the files beside the store that are a person's (their Trakt link and marks, their MDBList key): gone with the person */
+static const char *const PFILES[] = { "trakt.auth", "trakt-watched.json", "mdblist.key", NULL };
 static void person_files_remove(const char *id) { if (!id || !strcmp(id, PROF_MAIN)) return;
   for (int i = 0; PFILES[i]; i++) { char nm[200], f[1400]; file_for(PFILES[i], id, nm, sizeof nm); snprintf(f, sizeof f, "%s/%s", store_data_dir(), nm); store_remove_file(f); } }
 
@@ -77,6 +81,8 @@ static int pin_ok_form(const char *p) { if (!p || strlen(p) != 4) return 0; for 
 int profiles_locked(const char *id) { const Profile *p = profiles_get(id); return p && p->pin[0]; }
 int profiles_check_pin(const char *id, const char *pin4) { const Profile *p = profiles_get(id); if (!p || !p->pin[0]) return 1; if (!pin_ok_form(pin4)) return 0;
   const char *d = strchr(p->pin, '$'); if (!d) return 0; char salt[40]; snprintf(salt, sizeof salt, "%.*s", (int)(d - p->pin), p->pin); char h[40]; pin_hash(salt, pin4, h); return !strcmp(h, d + 1); }
+int profiles_pin_make(const char *pin4, char *out, size_t cap) { if (!pin_ok_form(pin4)) return 0; unsigned char b[6]; if (!rnd(b, 6)) return 0; char salt[16], h[40]; hexs(b, 6, salt); pin_hash(salt, pin4, h); snprintf(out, cap, "%s$%s", salt, h); return 1; }
+int profiles_pin_match(const char *kept, const char *pin4) { const char *d = kept ? strchr(kept, '$') : NULL; if (!d || !pin_ok_form(pin4)) return 0; char salt[40], h[40]; snprintf(salt, sizeof salt, "%.*s", (int)(d - kept), kept); pin_hash(salt, pin4, h); return !strcmp(h, d + 1); }
 static int wrongN; static double closedUntil;
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 double profiles_pin_wait(void) { double w = closedUntil - now_s(); return w > 0 ? w : 0; }
@@ -104,7 +110,7 @@ int profiles_add(const char *name, unsigned seed, int pal, char *outId, size_t c
   snprintf(p.name, sizeof p.name, "%s", name); p.seed = seed; p.pal = ((pal % PROF_PALETTES) + PROF_PALETTES) % PROF_PALETTES; int mo = 0; for (int i = 0; i < npr; i++) if (pr[i].ord > mo) mo = pr[i].ord; p.ord = mo + 1; stamp(&p);
   /* its file: a copy of the preferences of the one in use (its language and subtitles right from the first second), an empty library */
   cJSON *t = cJSON_CreateObject(); const char *const *keys = NULL; (void)keys;
-  static const char *const PREFS[] = { "seekStep", "bingeWatch", "enableNextVideo", "nextCard", "showChapters", "seekPreviews", "seekPreviewsWait", "skipIntro", "aspectMode", "trailerPlace", "bgTrailer", "bgTrailerVol", "subsLang", "subsMode", "subtitleSize", "subsFont", "subsFontAr", "subsColor", "subsOutlineColor", "subsBgStyle", "subsBright", "subsPosPct", "subsPosition", "subsAssStyle", "defaultAudioTrack", "enableDefaultAudioTrack", "uiSound", "accent", "clockFormat", "spoilers", "ssDelay", "uiLang", "libSort", "homeLayout", "homeScale", "homeStyle", NULL };
+  static const char *const PREFS[] = { "seekStep", "bingeWatch", "enableNextVideo", "nextCard", "showChapters", "seekPreviews", "seekPreviewsWait", "skipIntro", "aspectMode", "trailerPlace", "bgTrailer", "bgTrailerVol", "subsLang", "subsMode", "subtitleSize", "subsFont", "subsFontAr", "subsColor", "subsOutlineColor", "subsBgStyle", "subsBright", "subsPosPct", "subsPosition", "subsAssStyle", "defaultAudioTrack", "enableDefaultAudioTrack", "srcLang1", "srcLang2", "srcProbe", "uiSound", "accent", "clockFormat", "spoilers", "ssDelay", "uiLang", "libSort", "homeLayout", "homeScale", "homeStyle", NULL };
   for (int i = 0; PREFS[i]; i++) { const char *v = store_kept(PREFS[i], NULL); /* (never a value the studio only previews) */ if (v) cJSON_AddStringToObject(t, PREFS[i], v); }
   { const cJSON *e; cJSON_ArrayForEach(e, store_tree(0)) if (e->string && !strncmp(e->string, "adOn_", 5) && cJSON_IsString(e)) cJSON_AddStringToObject(t, e->string, e->valuestring); } /* (its addons on and off as its maker's) */
   cJSON_AddStringToObject(t, "adOnFrom", profiles_active()); /* (made with them: no taking main's later) */
@@ -113,6 +119,11 @@ int profiles_add(const char *name, unsigned seed, int pal, char *outId, size_t c
   pr[npr++] = p; save(); if (outId) snprintf(outId, cap, "%s", p.id); fprintf(stderr, "[profiles] added %s (%d now)\n", p.id, profiles_count()); return 1; }
 int profiles_rename(const char *id, const char *name) { Profile *p = rec(id); if (!p || p->del || !name_ok(name)) return 0; if (!strcmp(p->name, name)) return 1; snprintf(p->name, sizeof p->name, "%s", name); stamp(p); save(); return 1; }
 int profiles_set_face(const char *id, unsigned seed, int pal) { Profile *p = rec(id); if (!p || p->del) return 0; p->seed = seed; p->pal = ((pal % PROF_PALETTES) + PROF_PALETTES) % PROF_PALETTES; stamp(p); save(); return 1; }
+/* a child's profile: its rows, search and recommendations keep to children's titles (core/kids.c) */
+int profiles_set_kids(const char *id, int on) { Profile *p = rec(id); if (!p || p->del || !strcmp(id, PROF_MAIN)) return 0; p->kids = on ? 1 : 0; stamp(p); save(); fprintf(stderr, "[profiles] %s %s\n", id, on ? "a child's" : "no longer a child's"); return 1; }
+int profiles_kids(const char *id) { const Profile *p = id ? profiles_get(id) : NULL; return p && !p->del && p->kids; }
+int profiles_kids_int(const char *id, const char *what, int def) { char k[64]; snprintf(k, sizeof k, "kids%s-%s", what, id ? id : ""); const char *v = store_root_get(k, NULL); return v ? atoi(v) : def; }
+void profiles_set_kids_int(const char *id, const char *what, int v) { char k[64], b[16]; snprintf(k, sizeof k, "kids%s-%s", what, id ? id : ""); snprintf(b, sizeof b, "%d", v); store_root_set(k, b); store_flush(); }
 int profiles_set_pin(const char *id, const char *pin4) { Profile *p = rec(id); if (!p || p->del) return 0;
   if (!pin4) p->pin[0] = 0; else { if (!pin_ok_form(pin4)) return 0; unsigned char b[6]; if (!rnd(b, 6)) return 0; char salt[16]; hexs(b, 6, salt); char h[40]; pin_hash(salt, pin4, h); snprintf(p->pin, sizeof p->pin, "%s$%s", salt, h); }
   stamp(p); save(); fprintf(stderr, "[profiles] %s %s\n", id, pin4 ? "locked" : "unlocked"); return 1; }
@@ -128,6 +139,7 @@ void profiles_on_switch(void (*h)(void)) { if (nhooks < 16) hooks[nhooks++] = h;
 static struct { pthread_mutex_t mu; int busy, ready; char id[12]; cJSON *tree; } SWT = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static void set_active(const char *id) { cJSON *p = pl(); if (!p) return; cJSON_DeleteItemFromObjectCaseSensitive(p, "active"); cJSON_AddStringToObject(p, "active", id); store_root_set_node("profiles", p); }
 static void run_hooks(void) { for (int i = 0; i < nhooks; i++) hooks[i](); }
+void profiles_run_hooks(void) { run_hooks(); }
 static void use_main_now(void) { if (!store_person_on() && profiles_is_main()) return; store_person_attach(NULL, NULL); set_active(PROF_MAIN); fprintf(stderr, "[profiles] in use: main\n"); run_hooks(); }
 static cJSON *read_person(const char *id) { char f[1200]; profiles_file_of(id, f, sizeof f); int bad = 0; cJSON *t = store_read_json(f, &bad); if (!t || !cJSON_IsObject(t)) { cJSON_Delete(t); t = cJSON_CreateObject(); } return t; } /* (absent or unreadable: an empty profile, never another person's data) */
 static void *switch_run(void *a) { (void)a; plat_thread_background(5); char id[12]; pthread_mutex_lock(&SWT.mu); snprintf(id, sizeof id, "%s", SWT.id); pthread_mutex_unlock(&SWT.mu);
@@ -164,6 +176,16 @@ unsigned profiles_list_hash(void) { return listHash; }
 
 /* ---- accounts: parking ---- */
 static void park_name(const char *a, char *out, size_t cap) { snprintf(out, cap, "%s/profiles-park-%s.json", store_data_dir(), a); }
+/* the list let go: it went with the rest of the account, nothing parked */
+void profiles_account_drop(void) { store_person_attach(NULL, NULL); store_root_remove("profiles"); npr = nlive = 0; listHash = 0; pacct[0] = 0; }
+/* every file of an account's profiles (8 characters of its id): the parked list, each extra profile's own, their Trakt
+   and MDBList, and a child's limits */
+static void files_go(const char *a8) { char f[1400], pre[40]; park_name(a8, f, sizeof f); store_remove_file(f); DIR *d = opendir(store_data_dir()); struct dirent *de; snprintf(pre, sizeof pre, "profile-%s-", a8); size_t n = strlen(pre);
+  while (d && (de = readdir(d))) { if (strncmp(de->d_name, pre, n)) continue; char pid[16]; snprintf(f, sizeof f, "%s/%s", store_data_dir(), de->d_name); store_remove_file(f);
+    snprintf(pid, sizeof pid, "%.*s", (int)strcspn(de->d_name + n, "."), de->d_name + n); person_files_remove(pid);
+    static const char *const K[] = { "kidsLimit-", "kidsBed-", "kidsUsed-", "kidsExtra-" }; for (int i = 0; i < 4; i++) { char k[40]; snprintf(k, sizeof k, "%s%s", K[i], pid); store_root_remove(k); } }
+  if (d) closedir(d); }
+void profiles_account_purge(const char *a) { char a8[12]; snprintf(a8, sizeof a8, "%.8s", a ? a : ""); if (strlen(a8) < 8) return; files_go(a8); }
 void profiles_account_enter(const char *a) {
   snprintf(pacct, sizeof pacct, "%.8s", a ? a : "");
   cJSON *p = pl();

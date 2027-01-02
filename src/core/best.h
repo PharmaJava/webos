@@ -27,6 +27,7 @@ int  best_fmt_avoided(int fmt);
 const char *best_fmt_word(int fmt);     /* "AV1", "HEVC 10-bit"... (for the log) */
 int  best_tv_lacks_dts(void); /* (#43) an LG set of 2025 or later (webOS 25+, its model's year known): no DTS decoder, though it plays the picture without a word */
 int  best_dts_mode(void);   /* Settings > Audio > DTS sound: 0 auto, 1 convert, 2 off (the TV plays it) */
+int  best_tv_lacks_dts(void); /* 1 on sets known to have no DTS decoder (LG 2025 and later, webOS release 10+) */
 /* asks once (two luna calls on a worker, then kept); cb on the main thread, at once when already known */
 void best_caps_probe(void (*cb)(const TvCaps *c, void *ud), void *ud);
 
@@ -35,26 +36,40 @@ void best_ctx(void);
 void best_tv_configs(char *snd, size_t sc, char *pic, size_t pc); /* the TV's model configs on sound and on picture, as it lists them ("?" none to say) */                    /* "[ctx] tv": the TV's abilities and lessons, for the reports (on a change) */
 double best_net_mbps(void);            /* the last measured speed, 0 = never measured */
 int  best_speed_busy(void);
+int  best_speed_bg(void);              /* 1 when a silent background speed test is running */
 double best_speed_live(void);          /* the running test's speed so far in Mbps (0 before it has one) */
 double best_speed_since(void);         /* seconds since the running test began (-1 when none runs) */
-/* three parallel downloads for about 7 s on workers; cb(ok, mbps) on the main thread. Does nothing (and never
-   calls cb) while a test runs, as the helper's endpoint did */
+/* six parallel downloads for about 7 s on workers; cb(ok, mbps) on the main thread. If a background test is
+   already running, best_speed_run promotes it to foreground and delivers cb when it finishes. */
 void best_speed_run(void (*cb)(int ok, double mbps, void *ud), void *ud);
+void best_speed_run_bg(void);          /* silent background measurement on app launch (never locks UI) */
 void best_speed_cancel(void);          /* stops the downloads; cb is not called */
 
 int  best_on(void);                    /* the setting */
 
 /* ---- the score (pure: no state, unit-testable) ---- */
-typedef struct { const Stream *s; double sc, need, cap; int mute, nodec; char sum[192]; } BestRate;   /* mute: its text names only DTS / TrueHD and this TV can't decode it (converted: a soft preference); nodec: its picture won't decode here (AV1 without the decoder): left out while anything else can play */
+typedef struct { const Stream *s; double sc, need, cap, q; /* q: how good it looks and sounds here, whatever its speed */ int mute, nodec; int lang; /* best_langs' rank */ char sum[192]; } BestRate;   /* mute: its text names only DTS / TrueHD and this TV can't decode it (converted: a soft preference); nodec: its picture won't decode here (AV1 without the decoder): left out while anything else can play */
 /* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel) */
 int  best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, BestRate *out);
 /* the pick among n streams: the panel's own resolution first, then lower ones, each only among streams the line
    carries, and in each the ones whose sound plays here before the DTS / TrueHD-only ones; NULL when nothing is left. c NULL = the kept caps (or a 1080p panel), mbps < 0 = the measured speed */
 const Stream *best_pick(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out);
+/* beside the pick, for the list: the one most likely to play without stopping (the margin between what it
+   can carry and what its video needs; past 4 times over all are as good, and the better one wins) and the one with the best
+   picture and sound this TV plays, however slow. Only among the streams best_pick would consider; NULL when none */
+void best_extremes(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *fast, BestRate *qual);
+/* beside the one playing (own, NULL none), which the person chose: pick[0] the best fit, [1] the surest, [2] the best
+   picture, each once, NULL when there is nothing to say. Nothing of a worse picture is called the best fit or the best
+   picture over it; while it is not keeping up (stopping) no torrent nearly as heavy is offered at all */
+void best_beside(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, const Stream *own, int stopping, const Stream *pick[3]);
+/* whether a torrent keeps up with its video, in one short line ("Needs 1.6 MB/s · may stop, about 0.9 MB/s expected"):
+   0 nothing to say (not a torrent, its size or seeds unknown), 1 it should, 2 tight, 3 it probably won't */
+int  best_verdict(const Stream *s, double durMin, char *out, size_t cap);
 /* the running time used for bitrates: the title's own, else 45 min an episode, 110 a film */
 int  best_dur(const cJSON *meta, const char *type);
 /* the text a stream is read from (name or addon, title, file name), as the player reads it */
 void best_stream_info(const Stream *s, char *out, size_t cap);
+int  best_stream_seeds(const Stream *s);   /* a torrent's seeds as it says them; -1 when it does not say (or not a torrent) */
 /* the tags read from that text, as the player's info chips read them ("4K", "DV · HDR10", "EAC3 Atmos 5.1") */
 const char *best_res_of(const char *label);
 void best_hdr_of(const char *label, char *out, size_t cap);
@@ -64,7 +79,7 @@ void best_audio_of(const char *label, char *out, size_t cap);
    "12.1 GB  ·  484 seeds"), the release's name (the file's, else the title's line most like one; may be empty), and
    the one thing that matters most on this TV (warn, may be empty; out: it won't play here at all). c NULL = the kept
    caps; mbps < 0 = the measured speed; durMin <= 0 = a film's */
-typedef struct { char facts[128], meta[96], rel[256], warn[160]; int out; } BestFacts;
+typedef struct { char facts[128], meta[96], rel[256], warn[160]; int out; char verdict[128]; int vlv; /* best_verdict: does this torrent keep up with its video */ } BestFacts;
 void best_facts(const Stream *s, const TvCaps *c, double mbps, double durMin, BestFacts *f);
 
 /* ---- choosing for Play ---- */
@@ -75,6 +90,25 @@ void best_facts(const Stream *s, const TvCaps *c, double mbps, double durMin, Be
    the call. Returns a token for best_choose_cancel. */
 typedef void (*BestStatusCb)(const char *text, void *ud);
 typedef void (*BestDoneCb)(const Stream *s, const BestRate *r, void *ud);
+/* ---- languages of a list's streams: the sound's, never the subtitles' ---- */
+unsigned long long best_langs(const Stream *s, int *real, int *rank); /* a bit a language (best_lang_name), 0 none said; real: heard here; rank: 0 first language, 1 second, 2 not said, 3 others */
+int  best_lang_count(void);
+const char *best_lang_name(int i);
+const char *best_lang_label(int i);                /* its name in English (T() it) */
+const char *best_lang_code(int i);
+int  best_lang_first(int k);                       /* the first (0) and the second (1) language, as a bit's place; -1 none */
+int  best_lang_note(const Stream *s, char *out, size_t cap); /* what opening it here showed: 0 nothing, 1 yours, 3 neither */
+void best_sort(Stream *v, int n, double durMin);   /* how it holds, its picture, its people and its language, weighed together */
+const char *best_lang_tag(const char *tag);        /* a track's tag in our codes, "oth" another, NULL none */
+void best_set_order(const char *a, const char *b);
+void best_audio_list(const char *list);
+int  best_audio_put(const char *list, const Stream *s, const char *langs, char *out, size_t cap);
+void best_langs_load(void);                        /* both, from the store */
+void best_audio_learn(const Stream *s, const char *langs); /* "eng+spa", read from the file playing; "eng+r1080" when its picture is known too */
+int  best_res_class(int w, int h);                 /* a picture's size as the names say it: 2160, 1440, 1080, 720, 480 (0 unknown) */
+const char *best_res_seen(const Stream *s);        /* the resolution its file was found to have ("4K", "1080p"...), "" never looked into */
+int  best_known(const Stream *s);                  /* 1 its file was looked into (or played) here */
+int  best_probe_ok(const Stream *s);               /* may it be looked into ahead (srcprobe.h): a direct link that is ready, whose file has a name */
 void best_set_langs(const char *audio, const char *subs); /* the user's languages: streams in them first, ones naming only others last */
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud);
 void best_choose_cancel(unsigned tok);
